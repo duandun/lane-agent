@@ -96,6 +96,9 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     loadingMore,
     loadingMessages,
     loadMore,
+    hasOlderMessages,
+    loadingOlderMessages,
+    loadOlderMessages,
     agentID,
     blocks,
     steps,
@@ -670,6 +673,9 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
               blocks={blocks}
               busy={busy}
               directory={conn.directory}
+              hasOlder={hasOlderMessages}
+              loadingOlder={loadingOlderMessages}
+              onLoadOlder={() => void loadOlderMessages()}
               onSuggestion={(text) => {
                 setHistoryIndex(-1);
                 setDraft(text);

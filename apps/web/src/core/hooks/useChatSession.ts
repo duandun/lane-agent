@@ -12,8 +12,12 @@ import {
   type ToolStatus,
 } from '../lib/blocks';
 import { errorText } from '../lib/error';
+import { keepOlderBlocks, keepOlderSteps, olderMessageCursor } from '../lib/messagePaging';
 
 export type ChatStatus = 'connecting' | 'online' | 'offline';
+
+/** 服务端 message.list 的 limit 上限。 */
+const MESSAGE_PAGE_SIZE = 200;
 
 /** 一轮执行中 agent 正在做什么，用来驱动伙伴动画。 */
 export type AgentActivity = 'idle' | 'thinking' | 'talking' | 'reading' | 'working';
@@ -48,6 +52,8 @@ export function useChatSession(conn: Conn, client: Client) {
   const [sessionCursor, setSessionCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [agentID, setAgentID] = useState<string | null>(null);
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [steps, setSteps] = useState<Record<string, StepInfo>>({});
@@ -63,6 +69,8 @@ export function useChatSession(conn: Conn, client: Client) {
   const sessionRef = useRef<string | null>(null);
   // 连续切换会话时，只让最后一次 openSession 收起 loading。
   const openSeq = useRef(0);
+  // 已经从更早分页加载过的消息，reload 时用来保留它们的 block / step。
+  const olderMessageIDs = useRef(new Set<string>());
 
   useEffect(() => {
     sessionRef.current = sessionID;
@@ -70,10 +78,50 @@ export function useChatSession(conn: Conn, client: Client) {
 
   async function reload(id: string) {
     // 服务端 limit 上限 200；取最新的一页再反转为时间顺序，否则长会话只会拿到最早的 200 条。
-    const response = await client.message.list({ sessionID: id, order: 'desc', limit: 200 });
+    const response = await client.message.list({
+      sessionID: id,
+      order: 'desc',
+      limit: MESSAGE_PAGE_SIZE,
+    });
     const messages = [...response.data].reverse();
-    setBlocks(blocksFromMessages(messages));
-    setSteps(stepsFromMessages(messages));
+    const latest = blocksFromMessages(messages);
+    // 保留之前往上翻出来的更早消息，只重建最近 200 条。
+    setBlocks((current) => keepOlderBlocks(current, latest, olderMessageIDs.current));
+    setSteps((current) =>
+      keepOlderSteps(current, stepsFromMessages(messages), olderMessageIDs.current)
+    );
+    // 已经翻过更早分页时保持原游标，否则会重复拉同一页。
+    if (olderMessageIDs.current.size === 0) {
+      setOlderCursor(
+        olderMessageCursor(response.data.length, MESSAGE_PAGE_SIZE, response.cursor?.next)
+      );
+    }
+  }
+
+  /** 往前加载一页更早的消息；服务端按游标里的方向翻页。 */
+  async function loadOlderMessages() {
+    if (!sessionID || !olderCursor || loadingOlderMessages) return;
+    const id = sessionID;
+    setLoadingOlderMessages(true);
+    try {
+      const response = await client.message.list({
+        sessionID: id,
+        limit: MESSAGE_PAGE_SIZE,
+        cursor: olderCursor,
+      });
+      if (sessionRef.current !== id) return;
+      const messages = [...response.data].reverse();
+      for (const message of messages) olderMessageIDs.current.add(message.id);
+      setBlocks((current) => [...blocksFromMessages(messages), ...current]);
+      setSteps((current) => ({ ...stepsFromMessages(messages), ...current }));
+      setOlderCursor(
+        olderMessageCursor(response.data.length, MESSAGE_PAGE_SIZE, response.cursor?.next)
+      );
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setLoadingOlderMessages(false);
+    }
   }
 
   function patchStep(messageID: string, update: Partial<StepInfo>) {
@@ -170,6 +218,8 @@ export function useChatSession(conn: Conn, client: Client) {
     setAgentID(info?.agent ?? null);
     setBlocks([]);
     setSteps({});
+    olderMessageIDs.current = new Set();
+    setOlderCursor(null);
     setForms([]);
     setError(null);
     const seq = ++openSeq.current;
@@ -783,6 +833,9 @@ export function useChatSession(conn: Conn, client: Client) {
     loadingMore,
     loadingMessages,
     loadMore: loadMoreSessions,
+    hasOlderMessages: olderCursor !== null,
+    loadingOlderMessages,
+    loadOlderMessages,
     agentID,
     blocks,
     steps,

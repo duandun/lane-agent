@@ -163,12 +163,18 @@ export default function Messages({
   blocks,
   busy,
   directory,
+  hasOlder,
+  loadingOlder,
+  onLoadOlder,
   onSuggestion,
   onRegenerate,
 }: {
   blocks: Block[];
   busy: boolean;
   directory: string;
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => void;
   onSuggestion: (text: string) => void;
   onRegenerate: (messageID: string, text: string, userBlockID: string) => void;
 }) {
@@ -305,12 +311,27 @@ export default function Messages({
       };
     });
 
+    // 顶部提供加载更早消息；分页到底后自动消失。
+    if (hasOlder) {
+      items.unshift({
+        key: 'load-older',
+        role: 'system',
+        content: (
+          <div className="flex w-full justify-center">
+            <Button size="small" type="link" loading={loadingOlder} onClick={onLoadOlder}>
+              加载更早消息
+            </Button>
+          </div>
+        ),
+      });
+    }
+
     if (busy) {
       items.push({ key: 'working', role: 'ai', content: '', loading: true });
     }
 
     return items;
-  }, [blocks, busy, message, onRegenerate]);
+  }, [blocks, busy, message, onRegenerate, hasOlder, loadingOlder, onLoadOlder]);
 
   if (blocks.length === 0 && !busy) {
     return (
