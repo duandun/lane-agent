@@ -30,11 +30,23 @@ import laneIconMark from '@assets/lane-agent-mark.svg';
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
 
 type ViewItem =
-  | { key: string; role: 'user'; text: string; skills?: SkillTag[]; files?: string[] }
-  | { key: string; role: 'ai'; text: string }
+  | { key: string; role: 'user'; text: string; skills?: SkillTag[]; files?: string[]; at?: number }
+  | { key: string; role: 'ai'; text: string; at?: number }
   | { key: string; role: 'activity'; blocks: ActivityBlock[] }
   | { key: string; role: 'change'; block: ToolBlock }
   | { key: string; role: 'system'; text: string };
+
+/** 气泡下方的时间：今天只显示时分，更早的补上月日。 */
+function formatTime(at: number): string {
+  const date = new Date(at);
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return new Intl.DateTimeFormat('zh-CN', {
+    ...(sameDay ? {} : { month: 'numeric', day: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(date);
+}
 
 const ROLES = {
   user: {
@@ -148,10 +160,11 @@ function toViewItems(blocks: Block[]): ViewItem[] {
         text: block.text,
         skills: block.skills,
         files: block.files,
+        at: block.meta?.at,
       });
       continue;
     }
-    items.push({ key: block.id, role: 'ai', text: block.text });
+    items.push({ key: block.id, role: 'ai', text: block.text, at: block.meta?.at });
   }
   return items;
 }
@@ -248,6 +261,8 @@ export default function Messages({
         return {
           key: item.key,
           role: 'user',
+          className: 'group',
+          styles: { footer: { marginBlockStart: 2 } },
           content: hasMeta ? (
             <div className="flex flex-col items-end gap-2">
               <div className="flex flex-wrap justify-end gap-1">
@@ -274,6 +289,25 @@ export default function Messages({
             </div>
           ) : (
             item.text
+          ),
+          footer: (
+            <div className="pointer-events-none flex items-center gap-2 opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
+              {item.at ? (
+                <span className="text-[11px] leading-none text-(--muted)">
+                  {formatTime(item.at)}
+                </span>
+              ) : null}
+              <Actions
+                items={[
+                  {
+                    key: 'copy',
+                    label: '复制',
+                    icon: <CopyOutlined />,
+                    onItemClick: () => void copy(item.text),
+                  },
+                ]}
+              />
+            </div>
           ),
         };
       }
@@ -306,8 +340,17 @@ export default function Messages({
       return {
         key: item.key,
         role: 'ai',
+        className: 'group',
+        styles: { footer: { marginBlockStart: 2 } },
         content: <Markdown text={item.text} streaming={busy && item.key === lastTextID} />,
-        footer: <Actions items={actions} />,
+        footer: (
+          <div className="pointer-events-none flex items-center gap-2 opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
+            <Actions items={actions} />
+            {item.at ? (
+              <span className="text-[11px] leading-none text-(--muted)">{formatTime(item.at)}</span>
+            ) : null}
+          </div>
+        ),
       };
     });
 
