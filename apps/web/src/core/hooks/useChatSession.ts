@@ -88,6 +88,9 @@ export function useChatSession(conn: Conn, client: Client) {
   const derivedTitles = useRef(new Map<string, string>());
   const titleChecked = useRef(new Set<string>());
 
+  // 服务端只要本页有数据就返回 next 游标，没法直接区分是否还有下一页；不满一页就说明到底了。
+  const SESSION_PAGE_SIZE = 30;
+
   // 当前目录的最近会话；子代理和归档会话不放进历史列表。
   async function loadSessions(cursor?: string): Promise<{
     list: SessionInfo[];
@@ -96,7 +99,7 @@ export function useChatSession(conn: Conn, client: Client) {
     const response = await client.session.list({
       directory: conn.directory || undefined,
       order: 'desc',
-      limit: 30,
+      limit: SESSION_PAGE_SIZE,
       // 官方接口约定：parentID=null 只返回根会话；archived=false 排除归档会话。
       parentID: null,
       archived: false,
@@ -106,7 +109,10 @@ export function useChatSession(conn: Conn, client: Client) {
       const title = derivedTitles.current.get(item.id);
       return title !== undefined ? { ...item, title } : item;
     });
-    return { list, next: response.cursor?.next ?? null };
+    return {
+      list,
+      next: list.length < SESSION_PAGE_SIZE ? null : (response.cursor?.next ?? null),
+    };
   }
 
   function deriveTitles(list: SessionInfo[]) {
