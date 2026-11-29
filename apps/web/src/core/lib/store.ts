@@ -18,14 +18,21 @@ export type CustomAgent = { id: string; description: string; system: string; mod
 const STORE_KEY = 'lane.store';
 
 type AppState = {
+  /** 当前连接；桌面端从主进程拿到地址和密码后只在内存里保留。 */
   conn: Conn | null;
   /** 上次连接的项目目录；桌面端不持久化凭据，启动时只靠它恢复工作目录。 */
   directory: string;
+  /** 界面主题：跟随系统 / 亮 / 暗。 */
   themeMode: ThemeMode;
+  /** 左下角的智能伙伴形象。 */
   companion: CompanionKind;
+  /** 选中的模型偏好；不在当前目录模型列表里时会被清掉。 */
   model: SavedModel | null;
+  /** 通过界面添加的自定义模型，用于显示「自定义」标记和编辑 / 删除按钮。 */
   customModels: CustomModel[];
+  /** 自定义角色的前端记录；真正的角色配置在项目 opencode.json 里。 */
   customAgents: CustomAgent[];
+  /** 已经把内置默认角色写入 opencode.json 的项目目录，避免每次连接重复播种。 */
   seededAgentDirs: string[];
 };
 

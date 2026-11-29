@@ -129,6 +129,9 @@ export default function AgentPicker({
     }
   }
 
+  /** 服务端没返回当前角色时，opencode 实际用的是默认角色 build。 */
+  const selectedAgent = agentID ?? 'build';
+
   function renderOption(option: {
     value?: unknown;
     label?: ReactNode;
@@ -145,7 +148,7 @@ export default function AgentPicker({
 
     const id = String(option.value);
     const description = option.data?.description;
-    const selected = agentID === id;
+    const selected = selectedAgent === id;
     const custom = customAgents.find((item) => item.id === id);
 
     return (
@@ -200,7 +203,7 @@ export default function AgentPicker({
       <Select
         className="max-w-[150px]!"
         placeholder="选择角色"
-        value={agentID ?? undefined}
+        value={selectedAgent}
         options={options}
         optionRender={renderOption}
         classNames={{ popup: { root: 'model-picker' } }}
