@@ -42,7 +42,7 @@ export default function NameStory() {
               </div>
             </div>
             <p className="mt-6 max-w-md text-sm leading-7 text-ink-soft">
-              读音和「澜」几乎一致，中英文能对应上同一个人；本义是小路、航道，跟写代码、找路径这件事天然贴合。一个音节，签在注释或提交记录里也清爽，
+              本义是小路、航道，跟写代码、找路径这件事天然贴合。一个音节，签在注释或提交记录里也清爽，
               <span className="font-mono">— Lane</span>。
             </p>
           </article>
