@@ -1,7 +1,16 @@
 import { useState } from 'react';
 import { App as AntdApp, Button, Dropdown, Input, Modal } from 'antd';
-import { DeleteOutlined, EditOutlined, EllipsisOutlined, PlusOutlined } from '@ant-design/icons';
-import type { SessionInfo } from '@opencode/client';
+import {
+  DeleteOutlined,
+  EditOutlined,
+  EllipsisOutlined,
+  FolderAddOutlined,
+  FolderOpenOutlined,
+  FolderOutlined,
+  PlusOutlined,
+} from '@ant-design/icons';
+import type { Project, SessionInfo } from '@opencode/client';
+import type { WorkspaceSessions } from '../hooks/useWorkspaces';
 
 /** 会话更新时间：一周内用相对时间，更早显示日期。 */
 function timeAgo(ms: number): string {
@@ -14,44 +23,71 @@ function timeAgo(ms: number): string {
   return `${date.getMonth() + 1}-${date.getDate()}`;
 }
 
+/** 工作区显示名：项目名优先，没有就用目录的最后一段。 */
+function workspaceName(project: Project): string {
+  const name = project.name?.trim();
+  if (name) return name;
+  return project.canonical.split(/[\\/]/).filter(Boolean).pop() || project.canonical;
+}
+
+type Renaming =
+  { kind: 'session'; id: string; projectID: string } | { kind: 'workspace'; id: string };
+
 /**
- * 左侧会话历史：新建会话 + 最近会话列表。
+ * 左侧历史：工作区（项目目录）→ 展开后的会话。
  * 桌面端常驻侧栏，窄屏放进 Drawer。
  */
 export default function SessionList({
+  projects,
   sessions,
-  current,
+  expanded,
+  currentProjectID,
+  currentSessionID,
   busy,
-  hasMore,
-  loadingMore,
+  onToggle,
+  onLoadMore,
   onSelect,
   onNew,
-  onRename,
-  onDelete,
-  onLoadMore,
+  onRenameSession,
+  onDeleteSession,
+  onRenameWorkspace,
+  onRevealWorkspace,
+  onAddWorkspace,
 }: {
-  sessions: SessionInfo[];
-  current: string | null;
+  projects: Project[];
+  sessions: Record<string, WorkspaceSessions>;
+  expanded: string[];
+  currentProjectID: string | null;
+  currentSessionID: string | null;
   /** 一轮运行中不允许切走，避免同一个会话被并发驱动。 */
   busy: boolean;
-  hasMore: boolean;
-  loadingMore: boolean;
-  onSelect: (id: string) => void;
-  onNew: () => void;
-  onRename: (id: string, title: string) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
-  onLoadMore: () => void;
+  onToggle: (projectID: string) => void;
+  onLoadMore: (projectID: string) => void;
+  onSelect: (session: SessionInfo) => void;
+  onNew: (project: Project) => void;
+  onRenameSession: (id: string, title: string, projectID: string) => Promise<void>;
+  onDeleteSession: (id: string, projectID: string) => Promise<void>;
+  onRenameWorkspace: (projectID: string, name: string) => Promise<void>;
+  /** 浏览器版没有 appBridge，传 undefined 时隐藏这一项。 */
+  onRevealWorkspace?: (directory: string) => void;
+  /** 选择目录并加入工作区列表；浏览器版不传，隐藏按钮。 */
+  onAddWorkspace?: () => Promise<void> | void;
 }) {
   const { modal } = AntdApp.useApp();
-  const [renaming, setRenaming] = useState<SessionInfo | null>(null);
+  const [renaming, setRenaming] = useState<Renaming | null>(null);
   const [title, setTitle] = useState('');
   const [saving, setSaving] = useState(false);
   // 菜单打开期间保持该行的选中态，指针移到菜单里也不会掉。
   const [openMenuID, setOpenMenuID] = useState<string | null>(null);
 
-  function startRename(session: SessionInfo) {
-    setRenaming(session);
+  function startRenameSession(session: SessionInfo) {
+    setRenaming({ kind: 'session', id: session.id, projectID: session.projectID });
     setTitle(session.title?.trim() || '');
+  }
+
+  function startRenameWorkspace(project: Project) {
+    setRenaming({ kind: 'workspace', id: project.id });
+    setTitle(workspaceName(project));
   }
 
   async function submitRename() {
@@ -59,7 +95,9 @@ export default function SessionList({
     if (!renaming || !value) return;
     setSaving(true);
     try {
-      await onRename(renaming.id, value);
+      if (renaming.kind === 'session')
+        await onRenameSession(renaming.id, value, renaming.projectID);
+      else await onRenameWorkspace(renaming.id, value);
       setRenaming(null);
     } finally {
       setSaving(false);
@@ -74,105 +112,206 @@ export default function SessionList({
       okButtonProps: { danger: true },
       cancelText: '取消',
       centered: true,
-      onOk: () => onDelete(session.id),
+      onOk: () => onDeleteSession(session.id, session.projectID),
     });
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--panel)">
-      <div className="p-2.5">
-        <Button block icon={<PlusOutlined />} disabled={busy} onClick={onNew}>
-          新会话
-        </Button>
+      <div className="flex items-center justify-between pt-3 pr-2 pb-1 pl-3">
+        <span className="text-[11px] text-(--muted)">工作区</span>
+        {onAddWorkspace && (
+          <Button
+            type="text"
+            size="small"
+            title="新建项目目录"
+            aria-label="新建项目目录"
+            icon={<FolderAddOutlined />}
+            onClick={() => void onAddWorkspace()}
+          />
+        )}
       </div>
-      <div className="px-3 pb-1 text-[11px] text-(--muted)">历史会话</div>
-      <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
-        {sessions.map((session) => {
-          const active = session.id === current;
-          const locked = busy && !active;
-          // 正在跑的当前会话不能删也不能改名。
-          const actionsDisabled = busy && active;
-          // 当前会话、悬停、菜单打开时都是选中态。
-          const selected = active || openMenuID === session.id;
+      <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pt-1 pb-2">
+        {projects.map((project) => {
+          const open = expanded.includes(project.id);
+          const bucket = sessions[project.id];
+          const current = project.id === currentProjectID;
           return (
-            <div key={session.id} className="group relative">
-              <Button
-                type="text"
-                block
-                disabled={locked}
-                title={locked ? '当前这轮还没跑完' : undefined}
-                onClick={() => onSelect(session.id)}
-                className={`h-auto! rounded-md! py-1.5! pr-2! pl-2! text-left! transition-none! [font:inherit]! ${
-                  selected ? 'bg-(--panel-2)!' : 'group-hover:bg-(--panel-2)!'
-                } ${locked ? 'opacity-50!' : ''}`}
-              >
-                <span className="flex w-full min-w-0 items-center gap-2">
-                  <span
-                    className={`min-w-0 flex-1 truncate text-[13px] ${selected ? 'text-(--text)' : 'text-(--muted)'}`}
-                  >
-                    {session.title?.trim() || '未命名会话'}
-                  </span>
-                  <span
-                    className={`shrink-0 text-[11px] text-(--muted) ${
-                      openMenuID === session.id
-                        ? 'opacity-0'
-                        : 'opacity-100 group-hover:opacity-0 group-focus-within:opacity-0 max-sm:opacity-0'
-                    }`}
-                  >
-                    {timeAgo(session.time.updated || session.time.created)}
-                  </span>
-                </span>
-              </Button>
-              <Dropdown
-                trigger={['click']}
-                disabled={actionsDisabled}
-                open={openMenuID === session.id}
-                onOpenChange={(open) =>
-                  setOpenMenuID((id) => (open ? session.id : id === session.id ? null : id))
-                }
-                menu={{
-                  items: [
-                    { key: 'rename', label: '重命名', icon: <EditOutlined /> },
-                    {
-                      key: 'delete',
-                      label: '删除',
-                      icon: <DeleteOutlined />,
-                      danger: true,
-                    },
-                  ],
-                  onClick: ({ key }) => {
-                    if (key === 'rename') startRename(session);
-                    if (key === 'delete') confirmDelete(session);
-                  },
+            <div key={project.id}>
+              <div
+                role="button"
+                tabIndex={0}
+                title={project.canonical}
+                onClick={() => onToggle(project.id)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onToggle(project.id);
+                  }
                 }}
+                className={`group relative flex cursor-pointer items-center gap-1.5 rounded-md py-1.5 pr-2 pl-2 select-none hover:bg-(--panel-2) ${
+                  current ? 'text-(--accent)' : 'text-(--muted)'
+                }`}
               >
-                <Button
-                  type="text"
-                  size="small"
-                  title="会话操作"
-                  className={`absolute! top-1/2 right-1 -translate-y-1/2 focus-visible:opacity-100! max-sm:opacity-100! ${
-                    openMenuID === session.id
-                      ? 'opacity-100!'
-                      : 'opacity-0! group-hover:opacity-100! group-focus-within:opacity-100!'
-                  }`}
-                  icon={<EllipsisOutlined />}
-                />
-              </Dropdown>
+                {open ? (
+                  <FolderOpenOutlined className="shrink-0 text-[13px] text-(--accent)" />
+                ) : (
+                  <FolderOutlined className="shrink-0 text-[13px] text-(--muted)" />
+                )}
+                <span className="min-w-0 flex-1 truncate text-[13px]">
+                  {workspaceName(project)}
+                </span>
+                <span
+                  className="flex shrink-0 items-center gap-1 opacity-0 group-hover:opacity-100 max-sm:opacity-100"
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Dropdown
+                    trigger={['click']}
+                    menu={{
+                      items: [
+                        { key: 'rename', label: '重命名', icon: <EditOutlined /> },
+                        ...(onRevealWorkspace
+                          ? [
+                              {
+                                key: 'reveal',
+                                label: '在文件夹中展示',
+                                icon: <FolderOpenOutlined />,
+                              },
+                            ]
+                          : []),
+                      ],
+                      onClick: ({ key }) => {
+                        if (key === 'rename') startRenameWorkspace(project);
+                        if (key === 'reveal') onRevealWorkspace?.(project.canonical);
+                      },
+                    }}
+                  >
+                    <Button
+                      type="text"
+                      size="small"
+                      title="工作区操作"
+                      icon={<EllipsisOutlined />}
+                    />
+                  </Dropdown>
+                  <Button
+                    type="text"
+                    size="small"
+                    title={busy ? '当前这轮还没跑完' : '新建会话'}
+                    disabled={busy}
+                    icon={<PlusOutlined />}
+                    onClick={() => onNew(project)}
+                  />
+                </span>
+              </div>
+
+              {open && (
+                <div className="mt-0.5 space-y-0.5 pl-4">
+                  {(bucket?.list ?? []).map((session) => {
+                    const active = session.id === currentSessionID;
+                    const locked = busy && !active;
+                    // 正在跑的当前会话不能删也不能改名。
+                    const actionsDisabled = busy && active;
+                    // 当前会话、悬停、菜单打开时都是选中态。
+                    const selected = active || openMenuID === session.id;
+                    return (
+                      <div key={session.id} className="group relative">
+                        <Button
+                          type="text"
+                          block
+                          disabled={locked}
+                          title={locked ? '当前这轮还没跑完' : undefined}
+                          onClick={() => onSelect(session)}
+                          className={`h-auto! rounded-md! py-1.5! pr-2! pl-2! text-left! transition-none! [font:inherit]! ${
+                            selected ? 'bg-(--panel-2)!' : 'group-hover:bg-(--panel-2)!'
+                          } ${locked ? 'opacity-50!' : ''}`}
+                        >
+                          <span className="flex w-full min-w-0 items-center gap-2">
+                            <span
+                              className={`min-w-0 flex-1 truncate text-[13px] ${selected ? 'text-(--text)' : 'text-(--muted)'}`}
+                            >
+                              {session.title?.trim() || '未命名会话'}
+                            </span>
+                            <span
+                              className={`shrink-0 text-[11px] text-(--muted) ${
+                                openMenuID === session.id
+                                  ? 'opacity-0'
+                                  : 'opacity-100 group-hover:opacity-0 max-sm:opacity-0'
+                              }`}
+                            >
+                              {timeAgo(session.time.updated || session.time.created)}
+                            </span>
+                          </span>
+                        </Button>
+                        <Dropdown
+                          trigger={['click']}
+                          disabled={actionsDisabled}
+                          open={openMenuID === session.id}
+                          onOpenChange={(menuOpen) =>
+                            setOpenMenuID((id) =>
+                              menuOpen ? session.id : id === session.id ? null : id
+                            )
+                          }
+                          menu={{
+                            items: [
+                              { key: 'rename', label: '重命名', icon: <EditOutlined /> },
+                              {
+                                key: 'delete',
+                                label: '删除',
+                                icon: <DeleteOutlined />,
+                                danger: true,
+                              },
+                            ],
+                            onClick: ({ key }) => {
+                              if (key === 'rename') startRenameSession(session);
+                              if (key === 'delete') confirmDelete(session);
+                            },
+                          }}
+                        >
+                          <Button
+                            type="text"
+                            size="small"
+                            title="会话操作"
+                            className={`absolute! top-1/2 right-1 -translate-y-1/2 max-sm:opacity-100! ${
+                              openMenuID === session.id
+                                ? 'opacity-100!'
+                                : 'opacity-0! group-hover:opacity-100!'
+                            }`}
+                            icon={<EllipsisOutlined />}
+                          />
+                        </Dropdown>
+                      </div>
+                    );
+                  })}
+                  {bucket?.loading && !bucket.list.length && (
+                    <div className="px-2 py-2 text-center text-xs text-(--muted)">加载中…</div>
+                  )}
+                  {!bucket?.loading && !bucket?.list.length && (
+                    <div className="px-2 py-2 text-center text-xs text-(--muted)">还没有会话</div>
+                  )}
+                  {bucket?.cursor && (
+                    <Button
+                      block
+                      type="text"
+                      size="small"
+                      loading={bucket.loading}
+                      onClick={() => onLoadMore(project.id)}
+                    >
+                      加载更多
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
-        {!sessions.length && (
-          <div className="px-2 py-6 text-center text-xs text-(--muted)">还没有会话</div>
-        )}
-        {hasMore && (
-          <Button block type="text" size="small" loading={loadingMore} onClick={onLoadMore}>
-            加载更多
-          </Button>
+        {!projects.length && (
+          <div className="px-2 py-6 text-center text-xs text-(--muted)">还没有工作区</div>
         )}
       </div>
 
       <Modal
-        title="重命名会话"
+        title={renaming?.kind === 'workspace' ? '重命名工作区' : '重命名会话'}
         open={!!renaming}
         centered
         okText="保存"
@@ -188,7 +327,7 @@ export default function SessionList({
           onPressEnter={() => void submitRename()}
           maxLength={60}
           autoFocus
-          placeholder="会话标题"
+          placeholder={renaming?.kind === 'workspace' ? '工作区名称' : '会话标题'}
         />
       </Modal>
     </div>

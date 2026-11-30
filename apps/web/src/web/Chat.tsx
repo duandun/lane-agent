@@ -28,7 +28,7 @@ import {
   PlusOutlined,
   SunOutlined,
 } from '@ant-design/icons';
-import type { SkillInfo } from '@opencode/client';
+import type { Project, SessionInfo, SkillInfo } from '@opencode/client';
 import AgentPicker from '@core/components/AgentPicker';
 import AttachmentButton from '@core/components/AttachmentButton';
 import CustomModelModal from '@core/components/CustomModelModal';
@@ -44,6 +44,7 @@ import TrajectoryView from '@core/components/TrajectoryView';
 import { useAttachments } from '@core/hooks/useAttachments';
 import { useChatSession, type ChatStatus, type ModelRef } from '@core/hooks/useChatSession';
 import { usePhoneSync } from '@core/hooks/usePhoneSync';
+import { useWorkspaces } from '@core/hooks/useWorkspaces';
 import { appBridge } from '@core/lib/bridge';
 import { makeClient, type Conn } from '@core/lib/client';
 import { errorText } from '@core/lib/error';
@@ -91,11 +92,8 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const client = useMemo(() => makeClient(conn), [conn]);
   const {
     sessionID,
-    sessions,
-    hasMore,
-    loadingMore,
+    projectID,
     loadingMessages,
-    loadMore,
     hasOlderMessages,
     loadingOlderMessages,
     loadOlderMessages,
@@ -124,6 +122,35 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     switchModel,
     switchAgent,
   } = useChatSession(conn, client);
+
+  const connect = useAppStore((state) => state.connect);
+  const setPending = useAppStore((state) => state.setPending);
+  const workspaces = useWorkspaces(client, projectID);
+
+  // 只在事件边界刷新会话列表，点开会话本身不重拉，避免列表顺序被刷新打乱。
+  // 一轮跑完：更新标题和时间排序。
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy && projectID) void workspaces.refreshProject(projectID);
+    wasBusy.current = busy;
+  }, [busy, projectID, workspaces.refreshProject]);
+
+  // 新建的会话还不在列表里时补拉一次；切换已有会话不会触发。
+  const checkedSession = useRef<string | null>(null);
+  useEffect(() => {
+    if (!projectID || !sessionID || checkedSession.current === sessionID) return;
+    const bucket = workspaces.sessions[projectID];
+    if (!bucket) return;
+    checkedSession.current = sessionID;
+    if (!bucket.list.some((item) => item.id === sessionID)) {
+      void workspaces.refreshProject(projectID);
+    }
+  }, [projectID, sessionID, workspaces.sessions, workspaces.refreshProject]);
+
+  // 刚连上的目录可能刚注册成项目，刷新一次工作区列表，避免当前工作区缺席。
+  useEffect(() => {
+    void workspaces.refreshProjects();
+  }, [projectID, workspaces.refreshProjects]);
 
   // 配对后把非 activity 的对话内容、忙碌状态和待回答表单同步给手机页面。
   usePhoneSync(
@@ -456,25 +483,89 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     return 'idle';
   }
 
+  // 点会话：目录不同就先切连接目录，并让新的聊天实例打开这一条。
+  function selectWorkspaceSession(session: SessionInfo) {
+    if (busy) return;
+    if (session.location.directory !== conn.directory) {
+      setPending({ sessionID: session.id });
+      connect({ ...conn, directory: session.location.directory });
+      return;
+    }
+    void selectSession(session.id, session);
+  }
+
+  function newWorkspaceSession(project: Project) {
+    if (busy) return;
+    if (project.id !== projectID) {
+      setPending({ create: true });
+      connect({ ...conn, directory: project.canonical });
+      return;
+    }
+    void newSession();
+  }
+
+  async function renameWorkspace(id: string, name: string) {
+    try {
+      await client.project.update({ projectID: id, name });
+      await workspaces.refreshProjects();
+    } catch (cause) {
+      message.error(errorText(cause));
+    }
+  }
+
+  async function renameWorkspaceSession(id: string, title: string, ownerID: string) {
+    await renameSession(id, title);
+    void workspaces.refreshProject(ownerID);
+  }
+
+  async function deleteWorkspaceSession(id: string, ownerID: string) {
+    await deleteSession(id);
+    void workspaces.refreshProject(ownerID);
+  }
+
+  // 选一个目录加入工作区：先访问一次让服务端登记成项目，再排到列表第一位。
+  async function addWorkspace() {
+    if (!appBridge) return;
+    const directory = await appBridge.selectDirectory();
+    if (!directory) return;
+    try {
+      const info = await client.location.get({ location: { directory } });
+      await workspaces.refreshProjects();
+      workspaces.focusProject(info.project.id);
+    } catch (cause) {
+      message.error(errorText(cause));
+    }
+  }
+
+  // 浏览器版没有 Node 能力，不提供「在文件夹中展示」。
+  const revealDirectory = appBridge
+    ? (directory: string) => void appBridge?.openPath(directory)
+    : undefined;
+
   // closeOnPick：窄屏抽屉里点完就收起，桌面端侧栏保持常驻。
   const history = (closeOnPick: boolean) => (
     <SessionList
-      sessions={sessions}
-      current={sessionID}
+      projects={workspaces.projects}
+      sessions={workspaces.sessions}
+      expanded={workspaces.expanded}
+      currentProjectID={projectID}
+      currentSessionID={sessionID}
       busy={busy}
-      hasMore={hasMore}
-      loadingMore={loadingMore}
-      onLoadMore={() => void loadMore()}
-      onSelect={(id) => {
+      onToggle={workspaces.toggle}
+      onLoadMore={workspaces.loadMore}
+      onSelect={(session) => {
         if (closeOnPick) setHistoryOpen(false);
-        void selectSession(id);
+        selectWorkspaceSession(session);
       }}
-      onNew={() => {
+      onNew={(project) => {
         if (closeOnPick) setHistoryOpen(false);
-        void newSession();
+        newWorkspaceSession(project);
       }}
-      onRename={renameSession}
-      onDelete={deleteSession}
+      onRenameSession={renameWorkspaceSession}
+      onDeleteSession={deleteWorkspaceSession}
+      onRenameWorkspace={renameWorkspace}
+      onRevealWorkspace={revealDirectory}
+      onAddWorkspace={appBridge ? addWorkspace : undefined}
     />
   );
 
@@ -516,22 +607,6 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
             <Typography.Text strong className="whitespace-nowrap">
               Lane
             </Typography.Text>
-            <Tooltip title={appBridge && conn.directory ? '打开项目目录' : undefined}>
-              <Typography.Text
-                type="secondary"
-                ellipsis
-                className={`max-w-[min(46vw,480px)] text-xs! max-sm:hidden ${
-                  appBridge && conn.directory ? 'cursor-pointer hover:underline' : ''
-                }`}
-                onClick={
-                  appBridge && conn.directory
-                    ? () => void appBridge?.openPath(conn.directory)
-                    : undefined
-                }
-              >
-                {conn.directory}
-              </Typography.Text>
-            </Tooltip>
           </Flex>
           <Flex align="center" gap={8} className="shrink-0">
             <AgentPicker
