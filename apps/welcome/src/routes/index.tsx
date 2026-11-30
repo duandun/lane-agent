@@ -5,6 +5,7 @@ import DemoVideo from '#/components/landing/demo-video';
 import Features from '#/components/landing/features';
 import Workflow from '#/components/landing/workflow';
 import Gallery from '#/components/landing/gallery';
+import NameStory from '#/components/landing/name-story';
 import { Downloads, FinalCta } from '#/components/landing/downloads';
 import Footer from '#/components/landing/footer';
 
@@ -21,6 +22,7 @@ function Home() {
         <Features />
         <Workflow />
         <Gallery />
+        <NameStory />
         <Downloads />
         <FinalCta />
       </main>

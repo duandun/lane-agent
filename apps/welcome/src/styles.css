@@ -36,7 +36,7 @@
   --muted-foreground: #5b6b83;
   --accent: #e9f0ff;
   --accent-foreground: #173a9c;
-  --destructive: #dc4a4a;
+  --destructive: #c23a3a;
   --destructive-foreground: #ffffff;
   --border: #e2e8f2;
   --input: #e2e8f2;
@@ -48,7 +48,7 @@
   --brand: #2055f0;
   --brand-bright: #4a93ff;
   --brand-deep: #0b21b8;
-  --ok: #1f9d6b;
+  --ok: #157a52;
   --glow: rgba(74, 147, 255, 0.2);
   --glow-2: rgba(11, 33, 184, 0.1);
 }
@@ -191,14 +191,24 @@
     transform: translateY(-1px);
   }
 
+  .btn:active {
+    transform: translateY(0) scale(0.98);
+  }
+
   .btn-primary {
     background: var(--brand);
-    color: #fff;
+    /* 深色的 --brand 更亮，白字只有 3.2:1；用对应主题的前景色 */
+    color: var(--primary-foreground);
     box-shadow: 0 14px 30px -14px color-mix(in oklab, var(--brand) 75%, transparent);
   }
 
   .btn-primary:hover {
     background: color-mix(in oklab, var(--brand) 88%, #000);
+  }
+
+  /* 深色按钮是深色文字，悬停要提亮而不是压暗 */
+  .dark .btn-primary:hover {
+    background: color-mix(in oklab, var(--brand) 88%, #fff);
   }
 
   .btn-ghost {
@@ -305,15 +315,22 @@
   border-radius: 20px;
   background: var(--surface);
   transition:
-    transform 200ms ease,
     border-color 200ms ease,
     background-color 200ms ease;
 }
 
+/* 悬停位移放到内容上，卡本身的命中区域不动 */
+.platform-card > * {
+  transition: transform 200ms ease;
+}
+
 .platform-card:hover {
-  transform: translateY(-2px);
   border-color: color-mix(in oklab, var(--brand) 40%, var(--border));
   background: color-mix(in oklab, var(--surface) 92%, var(--accent));
+}
+
+.platform-card:hover > * {
+  transform: translateY(-2px);
 }
 
 /* ---------- hero title ---------- */

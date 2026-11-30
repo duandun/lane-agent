@@ -377,7 +377,7 @@ function ModelVisual() {
           <Blocks className="size-3.5 text-brand" aria-hidden="true" />
           模型选择
         </span>
-        <span className="font-mono text-[10px] text-ink-soft/60">3 个自定义</span>
+        <span className="font-mono text-[10px] text-ink-soft">3 个自定义</span>
       </div>
 
       <div className="mt-3 space-y-1.5">
@@ -404,7 +404,7 @@ function ModelVisual() {
             {row.active ? (
               <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
             ) : (
-              <span className="shrink-0 font-mono text-[10px] text-ink-soft/60">{row.id}</span>
+              <span className="shrink-0 font-mono text-[10px] text-ink-soft">{row.id}</span>
             )}
           </div>
         ))}
@@ -434,7 +434,7 @@ function RoleVisual() {
           <Users className="size-3.5 text-brand" aria-hidden="true" />
           角色选择
         </span>
-        <span className="font-mono text-[10px] text-ink-soft/60">{roles.length} 个角色</span>
+        <span className="font-mono text-[10px] text-ink-soft">{roles.length} 个角色</span>
       </div>
 
       <div className="mt-3 space-y-1.5">
@@ -453,7 +453,7 @@ function RoleVisual() {
               />
               <span className="truncate">{role.name}</span>
             </span>
-            <span className="shrink-0 text-[10px] text-ink-soft/70">{role.detail}</span>
+            <span className="shrink-0 text-[10px] text-ink-soft">{role.detail}</span>
           </div>
         ))}
       </div>
@@ -606,7 +606,7 @@ function DesktopControlVisual() {
       <div className="relative mt-4 space-y-2">
         <div className="flex items-center justify-between rounded-lg border border-line bg-surface px-3 py-2 text-xs">
           <span className="text-ink">导出为 PDF</span>
-          <span className="rounded-md bg-brand px-2.5 py-1 text-[10px] font-bold text-white">
+          <span className="rounded-md bg-brand px-2.5 py-1 text-[10px] font-bold text-primary-foreground">
             导出
           </span>
         </div>
@@ -648,7 +648,7 @@ function DiffVisual() {
         </span>
       </div>
       <div className="overflow-x-auto p-3">
-        <p className="whitespace-pre text-ink-soft/80">
+        <p className="whitespace-pre text-ink-soft">
           {' '}
           &lt;DownloadButton className=
           <span className="text-destructive line-through decoration-destructive/60">
@@ -656,7 +656,7 @@ function DiffVisual() {
           </span>
           <span className="text-ok">&quot;bg-[#2055f0]&quot;</span> /&gt;
         </p>
-        <p className="whitespace-pre text-ink-soft/80">
+        <p className="whitespace-pre text-ink-soft">
           {' '}
           &lt;section className=
           <span className="text-destructive line-through decoration-destructive/60">
@@ -697,7 +697,7 @@ function ActivityVisual() {
 function Row({ icon, name, detail }: { icon: ReactNode; name: string; detail: string }) {
   return (
     <div className="flex items-center gap-2 py-1.5 text-ink-soft">
-      <span className="text-ink-soft/70">{icon}</span>
+      <span className="text-ink-soft">{icon}</span>
       <span className="font-mono text-[11px] text-ink">{name}</span>
       <span className="truncate">{detail}</span>
       <Check className="ml-auto size-3 shrink-0 text-ok" aria-hidden="true" />

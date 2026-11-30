@@ -100,7 +100,7 @@ function ConnectVisual() {
         <img src="/brand/lane-mark.svg" alt="" width={32} height={32} className="size-8" />
         <div>
           <p className="text-sm font-extrabold text-ink">Lane</p>
-          <p className="text-[11px] text-ink-soft">连接一个项目</p>
+          <p className="text-xs text-ink-soft">连接一个项目</p>
         </div>
       </div>
 
@@ -108,12 +108,12 @@ function ConnectVisual() {
         <Field label="服务地址" value="http://127.0.0.1:4096" mono />
         <Field label="访问密码" value="••••••••" mono />
         <Field label="项目目录" value="/Users/you/project" mono />
-        <div className="grid h-9 place-items-center rounded-lg bg-brand text-sm font-bold text-white">
+        <div className="grid h-9 place-items-center rounded-lg bg-brand text-sm font-bold text-primary-foreground">
           连接
         </div>
       </div>
 
-      <p className="mt-3 text-[11px] leading-5 text-ink-soft">
+      <p className="mt-3 text-xs leading-5 text-ink-soft">
         agent 会在这个目录里读写文件、执行命令。
       </p>
     </div>

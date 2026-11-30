@@ -79,11 +79,11 @@ export function Downloads() {
             >
               <span className="text-brand">{platform.icon}</span>
               <span className="mt-3 text-base font-extrabold text-ink">{platform.name}</span>
-              <span className="mt-0.5 text-[11px] text-ink-soft">{platform.meta}</span>
-              <span className="mt-3 flex items-center justify-between border-t border-line pt-2.5 text-[10px] text-ink-soft">
+              <span className="mt-0.5 text-xs text-ink-soft">{platform.meta}</span>
+              <span className="mt-3 flex items-center justify-between border-t border-line pt-2.5 text-[11px] text-ink-soft">
                 {platform.note}
                 <span className="flex items-center gap-1.5">
-                  <span className="font-mono text-ink-soft/60">{platform.size}</span>
+                  <span className="font-mono text-ink-soft">{platform.size}</span>
                   <span className="inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 px-2 py-1 font-sans font-semibold text-ink-soft transition-colors group-hover:border-brand/30 group-hover:text-brand">
                     {platform.external ? '打开' : '下载'}
                     <ArrowUpRight className="size-3" aria-hidden="true" />
@@ -99,7 +99,7 @@ export function Downloads() {
             macOS 与 Windows 安装包未做代码签名。首次打开若被系统拦截，请右键 → 打开。
             下载包较大，请留出足够的磁盘空间。
           </p>
-          <p className="shrink-0 font-mono text-[11px]">v0.1.0 · 桌面端内置运行时</p>
+          <p className="shrink-0 font-mono text-xs">v0.1.0 · 桌面端内置运行时</p>
         </div>
       </div>
     </section>

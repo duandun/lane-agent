@@ -58,7 +58,7 @@ export default function Hero() {
             </a>
           </div>
 
-          <p className="mt-5 font-mono text-[11px] tracking-wide text-ink-soft/80">
+          <p className="mt-5 font-mono text-xs tracking-wide text-ink-soft">
             macOS · Windows · Linux · Web
           </p>
         </div>

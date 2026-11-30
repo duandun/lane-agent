@@ -48,8 +48,8 @@ export default function Workflow() {
                   <FolderOpen className="size-3.5 text-brand" aria-hidden="true" />
                   /Users/you/project
                 </p>
-                <p className="mt-2 text-ink-soft/80">访问密码 = ••••</p>
-                <p className="text-ink-soft/80">本地服务 · 端口 4096</p>
+                <p className="mt-2 text-ink-soft">访问密码 = ••••</p>
+                <p className="text-ink-soft">本地服务 · 端口 4096</p>
               </div>
             </Step>
 

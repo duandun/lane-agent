@@ -6,6 +6,7 @@ export const NAV = [
   { href: '#features', label: '功能' },
   { href: '#workflow', label: '怎么用' },
   { href: '#gallery', label: '界面' },
+  { href: '#name', label: '名字' },
   { href: '#downloads', label: '下载' },
 ];
 
@@ -16,7 +17,7 @@ export default function Header() {
         <a href="#top" className="flex items-center gap-2.5 text-ink no-underline">
           <img src="/brand/lane-mark.svg" alt="" width={30} height={30} className="size-7.5" />
           <span className="text-[17px] font-extrabold tracking-tight">Lane</span>
-          <span className="hidden rounded-full border border-line px-2 py-0.5 text-[10px] font-semibold tracking-wide text-ink-soft sm:inline">
+          <span className="hidden rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold tracking-wide text-ink-soft sm:inline">
             lane-agent
           </span>
         </a>

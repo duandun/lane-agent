@@ -17,7 +17,7 @@ export default function Footer() {
               {item.label}
             </a>
           ))}
-          <span className="text-ink-soft/60">© {new Date().getFullYear()} Lane</span>
+          <span className="text-ink-soft">© {new Date().getFullYear()} Lane</span>
         </nav>
       </div>
     </footer>
