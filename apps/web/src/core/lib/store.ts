@@ -14,6 +14,8 @@ export type CustomModel = {
   apiKey: string;
 };
 export type CustomAgent = { id: string; description: string; system: string; model: string };
+/** 切换工作区时要打开的目标：指定会话，或直接新建一个。 */
+export type PendingOpen = { sessionID?: string; create?: boolean };
 
 const STORE_KEY = 'lane.store';
 
@@ -34,6 +36,8 @@ type AppState = {
   customAgents: CustomAgent[];
   /** 已经把内置默认角色写入 opencode.json 的项目目录，避免每次连接重复播种。 */
   seededAgentDirs: string[];
+  /** 跨工作区切换的目标，useChatSession 启动新目录的聊天时消费并清空，不持久化。 */
+  pending: PendingOpen | null;
 };
 
 type AppActions = {
@@ -47,6 +51,7 @@ type AppActions = {
   saveCustomAgent: (agent: CustomAgent, previousID?: string) => void;
   removeCustomAgent: (id: string) => void;
   markAgentSeeded: (directory: string) => void;
+  setPending: (pending: PendingOpen | null) => void;
 };
 
 /** 全局状态：连接、主题、智能伙伴、模型偏好和自定义模型，统一持久化。 */
@@ -61,6 +66,7 @@ export const useAppStore = create<AppState & AppActions>()(
       customModels: [],
       customAgents: [],
       seededAgentDirs: [],
+      pending: null,
       connect: (conn) => set((state) => ({ conn, directory: conn.directory || state.directory })),
       disconnect: () => set({ conn: null }),
       setThemeMode: (themeMode) => set({ themeMode }),
@@ -105,6 +111,7 @@ export const useAppStore = create<AppState & AppActions>()(
             ? state.seededAgentDirs
             : [...state.seededAgentDirs, directory],
         })),
+      setPending: (pending) => set({ pending }),
     }),
     {
       name: STORE_KEY,

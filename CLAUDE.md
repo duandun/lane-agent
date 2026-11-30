@@ -66,6 +66,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - `useChatSession` 是聊天状态的唯一来源：每次打开页面新建一个 session，订阅 `client.event.subscribe()` 的 SSE 事件，增量维护 `Block[]`。
 - 一轮运行结束的可靠信号是 `session.execution.succeeded / failed / interrupted`；`session.idle` 只表示会话安静，不能单独当作跑完。结束时用 `message.list`（limit 上限 200）从服务端重建 block 列表，抵消客户端的乐观状态漂移。
 - 本地服务由 `@opencode/server` 在 utilityProcess 里监听 `127.0.0.1` 随机端口；渲染进程一律通过 `makeClient(conn)` 走 HTTP Basic Auth，用户名固定 `opencode`。
+- 左侧工作区：`core/hooks/useWorkspaces.ts` 用 `project.list` 拿所有项目，按 `projectID` 分组、展开时用 `session.list({ project })` 懒加载会话；跨工作区点会话会把 `conn.directory` 换成该会话的 `location.directory`，并通过 store 的 `pending` 告诉 `useChatSession` 打开哪一条（或新建）。`SessionList` 只负责渲染和行内操作。
 - 手机同步：`packages/protocol` 定义事件名、`PhoneMessage` 和限额；web 端 `core/lib/socket.ts` / `phone.ts` 发送，mobile 端 `routes/phone.tsx` 接收，server 只做房间转发与校验。
 - 手机直连：桌面端配对时由 `apps/desktop/src/phoneLan.ts` 起一个局域网 Socket.IO 端点（token 鉴权、只转发同一连接码），`apps/web/core/lib/socket.ts` 同时接中继和本地端点；二维码里带 `lan` 候选和 `token`，手机端先探测直连、失败或断线回退中继。浏览器版没有 `appBridge`，只走中继。
 - 自定义模型：桌面端写在 app 数据目录的 `opencode-embedded/opencode.json`（`embedded-host.ts` 作为 `config.file` 交给内嵌 server，服务端监听该文件热加载），读写走 `apps/desktop/src/ipc/config.ts` 的 `config:read` / `config:write`；浏览器版没有 app 目录，`core/lib/opencodeConfig.ts` 退回写项目配置。
