@@ -234,13 +234,15 @@ export default function Features() {
             </h3>
             <p className="mt-2 max-w-lg text-sm leading-6 text-ink-soft">
               在聊天页点「手机连接」，生成 6 位连接码和二维码。手机扫码后能看到当前对话的实时快照，
-              也能直接发指令——同一局域网优先直连这台电脑，换到其他网络自动回退服务器中继。
+              直接发指令，agent
+              提问时也能就地在手机上作答——同一局域网优先直连这台电脑，换到其他网络自动回退服务器中继。
             </p>
             <ul className="mt-5 space-y-2.5 text-sm leading-6 text-ink-soft">
               {[
                 '扫码配对，6 位连接码 2 小时内有效',
                 '同一局域网直连电脑，延迟更低、不绕服务器',
                 '离开局域网自动回退中继，连接不中断',
+                'agent 提问需要确认时，直接在手机上作答',
                 '手机上的指令回到同一个 agent，上下文不中断',
               ].map((item) => (
                 <li key={item} className="flex gap-2">
