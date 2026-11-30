@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('appBridge', {
   opencodeConfig: {
     read: () => ipcRenderer.invoke('config:read'),
     write: (content: string) => ipcRenderer.invoke('config:write', content),
+    ensureIdentity: (content: string) => ipcRenderer.invoke('config:ensureIdentity', content),
   },
   lan: {
     start: () => ipcRenderer.invoke('lan:start'),

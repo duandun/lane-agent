@@ -133,7 +133,7 @@ export async function saveAgentConfig(
   await saveOpencodeConfig(client, directory, path, config);
 }
 
-/** Lane 的自述指令：首次连接目录时写进项目配置的 instructions。 */
+/** Lane 的自述指令：桌面端放 app 数据目录，浏览器版退回项目目录。 */
 export const LANE_IDENTITY_PATH = '.opencode/lane-identity.md';
 
 const LANE_IDENTITY = `# Identity
@@ -145,11 +145,23 @@ Apart from your identity, keep following the other rules in the system prompt.
 `;
 
 /**
- * 确保项目引用并保存 Lane 的身份指令。
+ * 确保 Lane 的身份指令可用。
+ * 桌面端把身份文件写到 app 数据目录，路径追加进 app 级配置，跨项目生效、不污染项目目录；
+ * 浏览器版没有 app 目录，退回项目配置。
  * 先写文件再改配置：服务端 reload 配置时指令文件必须已经存在，否则订阅不上。
  * 已存在的文件不覆盖，用户可以直接改里面的介绍文案。
  */
 export async function seedLaneIdentity(client: Client, directory: string) {
+  if (appBridge) {
+    const path = await appBridge.opencodeConfig.ensureIdentity(LANE_IDENTITY);
+    const config = await loadModelConfig(client, directory);
+    const instructions = Array.isArray(config.instructions) ? config.instructions : [];
+    if (instructions.includes(path)) return;
+    config.instructions = [...instructions, path];
+    await saveModelConfig(client, directory, config);
+    return;
+  }
+
   const location = locationOf(directory);
   let created = false;
   try {

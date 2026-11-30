@@ -113,6 +113,7 @@ OPENCODE_PASSWORD=your-secret \
 | --------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------- |
 | 自定义模型配置（含 apiKey） | `~/Library/Application Support/lane-desktop/opencode-embedded/opencode.json` | `%APPDATA%\lane-desktop\opencode-embedded\opencode.json` |
 | 内嵌服务数据库              | 同目录 `opencode.db`                                                         | 同目录 `opencode.db`                                     |
+| Lane 身份指令               | 同目录 `lane-identity.md`                                                    | 同目录 `lane-identity.md`                                |
 | opencode 全局配置           | `~/.config/opencode/opencode.json`                                           | `C:\Users\<用户>\.config\opencode\opencode.json`         |
 | 全局数据 / 缓存 / 状态      | `~/.local/share/opencode`、`~/.cache/opencode`、`~/.local/state/opencode`    | 同上，根目录换成 `C:\Users\<用户>`                       |
 | Skill 安装目录              | `~/.config/opencode/skills`                                                  | `C:\Users\<用户>\.config\opencode\skills`                |

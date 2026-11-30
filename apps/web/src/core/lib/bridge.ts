@@ -72,6 +72,8 @@ export type AppBridge = {
   opencodeConfig: {
     read: () => Promise<string>;
     write: (content: string) => Promise<void>;
+    /** 确保身份指令文件存在（已存在不覆盖），返回绝对路径。 */
+    ensureIdentity: (content: string) => Promise<string>;
   };
   lan: {
     start: () => Promise<PhoneLanInfo>;
