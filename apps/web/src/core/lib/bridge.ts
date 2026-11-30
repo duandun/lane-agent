@@ -2,6 +2,7 @@ export type AppInfo = {
   platform: string;
   arch: string;
   appVersion: string;
+  cwd: string;
   versions: { electron: string; node: string; chrome: string };
 };
 

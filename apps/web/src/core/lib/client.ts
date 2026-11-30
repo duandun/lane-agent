@@ -16,7 +16,8 @@ export type Conn = {
 export const DEFAULT_CONN: Conn = {
   baseUrl: 'http://127.0.0.1:4096',
   password: '',
-  directory: '/Users/cr/opencode-workspace',
+  // 空目录表示交给服务端自己的当前目录；桌面端启动时用 app 启动目录填上。
+  directory: '',
 };
 
 const USERNAME = 'opencode';

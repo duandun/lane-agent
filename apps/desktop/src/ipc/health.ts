@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import { app, ipcMain } from 'electron';
 
 export function registerHealthIpc() {
@@ -9,14 +10,19 @@ export function registerHealthIpc() {
     return res.ok ? await res.json() : null;
   });
 
-  ipcMain.handle('app:info', () => ({
-    platform: process.platform,
-    arch: process.arch,
-    appVersion: app.getVersion(),
-    versions: {
-      electron: process.versions.electron ?? '',
-      node: process.versions.node,
-      chrome: process.versions.chrome ?? '',
-    },
-  }));
+  ipcMain.handle('app:info', () => {
+    // app 启动时的工作目录；双击启动时可能是文件系统根目录，填进项目目录没有意义。
+    const cwd = process.cwd();
+    return {
+      platform: process.platform,
+      arch: process.arch,
+      appVersion: app.getVersion(),
+      cwd: dirname(cwd) === cwd ? '' : cwd,
+      versions: {
+        electron: process.versions.electron ?? '',
+        node: process.versions.node,
+        chrome: process.versions.chrome ?? '',
+      },
+    };
+  });
 }

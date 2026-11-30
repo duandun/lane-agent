@@ -47,14 +47,16 @@ export default function Connect({
       directory: appBridge ? (values.directory ?? '').trim() : DEFAULT_CONN.directory,
     };
 
+    // 浏览器版没有 app 目录，留空时由服务端用它启动时的工作目录。
+    if (appBridge && !next.directory) {
+      setError('请选择项目目录');
+      return;
+    }
+
     setPending(true);
     setError(null);
     try {
-      const info = await makeClient(next).server.info();
-      if (!next.directory) {
-        setError(`已连接 v${info.version}，但请填写项目目录`);
-        return;
-      }
+      await makeClient(next).server.info();
       onConnect(next);
     } catch (cause) {
       setError(`${errorText(cause)}${appBridge ? '' : '（检查地址、OPENCODE_PASSWORD、CORS）'}`);
@@ -120,7 +122,7 @@ export default function Connect({
           >
             <Input
               prefix={<FolderOpenOutlined />}
-              placeholder="/Users/cr/opencode-workspace"
+              placeholder="/path/to/your/project"
               disabled={!appBridge}
               suffix={
                 appBridge ? (
