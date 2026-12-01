@@ -1,6 +1,10 @@
 import { useMemo } from 'react';
 import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport, type UIMessage } from 'ai';
+import {
+  DefaultChatTransport,
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  type UIMessage,
+} from 'ai';
 
 export type LaneChatOptions = {
   baseUrl: string;
@@ -17,12 +21,15 @@ export function createLaneChatTransport(opts: LaneChatOptions): DefaultChatTrans
   });
 }
 
-/** useChat 的薄封装：连接参数变化时重建 transport，状态与动作原样透出。 */
+/** useChat 的薄封装：连接参数变化时重建 transport，审批响应后自动补发本轮。 */
 export function useLaneChat({ baseUrl, token, sessionID }: LaneChatOptions) {
   const transport = useMemo(
     () => createLaneChatTransport({ baseUrl, token, sessionID }),
     [baseUrl, token, sessionID]
   );
-  const { messages, sendMessage, status, stop, error } = useChat({ transport });
-  return { messages, sendMessage, status, stop, error };
+  const chat = useChat({
+    transport,
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
+  });
+  return chat;
 }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createLaneServer, issueToken } from '../src/server';
-import { EVENT, uiMessageSchema, type LaneEvent } from '@lane/lane-protocol';
+import { uiMessageSchema } from '@lane/lane-protocol';
 
 async function start(model: unknown, ttlMs = 60_000) {
   const root = await mkdtemp(join(tmpdir(), 'lane-'));
@@ -19,61 +19,16 @@ async function start(model: unknown, ttlMs = 60_000) {
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-// 读 SSE 直到 pred 命中或超时；最后一个事件命中后立即断开。
-async function readEventsUntil(
-  baseUrl: string,
-  token: string,
-  pred: (e: LaneEvent) => boolean,
-  timeoutMs = 3000,
-  lastEventId?: string
-): Promise<LaneEvent[]> {
-  const headers: Record<string, string> = { ...auth(token) };
-  if (lastEventId) headers['Last-Event-ID'] = lastEventId;
-  const ac = new AbortController();
-  const res = await fetch(`${baseUrl}/v1/events`, { headers, signal: ac.signal });
-  const reader = res.body!.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
-  const out: LaneEvent[] = [];
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i = buf.indexOf('\n\n');
-      while (i !== -1) {
-        const line = buf
-          .slice(0, i)
-          .split('\n')
-          .find((x) => x.startsWith('data: '));
-        buf = buf.slice(i + 2);
-        i = buf.indexOf('\n\n');
-        if (!line) continue;
-        out.push(JSON.parse(line.slice(6)));
-        if (pred(out[out.length - 1])) return out;
-      }
-    }
-  } catch {
-    // abort 后视为读完
-  } finally {
-    clearTimeout(timer);
-    ac.abort();
-  }
-  return out;
-}
-
 // 构造规范 v4 流：每个 step 的 delta 前补 start、finish 前补 end，缺失 finish 时按 tool-call 补。
 // steps[i] 是第 i 次模型调用的 part 序列，耗尽后复用最后一步。
 const usage = () => ({ inputTokens: { total: 1 }, outputTokens: { total: 1 } });
 
-function buildMock(steps: any[][], onCall?: (messages: any) => void): MockLanguageModelV4 {
+function buildMock(steps: any[][]): MockLanguageModelV4 {
   let i = 0;
   return new MockLanguageModelV4({
     provider: 'test',
     modelId: 'm',
-    doStream: async (opts: any) => {
-      onCall?.(opts.prompt);
+    doStream: async () => {
       return {
         stream: new ReadableStream({
           start(c) {
@@ -112,14 +67,7 @@ function buildMock(steps: any[][], onCall?: (messages: any) => void): MockLangua
   });
 }
 
-function mockModel(steps: any[][]): MockLanguageModelV4 {
-  return buildMock(steps);
-}
-
-function recordingModel(steps: any[][]): { model: MockLanguageModelV4; calls: any[] } {
-  const calls: any[] = [];
-  return { model: buildMock(steps, (messages) => calls.push(messages)), calls };
-}
+const mockModel = (steps: any[][]): MockLanguageModelV4 => buildMock(steps);
 
 const toolCall = (toolName: string, input: unknown, id = 'c1') => ({
   type: 'tool-call',
@@ -149,12 +97,51 @@ async function createSession(baseUrl: string, token: string): Promise<{ id: stri
   return res.json();
 }
 
-const prompt = (baseUrl: string, token: string, id: string, text: string) =>
-  fetch(`${baseUrl}/v1/sessions/${id}/prompt`, {
+async function getMessages(baseUrl: string, token: string, id: string): Promise<any[]> {
+  const res = await fetch(`${baseUrl}/v1/sessions/${id}/messages`, { headers: auth(token) });
+  return (await res.json()).data;
+}
+
+async function waitForMessages(
+  baseUrl: string,
+  token: string,
+  id: string,
+  pred: (list: any[]) => boolean,
+  timeoutMs = 3000
+): Promise<any[]> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const list = await getMessages(baseUrl, token, id);
+    if (pred(list)) return list;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error('等待消息超时');
+}
+
+async function chat(
+  baseUrl: string,
+  token: string,
+  sessionId: string,
+  messages: unknown[]
+): Promise<{ status: number; body: string; chunks: any[] }> {
+  const res = await fetch(`${baseUrl}/v1/chat`, {
     method: 'POST',
-    headers: auth(token),
-    body: JSON.stringify({ text }),
+    headers: { ...auth(token), 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionID: sessionId, messages }),
   });
+  const body = await res.text();
+  const chunks = body
+    .split('\n')
+    .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
+    .map((line) => JSON.parse(line.slice(6)));
+  return { status: res.status, body, chunks };
+}
+
+const userMsg = (text: string) => ({
+  id: 'u1',
+  role: 'user',
+  parts: [{ type: 'text', text }],
+});
 
 describe('鉴权', () => {
   it('无 token 与错 token 都返回 401，body 是 auth 分类', async () => {
@@ -176,22 +163,6 @@ describe('鉴权', () => {
 });
 
 describe('会话', () => {
-  it('创建会话返回 id，prompt 后 messages 含 user 消息', async () => {
-    const { baseUrl, token } = await start(mockModel([[textDelta('ok'), finish()]]));
-    const session = await createSession(baseUrl, token);
-    expect(typeof session.id).toBe('string');
-    await prompt(baseUrl, token, session.id, 'hi');
-    const messages = await (
-      await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
-    ).json();
-    expect(
-      messages.data.some(
-        (m: any) =>
-          m.role === 'user' && m.parts?.some((p: any) => p.type === 'text' && p.text === 'hi')
-      )
-    ).toBe(true);
-  });
-
   it('health / models / 列表 / 详情 / rename / interrupt 可用', async () => {
     const { baseUrl, token } = await start(mockModel([[textDelta('ok'), finish()]]));
     const headers = auth(token);
@@ -225,178 +196,123 @@ describe('会话', () => {
   });
 });
 
-describe('权限桥', () => {
-  it('deny 后工具失败且文件未写', async () => {
-    const { baseUrl, token, root } = await start(
-      mockModel([[toolCall('write', { path: 'x.txt', content: 'x' })], [textDelta('ok'), finish()]])
-    );
+describe('旧路由', () => {
+  it('/prompt、/events、/permissions 返回 404', async () => {
+    const { baseUrl, token } = await start(mockModel([[textDelta('ok'), finish()]]));
     const session = await createSession(baseUrl, token);
-    const askedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.PermissionAsked);
-    await prompt(baseUrl, token, session.id, 'write');
-    const asked = (await askedEvents).find((e) => e.type === EVENT.PermissionAsked);
-    expect(asked).toBeDefined();
-
-    const failedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.ToolFailed);
-    const decided = await fetch(`${baseUrl}/v1/permissions/${(asked!.data as any).id}`, {
+    const headers = auth(token);
+    const p = await fetch(`${baseUrl}/v1/sessions/${session.id}/prompt`, {
       method: 'POST',
-      headers: auth(token),
-      body: JSON.stringify({ decision: 'deny' }),
+      headers,
+      body: JSON.stringify({ text: 'x' }),
     });
-    expect(decided.status).toBe(200);
-    const failed = (await failedEvents).find((e) => e.type === EVENT.ToolFailed);
-    expect(failed).toBeDefined();
-    await expect(readFile(join(root, 'x.txt'))).rejects.toThrow();
+    expect(p.status).toBe(404);
+    const e = await fetch(`${baseUrl}/v1/events`, { headers });
+    expect(e.status).toBe(404);
+    const perm = await fetch(`${baseUrl}/v1/permissions/1`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ decision: 'allow' }),
+    });
+    expect(perm.status).toBe(404);
   });
+});
 
-  it('中断挂起的权限审批后 turn 结束、会话可复用且文件未写', async () => {
+describe('/v1/chat 权限审批', () => {
+  it('write 停在 approval-requested 且文件未写', async () => {
     const { baseUrl, token, root } = await start(
       mockModel([[toolCall('write', { path: 'x.txt', content: 'x' })]])
     );
     const session = await createSession(baseUrl, token);
-
-    // 先等到权限请求出现，确认审批已挂起。
-    const askedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.PermissionAsked);
-    await prompt(baseUrl, token, session.id, 'write');
-    const asked = (await askedEvents).find((e) => e.type === EVENT.PermissionAsked);
-    expect(asked).toBeDefined();
-
-    // 用 Last-Event-ID 续传，避免中断事件在订阅建立前广播而漏掉。
-    const endEvents = readEventsUntil(
-      baseUrl,
-      token,
-      (e) => e.type === EVENT.TurnInterrupted || e.type === EVENT.TurnFailed,
-      3000,
-      asked!.id
-    );
-    const interrupted = await fetch(`${baseUrl}/v1/sessions/${session.id}/interrupt`, {
-      method: 'POST',
-      headers: auth(token),
-    });
-    expect(interrupted.status).toBe(200);
-
-    const ended = (await endEvents).find(
-      (e) => e.type === EVENT.TurnInterrupted || e.type === EVENT.TurnFailed
-    );
-    expect(ended).toBeDefined();
-
-    // 文件未被写入
+    const res = await chat(baseUrl, token, session.id, [userMsg('write')]);
+    expect(res.status).toBe(200);
+    expect(res.chunks.some((c) => c.type === 'tool-approval-request')).toBe(true);
+    expect(res.body).toContain('[DONE]');
     await expect(readFile(join(root, 'x.txt'))).rejects.toThrow();
-
-    // 后续 prompt 不再 409
-    const second = await prompt(baseUrl, token, session.id, 'again');
-    expect(second.status).toBe(200);
   });
-});
 
-describe('错误分类', () => {
-  it('模型抛异常 → 事件与消息标 upstream、retryable 且不回传堆栈', async () => {
-    const boom = new MockLanguageModelV4({
-      provider: 'test',
-      modelId: 'm',
-      doStream: async () => {
-        throw new Error('secret stack trace');
-      },
-    });
-    const { baseUrl, token } = await start(boom);
+  it('补发批准响应后工具执行、文件写入、流结束', async () => {
+    const { baseUrl, token, root } = await start(
+      mockModel([[toolCall('write', { path: 'x.txt', content: 'x' })], [jsonReply('写入完成')]])
+    );
     const session = await createSession(baseUrl, token);
-    const failedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnFailed);
-    await prompt(baseUrl, token, session.id, 'x');
-    const failedEvent = (await failedEvents).find((e) => e.type === EVENT.TurnFailed);
-    expect(failedEvent?.data).toMatchObject({ code: 'upstream', retryable: true });
-    expect(JSON.stringify(failedEvent?.data)).not.toContain('secret stack trace');
+    await chat(baseUrl, token, session.id, [userMsg('write')]);
 
-    const messages = await (
-      await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
-    ).json();
-    const failed = messages.data.find((m: any) => m.role === 'assistant');
-    const err = failed?.metadata?.error;
-    expect(err).toMatchObject({ code: 'upstream', retryable: true });
-    expect(JSON.stringify(err)).not.toContain('secret stack trace');
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some(
+        (m) => m.role === 'assistant' && m.parts?.some((p: any) => p.state === 'approval-requested')
+      )
+    );
+    const assistant = list.find((m) => m.role === 'assistant');
+    const part = assistant.parts.find((p: any) => p.state === 'approval-requested');
+    part.state = 'approval-responded';
+    part.approval = { ...part.approval, approved: true };
+
+    const res = await chat(baseUrl, token, session.id, [userMsg('write'), assistant]);
+    expect(res.status).toBe(200);
+    expect(res.body).toContain('[DONE]');
+    await expect(readFile(join(root, 'x.txt'), 'utf8')).resolves.toBe('x');
   });
-});
 
-describe('历史重放', () => {
-  it('首轮工具调用后，第二轮模型收到 assistant tool-call 与 tool 结果', async () => {
-    const { model, calls } = recordingModel([
-      [toolCall('grep', { pattern: 'x', path: '.' }, 'c1')],
-      [textDelta('done'), finish()],
-    ]);
-    const { baseUrl, token } = await start(model);
+  it('拒绝后不写文件并返回拒绝输出', async () => {
+    const { baseUrl, token, root } = await start(
+      mockModel([[toolCall('write', { path: 'x.txt', content: 'x' })], [jsonReply('已拒绝')]])
+    );
     const session = await createSession(baseUrl, token);
+    await chat(baseUrl, token, session.id, [userMsg('write')]);
 
-    const firstDone = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnSucceeded);
-    await prompt(baseUrl, token, session.id, 'write');
-    await firstDone;
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some(
+        (m) => m.role === 'assistant' && m.parts?.some((p: any) => p.state === 'approval-requested')
+      )
+    );
+    const assistant = list.find((m) => m.role === 'assistant');
+    const part = assistant.parts.find((p: any) => p.state === 'approval-requested');
+    part.state = 'approval-responded';
+    part.approval = { ...part.approval, approved: false };
 
-    const secondDone = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnSucceeded);
-    await prompt(baseUrl, token, session.id, 'again');
-    await secondDone;
-
-    const secondTurn = calls.at(-1);
-    const assistant = secondTurn.find((m: any) => m.role === 'assistant');
-    expect(assistant).toBeDefined();
-    expect(assistant.content.find((p: any) => p.type === 'tool-call')).toMatchObject({
-      toolCallId: 'c1',
-      toolName: 'grep',
-    });
-    const tool = secondTurn.find((m: any) => m.role === 'tool');
-    expect(tool).toBeDefined();
-    expect(tool.content.find((p: any) => p.type === 'tool-result')).toMatchObject({
-      toolCallId: 'c1',
-      toolName: 'grep',
-    });
+    const res = await chat(baseUrl, token, session.id, [userMsg('write'), assistant]);
+    expect(res.status).toBe(200);
+    expect(res.body).toContain('已拒绝');
+    await expect(readFile(join(root, 'x.txt'))).rejects.toThrow();
   });
 });
 
-describe('/v1/chat', () => {
-  it('返回 UI message stream 且含 assistant 文本，GET messages 符合 uiMessageSchema', async () => {
+describe('/v1/chat 增量文本', () => {
+  it('多段 message delta 产生多个 text-delta，且拼起来是最终文本', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([
+        [
+          { type: 'text-delta', id: 't1', delta: '{"message":"你' },
+          { type: 'text-delta', id: 't1', delta: '好","filesChanged":[],"nextSteps":[]}' },
+        ],
+      ])
+    );
+    const session = await createSession(baseUrl, token);
+    const res = await chat(baseUrl, token, session.id, [userMsg('hi')]);
+    expect(res.status).toBe(200);
+    expect(res.chunks.some((c) => c.type === 'text-start')).toBe(true);
+    expect(res.chunks.some((c) => c.type === 'text-end')).toBe(true);
+    const deltas = res.chunks.filter((c) => c.type === 'text-delta').map((c) => c.delta);
+    expect(deltas.length).toBeGreaterThan(1);
+    expect(deltas.join('')).toBe('你好');
+    expect(res.body).not.toContain('{"message"');
+  });
+
+  it('消息可重建且符合 uiMessageSchema，metadata.output 落库', async () => {
     const { baseUrl, token } = await start(mockModel([[jsonReply('你好')]]));
     const session = await createSession(baseUrl, token);
-
-    const res = await fetch(`${baseUrl}/v1/chat`, {
-      method: 'POST',
-      headers: { ...auth(token), 'content-type': 'application/json' },
-      body: JSON.stringify({
-        sessionID: session.id,
-        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
-      }),
-    });
+    const res = await chat(baseUrl, token, session.id, [userMsg('hi')]);
     expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('text/event-stream');
-    const body = await res.text();
-    expect(body).toContain('你好');
-    expect(body).not.toContain('{"message"');
-    expect(body).toContain('[DONE]');
+    expect(res.body).toContain('你好');
 
-    const messages = await (
-      await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
-    ).json();
-    const list = messages.data as any[];
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some((m) => m.role === 'assistant')
+    );
     expect(list.some((m) => m.role === 'user')).toBe(true);
     const assistant = list.find((m) => m.role === 'assistant');
-    expect(assistant).toBeDefined();
     expect(assistant.parts.some((p: any) => p.type === 'text' && p.text === '你好')).toBe(true);
     expect((assistant.metadata?.output as any)?.message).toBe('你好');
     for (const m of list) expect(uiMessageSchema.safeParse(m).success).toBe(true);
-  });
-});
-
-describe('SSE 续传', () => {
-  it('Last-Event-ID 从内存日志回放其后的事件', async () => {
-    const { baseUrl, token } = await start(mockModel([[textDelta('ok'), finish()]]));
-    const session = await createSession(baseUrl, token);
-    const allEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnSucceeded);
-    await prompt(baseUrl, token, session.id, 'hi');
-    const all = await allEvents;
-
-    const replay = readEventsUntil(
-      baseUrl,
-      token,
-      (e) => e.id === all[all.length - 1].id,
-      3000,
-      all[1].id
-    );
-    const replayed = await replay;
-    expect(replayed.map((e) => e.id)).toEqual(all.slice(2).map((e) => e.id));
   });
 });
