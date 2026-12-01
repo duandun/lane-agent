@@ -7,10 +7,10 @@ import {
   type LaneAssistantMessage,
   type LaneErrorBody,
   type LaneEvent,
-  type LaneMessage,
   type LaneReasoningPart,
   type LaneTextPart,
   type LaneToolPart,
+  type LaneUserMessage,
   type SessionInfo,
 } from '@lane/lane-protocol';
 import { runTurn } from './agent';
@@ -26,9 +26,12 @@ export type LaneServerOptions = {
   model: LanguageModel;
 };
 
+// 过渡：任务 2 改存 UIMessage 后，这里直接换成 LaneMessage。
+type StoredMessage = LaneUserMessage | LaneAssistantMessage;
+
 type Session = {
   info: SessionInfo;
-  messages: LaneMessage[];
+  messages: StoredMessage[];
   abort?: AbortController;
   running: boolean;
 };
@@ -51,7 +54,7 @@ const INTERNAL_FAILURE: LaneErrorBody = {
 };
 
 // shortcut: M1 不携带工具历史，下一轮看不到上一轮的工具结果；持久化（M2）时再补全。
-function toModelMessages(messages: LaneMessage[]): ModelMessage[] {
+function toModelMessages(messages: StoredMessage[]): ModelMessage[] {
   const out: ModelMessage[] = [];
   for (const m of messages) {
     if (m.type === 'user') {
@@ -323,7 +326,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     }
 
     const now = Date.now();
-    const user: LaneMessage = {
+    const user: LaneUserMessage = {
       id: randomUUID(),
       sessionID: session.info.id,
       type: 'user',

@@ -123,8 +123,10 @@ describe('端到端闭环', () => {
       }
 
       const messages = await client.session.messages(session.id);
-      expect(messages.data.some((m) => m.type === 'user')).toBe(true);
-      expect(messages.data.some((m) => m.type === 'assistant')).toBe(true);
+      // 过渡：服务端仍是旧消息形状，任务 2 改为 UIMessage 后改用 role 断言。
+      const legacy = messages.data as unknown as Array<{ type: string }>;
+      expect(legacy.some((m) => m.type === 'user')).toBe(true);
+      expect(legacy.some((m) => m.type === 'assistant')).toBe(true);
       expect(await readFile(join(root, 'out.txt'), 'utf8')).toBe('done');
     } finally {
       // 先断开 SSE 订阅，再关服务器，否则 sub / close 会一直挂着。
