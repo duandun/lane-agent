@@ -20,7 +20,6 @@ const MAX_LIMIT = 200;
 
 const SCHEMA = `
 PRAGMA foreign_keys = ON;
-PRAGMA user_version = 1;
 
 CREATE TABLE IF NOT EXISTS session (
   id TEXT PRIMARY KEY,
@@ -57,14 +56,22 @@ function encodeCursor(value: SessionCursor | MessageCursor): string {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
 }
 
+/** 游标格式非法；server 层据此映射为 400，而不是字符串匹配错误文案。 */
+export class InvalidCursorError extends Error {
+  constructor() {
+    super('非法的游标');
+    this.name = 'InvalidCursorError';
+  }
+}
+
 function decodeCursor<T>(raw: string, valid: (value: unknown) => value is T): T {
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
   } catch {
-    throw new Error('非法的游标');
+    throw new InvalidCursorError();
   }
-  if (!valid(parsed)) throw new Error('非法的游标');
+  if (!valid(parsed)) throw new InvalidCursorError();
   return parsed;
 }
 
@@ -109,6 +116,9 @@ function toStoredSession(row: Record<string, unknown>): StoredSession {
 export function openDatabase(path: string): Database {
   const db = new DatabaseSync(path);
   db.exec(SCHEMA);
+  // 只在全新/旧库（版本 0）标记为 v1，未来 v2 的库不会被悄悄降级。
+  const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
+  if (version === 0) db.exec('PRAGMA user_version = 1');
   return db;
 }
 
@@ -168,7 +178,7 @@ export function updateSessionTitle(
   title: string
 ): StoredSession | undefined {
   const result = db
-    .prepare('UPDATE session SET title = ?, updated = ? WHERE id = ?')
+    .prepare('UPDATE session SET title = ?, updated = MAX(?, updated + 1) WHERE id = ?')
     .run(title, Date.now(), id);
   if (Number(result.changes) === 0) return undefined;
   return getSession(db, id);
@@ -185,18 +195,53 @@ export function appendMessage(
   sessionID: string,
   message: UIMessage
 ): { seq: number } {
-  const row = db
-    .prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM message WHERE session_id = ?')
-    .get(sessionID);
-  const seq = Number(row?.seq ?? 1);
-  db.prepare('INSERT INTO message (id, session_id, seq, data, created) VALUES (?, ?, ?, ?, ?)').run(
-    message.id,
-    sessionID,
-    seq,
-    JSON.stringify(message),
-    Date.now()
-  );
-  return { seq };
+  const stamp = Date.now();
+  db.exec('BEGIN');
+  try {
+    const row = db
+      .prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM message WHERE session_id = ?')
+      .get(sessionID);
+    const seq = Number(row?.seq ?? 1);
+    db.prepare(
+      'INSERT INTO message (id, session_id, seq, data, created) VALUES (?, ?, ?, ?, ?)'
+    ).run(message.id, sessionID, seq, JSON.stringify(message), stamp);
+    // updated 始终递增，保证会话列表排序在快速连续写入时也稳定。
+    db.prepare('UPDATE session SET updated = MAX(?, updated + 1) WHERE id = ?').run(
+      stamp,
+      sessionID
+    );
+    db.exec('COMMIT');
+    return { seq };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+/**
+ * 整段替换会话消息：seq 按数组顺序为 1..n。
+ * /v1/chat 每轮收到完整历史，配合 running 409 锁，这是唯一的写入语义。
+ */
+export function replaceMessages(db: Database, sessionID: string, messages: UIMessage[]): void {
+  const stamp = Date.now();
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM message WHERE session_id = ?').run(sessionID);
+    const insert = db.prepare(
+      'INSERT INTO message (id, session_id, seq, data, created) VALUES (?, ?, ?, ?, ?)'
+    );
+    messages.forEach((message, index) => {
+      insert.run(message.id, sessionID, index + 1, JSON.stringify(message), stamp);
+    });
+    db.prepare('UPDATE session SET updated = MAX(?, updated + 1) WHERE id = ?').run(
+      stamp,
+      sessionID
+    );
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function listMessages(
