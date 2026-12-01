@@ -13,7 +13,8 @@
     "paths": {
       "@core/*": ["./src/core/*"],
       "@web/*": ["./src/web/*"],
-      "@assets/*": ["./src/assets/*"]
+      "@assets/*": ["./src/assets/*"],
+      "@lane/lane-protocol": ["../../packages/lane-protocol/src/index.ts"]
     },
     "types": ["vite/client"]
   },

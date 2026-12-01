@@ -18,6 +18,7 @@ export default defineConfig({
       '@core': resolve('src/core'),
       '@web': resolve('src/web'),
       '@assets': resolve('src/assets'),
+      '@lane/lane-protocol': resolve('../../packages/lane-protocol/src/index.ts'),
     },
   },
   build: {
