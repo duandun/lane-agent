@@ -11,6 +11,7 @@ export default defineConfig({
       '@web': alias('apps/web/src/web'),
       '@assets': alias('apps/web/src/assets'),
       '@lane/lane-protocol': alias('packages/lane-protocol/src/index.ts'),
+      '@lane/kernel': alias('packages/kernel/src/index.ts'),
     },
   },
 });

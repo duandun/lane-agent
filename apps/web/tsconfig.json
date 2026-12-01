@@ -14,7 +14,8 @@
       "@core/*": ["./src/core/*"],
       "@web/*": ["./src/web/*"],
       "@assets/*": ["./src/assets/*"],
-      "@lane/lane-protocol": ["../../packages/lane-protocol/src/index.ts"]
+      "@lane/lane-protocol": ["../../packages/lane-protocol/src/index.ts"],
+      "@lane/kernel": ["../../packages/kernel/src/index.ts"]
     },
     "types": ["vite/client"]
   },
