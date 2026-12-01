@@ -37,6 +37,19 @@ type Decision = 'allow' | 'deny';
 
 const SYSTEM = '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。';
 
+// runTurn 的 turn.failed 只来自模型/流错误 → upstream；其余未预期异常 → internal。
+// 两个通道都只回传这份脱敏体，绝不带原始错误文本或堆栈。
+const UPSTREAM_FAILURE: LaneErrorBody = {
+  code: 'upstream',
+  message: '模型调用失败',
+  retryable: true,
+};
+const INTERNAL_FAILURE: LaneErrorBody = {
+  code: 'internal',
+  message: '运行失败',
+  retryable: false,
+};
+
 // shortcut: M1 不携带工具历史，下一轮看不到上一轮的工具结果；持久化（M2）时再补全。
 function toModelMessages(messages: LaneMessage[]): ModelMessage[] {
   const out: ModelMessage[] = [];
@@ -95,9 +108,8 @@ function ensureTool(msg: LaneAssistantMessage, id: string): LaneToolPart {
 }
 
 /** 把 runTurn 的事件增量折叠进 assistant 消息，GET messages 时可直接重建。 */
-function applyEvent(msg: LaneAssistantMessage, event: LaneEvent): void {
-  const d = event.data as any;
-  switch (event.type) {
+function applyEvent(msg: LaneAssistantMessage, type: string, d: any): void {
+  switch (type) {
     case EVENT.TextStarted:
       ensureText(msg, d.id);
       break;
@@ -145,8 +157,8 @@ function applyEvent(msg: LaneAssistantMessage, event: LaneEvent): void {
       break;
     }
     case EVENT.TurnFailed:
-      // 不把内部错误原文（可能含堆栈）带进消息。
-      msg.error = { code: 'internal', message: '模型调用失败', retryable: false };
+      // 失败体已由调用方分类并脱敏，绝不带原始错误文本/堆栈。
+      msg.error = d as LaneErrorBody;
       break;
     default:
       break;
@@ -199,6 +211,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     assistant: LaneAssistantMessage,
     signal: AbortSignal
   ): Promise<void> => {
+    let failed = false;
     try {
       const events = runTurn({
         model: opts.model,
@@ -215,11 +228,16 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           }),
       });
       for await (const event of events) {
-        broadcast(event.type, event.data);
-        applyEvent(assistant, event);
+        const data = event.type === EVENT.TurnFailed ? UPSTREAM_FAILURE : event.data;
+        if (event.type === EVENT.TurnFailed) failed = true;
+        broadcast(event.type, data);
+        applyEvent(assistant, event.type, data);
       }
     } catch {
-      assistant.error = { code: 'internal', message: '运行失败', retryable: false };
+      if (!failed) {
+        broadcast(EVENT.TurnFailed, INTERNAL_FAILURE);
+        applyEvent(assistant, EVENT.TurnFailed, INTERNAL_FAILURE);
+      }
     } finally {
       assistant.time.completed = Date.now();
       session.running = false;
