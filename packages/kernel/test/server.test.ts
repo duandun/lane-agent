@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MockLanguageModelV4 } from 'ai/test';
+import { createLaneServer, issueToken } from '../src/server';
+import { EVENT, type LaneEvent } from '@lane/lane-protocol';
+
+async function start(model: unknown) {
+  const root = await mkdtemp(join(tmpdir(), 'lane-'));
+  const { token } = issueToken(60_000);
+  const app = createLaneServer({ root, token, model: model as any });
+  const server = app.listen(0);
+  await new Promise((r) => server.once('listening', r));
+  const port = (server.address() as AddressInfo).port;
+  return { server, root, token, baseUrl: `http://127.0.0.1:${port}` };
+}
+
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+// 读 SSE 直到 pred 命中或超时；最后一个事件命中后立即断开。
+async function readEventsUntil(
+  baseUrl: string,
+  token: string,
+  pred: (e: LaneEvent) => boolean,
+  timeoutMs = 3000,
+  lastEventId?: string
+): Promise<LaneEvent[]> {
+  const headers: Record<string, string> = { ...auth(token) };
+  if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+  const ac = new AbortController();
+  const res = await fetch(`${baseUrl}/v1/events`, { headers, signal: ac.signal });
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  const out: LaneEvent[] = [];
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i = buf.indexOf('\n\n');
+      while (i !== -1) {
+        const line = buf
+          .slice(0, i)
+          .split('\n')
+          .find((x) => x.startsWith('data: '));
+        buf = buf.slice(i + 2);
+        i = buf.indexOf('\n\n');
+        if (!line) continue;
+        out.push(JSON.parse(line.slice(6)));
+        if (pred(out[out.length - 1])) return out;
+      }
+    }
+  } catch {
+    // abort 后视为读完
+  } finally {
+    clearTimeout(timer);
+    ac.abort();
+  }
+  return out;
+}
+
+// 构造规范 v4 流：每个 step 的 delta 前补 start、finish 前补 end，缺失 finish 时按 tool-call 补。
+// steps[i] 是第 i 次模型调用的 part 序列，耗尽后复用最后一步。
+const usage = () => ({ inputTokens: { total: 1 }, outputTokens: { total: 1 } });
+
+function mockModel(steps: any[][]): MockLanguageModelV4 {
+  let i = 0;
+  return new MockLanguageModelV4({
+    provider: 'test',
+    modelId: 'm',
+    doStream: async () =>
+      ({
+        stream: new ReadableStream({
+          start(c) {
+            const step = steps[Math.min(i++, steps.length - 1)] ?? [];
+            const open = new Map<string, 'text' | 'reasoning'>();
+            const close = () => {
+              for (const [id, kind] of open) c.enqueue({ type: `${kind}-end`, id });
+              open.clear();
+            };
+            for (const p of step) {
+              if (p.type === 'finish') close();
+              if (p.type === 'text-start') open.set(p.id, 'text');
+              if (p.type === 'reasoning-start') open.set(p.id, 'reasoning');
+              if ((p.type === 'text-delta' || p.type === 'reasoning-delta') && !open.has(p.id)) {
+                const kind = p.type === 'text-delta' ? 'text' : 'reasoning';
+                open.set(p.id, kind);
+                c.enqueue({ type: `${kind}-start`, id: p.id });
+              }
+              if (p.type === 'text-end' || p.type === 'reasoning-end') open.delete(p.id);
+              c.enqueue(p);
+            }
+            close();
+            if (!step.some((p: any) => p.type === 'finish')) {
+              const sawToolCall = step.some((p: any) => p.type === 'tool-call');
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: sawToolCall ? 'tool-calls' : 'stop', raw: undefined },
+                usage: usage(),
+              });
+            }
+            c.close();
+          },
+        }),
+      }) as any,
+  });
+}
+
+const toolCall = (toolName: string, input: unknown, id = 'c1') => ({
+  type: 'tool-call',
+  toolCallId: id,
+  toolName,
+  input: JSON.stringify(input),
+});
+const textDelta = (delta: string, id = 't1') => ({ type: 'text-delta', id, delta });
+const finish = () => ({
+  type: 'finish',
+  finishReason: { unified: 'stop', raw: 'stop' },
+  usage: usage(),
+});
+
+async function createSession(baseUrl: string, token: string): Promise<{ id: string }> {
+  const res = await fetch(`${baseUrl}/v1/sessions`, {
+    method: 'POST',
+    headers: auth(token),
+    body: '{}',
+  });
+  return res.json();
+}
+
+const prompt = (baseUrl: string, token: string, id: string, text: string) =>
+  fetch(`${baseUrl}/v1/sessions/${id}/prompt`, {
+    method: 'POST',
+    headers: auth(token),
+    body: JSON.stringify({ text }),
+  });
+
+describe('鉴权', () => {
+  it('无 token 与错 token 都返回 401，body 是 auth 分类', async () => {
+    const { baseUrl } = await start(mockModel([[textDelta('ok'), finish()]]));
+    const noAuth = await fetch(`${baseUrl}/v1/sessions`);
+    expect(noAuth.status).toBe(401);
+    expect(await noAuth.json()).toMatchObject({ code: 'auth', retryable: false });
+    const bad = await fetch(`${baseUrl}/v1/sessions`, { headers: auth('wrong') });
+    expect(bad.status).toBe(401);
+  });
+});
+
+describe('会话', () => {
+  it('创建会话返回 id，prompt 后 messages 含 user 消息', async () => {
+    const { baseUrl, token } = await start(mockModel([[textDelta('ok'), finish()]]));
+    const session = await createSession(baseUrl, token);
+    expect(typeof session.id).toBe('string');
+    await prompt(baseUrl, token, session.id, 'hi');
+    const messages = await (
+      await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
+    ).json();
+    expect(messages.data.some((m: any) => m.type === 'user' && m.text === 'hi')).toBe(true);
+  });
+
+  it('health / models / 列表 / 详情 / rename / interrupt 可用', async () => {
+    const { baseUrl, token } = await start(mockModel([[textDelta('ok'), finish()]]));
+    const headers = auth(token);
+    const health = await (await fetch(`${baseUrl}/v1/health`, { headers })).json();
+    expect(Array.isArray(health.capabilities)).toBe(true);
+    const models = await (await fetch(`${baseUrl}/v1/models`, { headers })).json();
+    expect(models.data.length).toBeGreaterThan(0);
+
+    const session = await createSession(baseUrl, token);
+    const list = await (await fetch(`${baseUrl}/v1/sessions`, { headers })).json();
+    expect(list.data.map((s: any) => s.id)).toContain(session.id);
+    const renamed = await (
+      await fetch(`${baseUrl}/v1/sessions/${session.id}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: '改个名' }),
+      })
+    ).json();
+    expect(renamed.title).toBe('改个名');
+    const detail = await (await fetch(`${baseUrl}/v1/sessions/${session.id}`, { headers })).json();
+    expect(detail.title).toBe('改个名');
+    const interrupted = await fetch(`${baseUrl}/v1/sessions/${session.id}/interrupt`, {
+      method: 'POST',
+      headers,
+    });
+    expect(interrupted.status).toBe(200);
+
+    const missing = await fetch(`${baseUrl}/v1/sessions/nope`, { headers });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ code: 'not-found' });
+  });
+});
+
+describe('权限桥', () => {
+  it('deny 后工具失败且文件未写', async () => {
+    const { baseUrl, token, root } = await start(
+      mockModel([[toolCall('write', { path: 'x.txt', content: 'x' })], [textDelta('ok'), finish()]])
+    );
+    const session = await createSession(baseUrl, token);
+    const askedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.PermissionAsked);
+    await prompt(baseUrl, token, session.id, 'write');
+    const asked = (await askedEvents).find((e) => e.type === EVENT.PermissionAsked);
+    expect(asked).toBeDefined();
+
+    const failedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.ToolFailed);
+    const decided = await fetch(`${baseUrl}/v1/permissions/${(asked!.data as any).id}`, {
+      method: 'POST',
+      headers: auth(token),
+      body: JSON.stringify({ decision: 'deny' }),
+    });
+    expect(decided.status).toBe(200);
+    const failed = (await failedEvents).find((e) => e.type === EVENT.ToolFailed);
+    expect(failed).toBeDefined();
+    await expect(readFile(join(root, 'x.txt'))).rejects.toThrow();
+  });
+});
+
+describe('错误分类', () => {
+  it('模型抛异常 → 消息标 internal 且不回传堆栈', async () => {
+    const boom = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () => {
+        throw new Error('secret stack trace');
+      },
+    });
+    const { baseUrl, token } = await start(boom);
+    const session = await createSession(baseUrl, token);
+    const failedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnFailed);
+    await prompt(baseUrl, token, session.id, 'x');
+    await failedEvents;
+    const messages = await (
+      await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
+    ).json();
+    const failed = messages.data.find((m: any) => m.type === 'assistant');
+    const err = failed?.error;
+    expect(err.code).toBe('internal');
+    expect(JSON.stringify(err)).not.toContain('secret stack trace');
+  });
+});
+
+describe('SSE 续传', () => {
+  it('Last-Event-ID 从内存日志回放其后的事件', async () => {
+    const { baseUrl, token } = await start(mockModel([[textDelta('ok'), finish()]]));
+    const session = await createSession(baseUrl, token);
+    const allEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnSucceeded);
+    await prompt(baseUrl, token, session.id, 'hi');
+    const all = await allEvents;
+
+    const replay = readEventsUntil(
+      baseUrl,
+      token,
+      (e) => e.id === all[all.length - 1].id,
+      3000,
+      all[1].id
+    );
+    const replayed = await replay;
+    expect(replayed.map((e) => e.id)).toEqual(all.slice(2).map((e) => e.id));
+  });
+});
