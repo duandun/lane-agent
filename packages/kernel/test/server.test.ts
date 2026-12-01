@@ -11,7 +11,12 @@ import { uiMessageSchema } from '@lane/lane-protocol';
 async function start(model: unknown, ttlMs = 60_000) {
   const root = await mkdtemp(join(tmpdir(), 'lane-'));
   const { token } = issueToken(ttlMs);
-  const app = createLaneServer({ root, token, model: model as any });
+  const app = createLaneServer({
+    root,
+    token,
+    model: model as any,
+    databasePath: join(root, 'kernel.db'),
+  });
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   const port = (server.address() as AddressInfo).port;
