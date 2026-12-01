@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { UIMessage } from 'ai';
 import {
   appendMessage,
@@ -7,9 +10,11 @@ import {
   deleteSession,
   getMeta,
   getSession,
+  InvalidCursorError,
   listMessages,
   listSessions,
   openDatabase,
+  replaceMessages,
   setMeta,
   updateSessionTitle,
 } from '../src/db';
@@ -32,6 +37,26 @@ describe('openDatabase', () => {
     expect(getSession(db, 'missing')).toBeUndefined();
     db.close();
   });
+
+  it('文件路径可打开重读，且更高版本的库不会被降级', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lane-db-'));
+    const path = join(dir, 'kernel.db');
+    const db = openDatabase(path);
+    const s = createSession(db, { location: '/w', title: 'file' });
+    db.close();
+
+    const reopened = openDatabase(path);
+    expect(getSession(reopened, s.id)).toEqual(s);
+    expect(reopened.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
+    // 模拟未来 v2 库：再次打开不应被重置回 1。
+    reopened.exec('PRAGMA user_version = 2');
+    reopened.close();
+
+    const future = openDatabase(path);
+    expect(future.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+    future.close();
+    await rm(dir, { recursive: true, force: true });
+  });
 });
 
 describe('listSessions', () => {
@@ -53,6 +78,51 @@ describe('listSessions', () => {
     db.close();
   });
 
+  it('刚好一页时 next 为 null', () => {
+    const db = openDatabase(':memory:');
+    createSession(db, { location: '/w', title: 'a' });
+    createSession(db, { location: '/w', title: 'b' });
+    const page = listSessions(db, { limit: 2 });
+    expect(page.data).toHaveLength(2);
+    expect(page.next).toBeNull();
+    db.close();
+  });
+
+  it('limit 超过 200 时按上限截断', () => {
+    const db = openDatabase(':memory:');
+    for (let i = 0; i < 201; i += 1) createSession(db, { location: '/w', title: `s${i}` });
+    const page = listSessions(db, { limit: 500 });
+    expect(page.data).toHaveLength(200);
+    expect(page.next).toBeTypeOf('string');
+    db.close();
+  });
+
+  it('游标指向已删除行时不崩溃，返回剩余页', () => {
+    const db = openDatabase(':memory:');
+    ['a', 'b', 'c'].forEach((t) => createSession(db, { location: '/w', title: t }));
+    const page1 = listSessions(db, { limit: 2 });
+    const deleted = page1.data[1];
+    deleteSession(db, deleted.id);
+
+    // 游标是值边界而非行引用，源行被删仍能继续翻页。
+    const page2 = listSessions(db, { limit: 2, cursor: page1.next! });
+    expect(page2.data).toHaveLength(1);
+    expect(page2.data[0].id).not.toBe(deleted.id);
+    db.close();
+  });
+
+  it('非法 cursor 抛 InvalidCursorError', () => {
+    const db = openDatabase(':memory:');
+    expect(() => listSessions(db, { limit: 2, cursor: 'not-base64!!' })).toThrow(
+      InvalidCursorError
+    );
+    // 合法 base64 但不是游标 JSON
+    expect(() =>
+      listSessions(db, { limit: 2, cursor: Buffer.from('{}').toString('base64') })
+    ).toThrow(InvalidCursorError);
+    db.close();
+  });
+
   it('默认排除归档，archived=true 只返回归档', () => {
     const db = openDatabase(':memory:');
     const active = createSession(db, { location: '/w', title: 'active' });
@@ -63,16 +133,6 @@ describe('listSessions', () => {
     expect(listSessions(db, { limit: 10, archived: true }).data.map((s) => s.id)).toEqual([
       archived.id,
     ]);
-    db.close();
-  });
-
-  it('非法 cursor 抛错', () => {
-    const db = openDatabase(':memory:');
-    expect(() => listSessions(db, { limit: 2, cursor: 'not-base64!!' })).toThrow(/游标/);
-    // 合法 base64 但不是游标 JSON
-    expect(() =>
-      listSessions(db, { limit: 2, cursor: Buffer.from('{}').toString('base64') })
-    ).toThrow(/游标/);
     db.close();
   });
 });
@@ -87,7 +147,7 @@ describe('updateSessionTitle', () => {
     expect(updated.title).toBe('新');
     expect(updated.createdAt).toBe(before.createdAt);
     expect(updated.location).toBe('/w');
-    expect(updated.updatedAt).toBeGreaterThanOrEqual(before.updatedAt);
+    expect(updated.updatedAt).toBeGreaterThan(before.updatedAt);
     expect(getSession(db, s.id)!.title).toBe('新');
     expect(updateSessionTitle(db, 'missing', 'x')).toBeUndefined();
     db.close();
@@ -111,9 +171,10 @@ describe('deleteSession', () => {
 });
 
 describe('appendMessage / listMessages', () => {
-  it('seq 从 1 单调递增，消息 JSON 往返一致', () => {
+  it('seq 从 1 单调递增，消息 JSON 往返一致，updated 递增', () => {
     const db = openDatabase(':memory:');
     const s = createSession(db, { location: '/w', title: 'x' });
+    const before = getSession(db, s.id)!.updatedAt;
     const m1 = msg('m1', '一');
     const m2 = msg('m2', '二');
     expect(appendMessage(db, s.id, m1).seq).toBe(1);
@@ -122,6 +183,7 @@ describe('appendMessage / listMessages', () => {
     const all = listMessages(db, s.id, { limit: 10 });
     expect(all.next).toBeNull();
     expect(all.data).toEqual([m2, m1]); // seq 倒序
+    expect(getSession(db, s.id)!.updatedAt).toBeGreaterThan(before);
     db.close();
   });
 
@@ -140,10 +202,40 @@ describe('appendMessage / listMessages', () => {
     db.close();
   });
 
-  it('非法 cursor 抛错', () => {
+  it('非法 cursor 抛 InvalidCursorError', () => {
     const db = openDatabase(':memory:');
     const s = createSession(db, { location: '/w', title: 'x' });
-    expect(() => listMessages(db, s.id, { limit: 2, cursor: 'xxx!!' })).toThrow(/游标/);
+    expect(() => listMessages(db, s.id, { limit: 2, cursor: 'xxx!!' })).toThrow(InvalidCursorError);
+    db.close();
+  });
+});
+
+describe('replaceMessages', () => {
+  it('整段替换按数组顺序写 seq 1..n，重复 id 可再次写入', () => {
+    const db = openDatabase(':memory:');
+    const s = createSession(db, { location: '/w', title: 'x' });
+    const before = getSession(db, s.id)!.updatedAt;
+    const history = [msg('m1', '一'), msg('m2', '二')];
+
+    replaceMessages(db, s.id, history);
+    expect(listMessages(db, s.id, { limit: 10 }).data).toEqual([history[1], history[0]]);
+
+    // 同一批 id 再次替换不冲突：先删后插，符合每轮传完整历史的语义。
+    replaceMessages(db, s.id, history);
+    expect(listMessages(db, s.id, { limit: 10 }).data).toEqual([history[1], history[0]]);
+    expect(getSession(db, s.id)!.updatedAt).toBeGreaterThan(before);
+    db.close();
+  });
+
+  it('替换为更短的历史会清掉多余旧消息', () => {
+    const db = openDatabase(':memory:');
+    const s = createSession(db, { location: '/w', title: 'x' });
+    appendMessage(db, s.id, msg('old1', 'a'));
+    appendMessage(db, s.id, msg('old2', 'b'));
+
+    const kept = msg('new1', 'c');
+    replaceMessages(db, s.id, [kept]);
+    expect(listMessages(db, s.id, { limit: 10 }).data).toEqual([kept]);
     db.close();
   });
 });
