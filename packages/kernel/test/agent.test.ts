@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -98,6 +98,19 @@ describe('makeFileTools', () => {
     expect(tools.glob.requiresPermission).toBe(false);
     expect(tools.write.requiresPermission).toBe(true);
     expect(tools.bash.requiresPermission).toBe(true);
+  });
+
+  // Windows 无权限时 fs.symlink 会失败，跳过（macOS/Linux 正常）。
+  it.skipIf(process.platform === 'win32')('软链接指向根外时 read/write 抛越界', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-'));
+    const external = await mkdtemp(join(tmpdir(), 'outside-'));
+    await symlink(external, join(root, 'link'), 'dir');
+    await writeFile(join(external, 'secret.txt'), 'secret');
+    const tools = makeFileTools(root);
+    await expect(tools.read.execute({ path: join('link', 'secret.txt') })).rejects.toThrow(/越界/);
+    await expect(
+      tools.write.execute({ path: join('link', 'out.txt'), content: 'x' })
+    ).rejects.toThrow(/越界/);
   });
 
   it('bash 在 root 内执行，grep/glob 命中真实结果', async () => {

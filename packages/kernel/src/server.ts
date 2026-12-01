@@ -172,7 +172,10 @@ function applyEvent(msg: LaneAssistantMessage, type: string, d: any): void {
 export function createLaneServer(opts: LaneServerOptions): Express {
   const app = express();
   const sessions = new Map<string, Session>();
-  const permissions = new Map<string, (decision: Decision) => void>();
+  const permissions = new Map<
+    string,
+    { resolve: (decision: Decision) => void; sessionId: string }
+  >();
   const clients = new Set<Response>();
   const log: LaneEvent[] = [];
   let seq = 0;
@@ -206,12 +209,24 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     return session;
   };
 
+  // 拒绝某会话所有待审批权限：中断或异常收尾时调用，避免审批 Promise 永久挂起。
+  const denyPendingPermissions = (sessionId: string): void => {
+    for (const [id, p] of permissions) {
+      if (p.sessionId === sessionId) {
+        permissions.delete(id);
+        p.resolve('deny');
+      }
+    }
+  };
+
   const runPrompt = async (
     session: Session,
     assistant: LaneAssistantMessage,
     signal: AbortSignal
   ): Promise<void> => {
     let failed = false;
+    // 中断时先把该会话待审批权限全部拒绝，避免 onPermission 的 Promise 永久挂起导致 finally 不执行。
+    signal.addEventListener('abort', () => denyPendingPermissions(session.info.id), { once: true });
     try {
       const events = runTurn({
         model: opts.model,
@@ -223,7 +238,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         baseSeq: 0, // 广播时会重排 seq，这里的值不使用
         onPermission: (req) =>
           new Promise<Decision>((resolve) => {
-            permissions.set(req.id, resolve);
+            permissions.set(req.id, { resolve, sessionId: session.info.id });
             broadcast(EVENT.PermissionAsked, req);
           }),
       });
@@ -239,6 +254,8 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         applyEvent(assistant, EVENT.TurnFailed, INTERNAL_FAILURE);
       }
     } finally {
+      // 兜底：无论以何种方式结束，都不留下挂起的审批。
+      denyPendingPermissions(session.info.id);
       assistant.time.completed = Date.now();
       session.running = false;
       session.abort = undefined;
@@ -339,14 +356,14 @@ export function createLaneServer(opts: LaneServerOptions): Express {
   });
 
   app.post('/v1/permissions/:id', (req, res) => {
-    const resolve = permissions.get(String(req.params.id));
-    if (!resolve) return fail(res, 404, 'not-found', '审批请求不存在或已处理');
+    const entry = permissions.get(String(req.params.id));
+    if (!entry) return fail(res, 404, 'not-found', '审批请求不存在或已处理');
     const decision = req.body?.decision;
     if (decision !== 'allow' && decision !== 'deny') {
       return fail(res, 400, 'invalid-request', 'decision 必须是 allow 或 deny');
     }
     permissions.delete(String(req.params.id));
-    resolve(decision);
+    entry.resolve(decision);
     res.json({ ok: true });
   });
 

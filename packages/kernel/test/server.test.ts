@@ -225,6 +225,45 @@ describe('权限桥', () => {
     expect(failed).toBeDefined();
     await expect(readFile(join(root, 'x.txt'))).rejects.toThrow();
   });
+
+  it('中断挂起的权限审批后 turn 结束、会话可复用且文件未写', async () => {
+    const { baseUrl, token, root } = await start(
+      mockModel([[toolCall('write', { path: 'x.txt', content: 'x' })]])
+    );
+    const session = await createSession(baseUrl, token);
+
+    // 先等到权限请求出现，确认审批已挂起。
+    const askedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.PermissionAsked);
+    await prompt(baseUrl, token, session.id, 'write');
+    const asked = (await askedEvents).find((e) => e.type === EVENT.PermissionAsked);
+    expect(asked).toBeDefined();
+
+    // 用 Last-Event-ID 续传，避免中断事件在订阅建立前广播而漏掉。
+    const endEvents = readEventsUntil(
+      baseUrl,
+      token,
+      (e) => e.type === EVENT.TurnInterrupted || e.type === EVENT.TurnFailed,
+      3000,
+      asked!.id
+    );
+    const interrupted = await fetch(`${baseUrl}/v1/sessions/${session.id}/interrupt`, {
+      method: 'POST',
+      headers: auth(token),
+    });
+    expect(interrupted.status).toBe(200);
+
+    const ended = (await endEvents).find(
+      (e) => e.type === EVENT.TurnInterrupted || e.type === EVENT.TurnFailed
+    );
+    expect(ended).toBeDefined();
+
+    // 文件未被写入
+    await expect(readFile(join(root, 'x.txt'))).rejects.toThrow();
+
+    // 后续 prompt 不再 409
+    const second = await prompt(baseUrl, token, session.id, 'again');
+    expect(second.status).toBe(200);
+  });
 });
 
 describe('错误分类', () => {
