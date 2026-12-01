@@ -4,6 +4,7 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
+import { APICallError } from 'ai';
 import { createLaneServer, issueToken } from '../src/server';
 import { uiMessageSchema } from '@lane/lane-protocol';
 
@@ -279,7 +280,7 @@ describe('/v1/chat 权限审批', () => {
 });
 
 describe('/v1/chat 错误分类', () => {
-  it('模型抛错 → 流干净结束、metadata.error 脱敏、不回传堆栈', async () => {
+  it('非 API 的流错误 → 流干净结束、metadata.error 归内部、不回传堆栈', async () => {
     const boom = new MockLanguageModelV4({
       provider: 'test',
       modelId: 'm',
@@ -301,8 +302,112 @@ describe('/v1/chat 错误分类', () => {
       msgs.some((m) => m.role === 'assistant' && m.metadata?.error)
     );
     const assistant = list.find((m) => m.role === 'assistant');
-    expect(assistant.metadata.error).toMatchObject({ code: 'upstream', retryable: true });
+    expect(assistant.metadata.error).toMatchObject({ code: 'internal', retryable: false });
     expect(JSON.stringify(assistant.metadata.error)).not.toContain('secret stack trace');
+  });
+
+  it('provider API 错误 → metadata.error 归上游、可重试', async () => {
+    const boom = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () => {
+        throw new APICallError({
+          message: 'secret provider body',
+          url: 'http://upstream.test',
+          requestBodyValues: {},
+          statusCode: 502,
+          responseBody: '',
+          isRetryable: false,
+        });
+      },
+    });
+    const { baseUrl, token } = await start(boom);
+    const session = await createSession(baseUrl, token);
+    const res = await chat(baseUrl, token, session.id, [userMsg('x')]);
+    expect(res.status).toBe(200);
+    expect(res.body).not.toContain('secret provider body');
+
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some((m) => m.role === 'assistant' && m.metadata?.error)
+    );
+    const assistant = list.find((m) => m.role === 'assistant');
+    expect(assistant.metadata.error).toMatchObject({ code: 'upstream', retryable: true });
+  });
+});
+
+describe('/v1/chat 请求校验', () => {
+  it('messages 形状不合法 → 400 invalid-request', async () => {
+    const { baseUrl, token } = await start(mockModel([[jsonReply('ok')]]));
+    const session = await createSession(baseUrl, token);
+    const res = await chat(baseUrl, token, session.id, [
+      { id: 1, role: 'user', parts: [{ type: 'text', text: 'x' }] },
+    ]);
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.body)).toMatchObject({ code: 'invalid-request', retryable: false });
+  });
+});
+
+describe('/v1/chat 客户端断开', () => {
+  it('中途断开 → 流结束、不落失败的 assistant 消息', async () => {
+    let abortedSeen = false;
+    let markAborted!: () => void;
+    const aborted = new Promise<void>(
+      (resolve) =>
+        (markAborted = () => {
+          abortedSeen = true;
+          resolve();
+        })
+    );
+    const slow = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async ({ abortSignal }) => {
+        abortSignal?.addEventListener('abort', () => markAborted());
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
+              c.enqueue({ type: 'text-delta', id: 't1', delta: '{"message":"半' });
+              // 保持打开，等待服务端 abort。
+            },
+          }),
+        } as any;
+      },
+    });
+    const { baseUrl, token } = await start(slow);
+    const session = await createSession(baseUrl, token);
+    const res = await fetch(`${baseUrl}/v1/chat`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionID: session.id, messages: [userMsg('hi')] }),
+    });
+    expect(res.status).toBe(200);
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (!text.includes('"type":"text-delta"')) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    expect(text).toContain('text-delta');
+    // 断开前没有原始错误泄露到流里。
+    expect(text).not.toContain('error');
+
+    await reader.cancel();
+    // 客户端取消后流已结束。
+    expect((await reader.read()).done).toBe(true);
+    // 服务端 res close → abort；等 abort 传播与 onEnd 收尾。
+    await Promise.race([aborted, new Promise((r) => setTimeout(r, 2000))]);
+    expect(abortedSeen).toBe(true);
+    await new Promise((r) => setTimeout(r, 100));
+
+    // 实际行为：中断时 run.messages 为 undefined，会话只保留客户端历史。
+    const list = await getMessages(baseUrl, token, session.id);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ role: 'user' });
+    expect(list.some((m: any) => m.role === 'assistant' || m.metadata?.error)).toBe(false);
   });
 });
 

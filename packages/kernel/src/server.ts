@@ -4,7 +4,8 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { createUIMessageStreamResponse } from 'ai';
 import type { LanguageModel } from 'ai';
 import type { LaneErrorBody, LaneMessage, SessionInfo } from '@lane/lane-protocol';
-import { runChat, type ChatRun } from './agent';
+import { uiMessageSchema } from '@lane/lane-protocol';
+import { INTERNAL_FAILURE, runChat, UPSTREAM_FAILURE, type ChatRun } from './agent';
 import { requireToken } from './auth';
 import { listModels } from './models';
 
@@ -123,17 +124,9 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     }
     if (session.running) return fail(res, 409, 'invalid-request', '会话正在运行', true);
 
-    // 信任边界：入会话前做最轻量形状校验，非法直接 400。
-    for (const m of messages) {
-      const ok =
-        m &&
-        typeof m === 'object' &&
-        typeof (m as any).id === 'string' &&
-        ((m as any).role === 'user' ||
-          (m as any).role === 'assistant' ||
-          (m as any).role === 'system') &&
-        Array.isArray((m as any).parts);
-      if (!ok) return fail(res, 400, 'invalid-request', 'messages 形状不合法');
+    // 信任边界：只做结构校验（part 细节交给 AI SDK），非法直接 400 而不是 500。
+    if (!messages.every((m: unknown) => uiMessageSchema.safeParse(m).success)) {
+      return fail(res, 400, 'invalid-request', 'messages 形状不合法');
     }
 
     session.messages = [...(messages as LaneMessage[])];
@@ -164,15 +157,10 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         abortSignal: abort.signal,
       });
     } catch {
-      // 同步阶段（转换/建流）失败：中断 vs 上游分类，不回传原始错误。
+      // 同步阶段（转换/建流）失败：中断归内部，其余归上游；不回传原始错误。
       finish();
-      return fail(
-        res,
-        500,
-        abort.signal.aborted ? 'internal' : 'upstream',
-        '运行失败',
-        !abort.signal.aborted
-      );
+      const failure = abort.signal.aborted ? INTERNAL_FAILURE : UPSTREAM_FAILURE;
+      return fail(res, 500, failure.code, failure.message, failure.retryable);
     }
 
     // 折叠完成后写回完整消息列表（历史 + 本轮 assistant），并释放会话。

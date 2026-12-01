@@ -15,7 +15,8 @@ export type LaneChatOptions = {
 /** 内核 /v1/chat 使用 UI message stream，直接用 AI SDK 默认 transport。 */
 export function createLaneChatTransport(opts: LaneChatOptions): DefaultChatTransport<UIMessage> {
   return new DefaultChatTransport<UIMessage>({
-    api: `${opts.baseUrl}/v1/chat`,
+    // 与 makeClient 一致，去掉末尾斜杠再拼路径。
+    api: `${opts.baseUrl.replace(/\/+$/, '')}/v1/chat`,
     headers: { Authorization: `Bearer ${opts.token}` },
     body: { sessionID: opts.sessionID },
   });
