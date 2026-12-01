@@ -20,6 +20,7 @@ import {
   type Database,
   type StoredSession,
 } from './db';
+import { migrateLegacyDatabase } from './migrate';
 import { listModels } from './models';
 
 export { issueToken } from './auth';
@@ -29,7 +30,7 @@ export type LaneServerOptions = {
   token: string;
   model: LanguageModel;
   databasePath: string;
-  /** Task 3 迁移旧库时使用；本任务只透传，不读取。 */
+  /** 旧 opencode.db 路径；提供时启动一次性迁入新库（只读打开，失败只记日志）。 */
   legacyDatabasePath?: string;
 };
 
@@ -57,6 +58,7 @@ function toInfo(s: StoredSession): SessionInfo {
 export function createLaneServer(opts: LaneServerOptions): Express {
   const app = express();
   const db: Database = openDatabase(opts.databasePath);
+  if (opts.legacyDatabasePath) migrateLegacyDatabase(db, opts.legacyDatabasePath);
   const running = new Map<string, Running>();
 
   const fail = (
