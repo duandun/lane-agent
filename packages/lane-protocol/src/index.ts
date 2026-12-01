@@ -1,6 +1,5 @@
 export type {
   LaneEvent,
-  SessionInfo,
   PartTime,
   LaneTextPart,
   LaneReasoningPart,
@@ -9,8 +8,16 @@ export type {
   LaneUserMessage,
   LaneAssistantMessage,
   LaneMessage,
-  PermissionRequest,
 } from './types';
-export type { LaneErrorBody } from './error';
+export type { SessionInfo, PermissionRequest, LaneErrorBody } from './schemas';
+export {
+  SessionInfoSchema,
+  PermissionRequestSchema,
+  LaneErrorSchema,
+  LaneEventSchema,
+  uiMessageSchema,
+  parseEvent,
+  safeParseEvent,
+} from './schemas';
 export { EVENT } from './events';
 export { encodeEvent, createEventDecoder } from './sse';

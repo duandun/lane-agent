@@ -1,4 +1,5 @@
-import type { LaneErrorBody } from './error';
+import type { UIMessage } from 'ai';
+import type { LaneErrorBody } from './schemas';
 
 /** SSE 每条 data 帧的信封，seq 用于去重与 Last-Event-ID 续传。 */
 export type LaneEvent<T = unknown> = {
@@ -7,14 +8,6 @@ export type LaneEvent<T = unknown> = {
   created: number;
   type: string;
   data: T;
-};
-
-export type SessionInfo = {
-  id: string;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  location: string;
 };
 
 /** 消息片段共用的时间信息。 */
@@ -47,6 +40,7 @@ export type LaneToolPart = {
 
 export type LanePart = LaneTextPart | LaneReasoningPart | LaneToolPart;
 
+// 过渡类型：内核 server 仍在用旧形状折叠事件，任务 2 改存 UIMessage 后删除。
 export type LaneUserMessage = {
   id: string;
   sessionID: string;
@@ -64,6 +58,5 @@ export type LaneAssistantMessage = {
   time: { created: number; completed?: number };
 };
 
-export type LaneMessage = LaneUserMessage | LaneAssistantMessage;
-
-export type PermissionRequest = { id: string; toolName: string; input: unknown };
+/** 线上与持久化的统一消息类型，采用 AI SDK 的 UIMessage。 */
+export type LaneMessage = UIMessage;

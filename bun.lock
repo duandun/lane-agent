@@ -150,6 +150,12 @@
     "packages/lane-protocol": {
       "name": "@lane/lane-protocol",
       "version": "0.0.0",
+      "dependencies": {
+        "zod": "^4.1.0",
+      },
+      "devDependencies": {
+        "ai": "^7.0.0",
+      },
     },
     "packages/protocol": {
       "name": "@lane/protocol",
