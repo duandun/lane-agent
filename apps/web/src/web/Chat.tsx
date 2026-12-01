@@ -246,7 +246,16 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
       providerID: item.providerID,
       modelID: item.id,
     }));
-    setModelOptions(options);
+    // 保存/编辑自定义模型会触发配置 reload，服务端返回的顺序可能变；保留已有顺序，只追加新模型。
+    setModelOptions((current) => {
+      const byValue = new Map(options.map((item) => [item.value, item]));
+      const kept = current.flatMap((item) => {
+        const next = byValue.get(item.value);
+        return next ? [next] : [];
+      });
+      const known = new Set(current.map((item) => item.value));
+      return [...kept, ...options.filter((item) => !known.has(item.value))];
+    });
     // 列表可能先是空的，或只有内置模型（服务端插件还没激活完）；没等到就保留偏好，下一轮再看。
     if (!ready(options)) return options;
 
@@ -774,7 +783,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
               onCancel={() => void cancelForm()}
             />
           ) : (
-            <div className={busy ? 'sender-glow' : 'sender-normal'}>
+            <div className={busy ? 'sender-glow' : undefined}>
               <Sender
                 ref={senderRef}
                 className={busy ? 'thinking' : undefined}

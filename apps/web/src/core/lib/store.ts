@@ -12,6 +12,8 @@ export type CustomModel = {
   name: string;
   baseURL: string;
   apiKey: string;
+  /** 是否声明支持图片输入；纯文本模型保持关闭，避免历史截图撑大请求体。 */
+  vision?: boolean;
 };
 export type CustomAgent = { id: string; description: string; system: string; model: string };
 /** 切换工作区时要打开的目标：指定会话，或直接新建一个。 */

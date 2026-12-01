@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { App as AntdApp, Flex, Input, Modal, Typography } from 'antd';
+import { App as AntdApp, Flex, Input, Modal, Switch, Typography } from 'antd';
 import type { Client } from '../lib/client';
 import { useAppStore, type CustomModel } from '../lib/store';
 import { errorText } from '../lib/error';
@@ -36,6 +36,7 @@ export default function CustomModelModal({
   const [name, setName] = useState('');
   const [baseURL, setBaseURL] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [vision, setVision] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -45,6 +46,7 @@ export default function CustomModelModal({
     setName(editing?.name ?? '');
     setBaseURL(editing?.baseURL ?? '');
     setApiKey(editing?.apiKey ?? '');
+    setVision(editing?.vision ?? false);
   }, [open, editing]);
 
   async function save() {
@@ -76,7 +78,13 @@ export default function CustomModelModal({
       const key = apiKey.trim() || '';
       // 编辑时改了模型 ID，就把旧模型从配置里挪走，避免留下失效条目。
       if (editing && editing.modelID !== mid) delete models[editing.modelID];
-      models[mid] = { name: mid };
+      // 兼容不支持 developer role 的 OpenAI 兼容接口，统一按模型参数关掉。
+      // 截图会以 base64 内联重发，文本模型声明支持图片会撑爆请求体，所以默认只给文本。
+      models[mid] = {
+        name: mid,
+        settings: { supportsDeveloperRole: false },
+        capabilities: { input: vision ? ['text', 'image'] : ['text'] },
+      };
       // 同一个 Provider 下可以有任意多个模型，保留已有的 models 和其它设置。
       providers[pid] = {
         ...existing,
@@ -96,9 +104,9 @@ export default function CustomModelModal({
         name: name.trim() || pid,
         baseURL: url,
         apiKey: key,
+        vision,
       };
       saveCustomModel(saved, editing ?? undefined);
-      message.success('自定义模型已保存');
       setApiKey('');
       onClose();
       await onSaved(saved);
@@ -162,6 +170,14 @@ export default function CustomModelModal({
             placeholder="sk-..."
             autoComplete="off"
           />
+        </Field>
+        <Field label="图片输入">
+          <Flex align="center" gap={8}>
+            <Switch size="small" checked={vision} onChange={(checked) => setVision(checked)} />
+            <Typography.Text type="secondary" className="text-xs!">
+              开启后会话里的截图会随请求发送；纯文本模型请保持关闭，避免超出接口的请求体限制。
+            </Typography.Text>
+          </Flex>
         </Field>
         <Typography.Text type="secondary" className="text-xs!">
           保存会合并写入自定义模型配置并重新加载（桌面端在 app 数据目录，浏览器版在
