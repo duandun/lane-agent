@@ -278,6 +278,34 @@ describe('/v1/chat 权限审批', () => {
   });
 });
 
+describe('/v1/chat 错误分类', () => {
+  it('模型抛错 → 流干净结束、metadata.error 脱敏、不回传堆栈', async () => {
+    const boom = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () => {
+        throw new Error('secret stack trace');
+      },
+    });
+    const { baseUrl, token } = await start(boom);
+    const session = await createSession(baseUrl, token);
+    const res = await chat(baseUrl, token, session.id, [userMsg('x')]);
+    // 流干净结束（SSE 以 [DONE] 收尾），不是 500 JSON
+    expect(res.status).toBe(200);
+    expect(res.body).toContain('[DONE]');
+    // 流里有一个脱敏后的 error chunk（默认文案），且原始错误文本不出现在响应体
+    expect(res.chunks.some((c) => c.type === 'error')).toBe(true);
+    expect(res.body).not.toContain('secret stack trace');
+
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some((m) => m.role === 'assistant' && m.metadata?.error)
+    );
+    const assistant = list.find((m) => m.role === 'assistant');
+    expect(assistant.metadata.error).toMatchObject({ code: 'upstream', retryable: true });
+    expect(JSON.stringify(assistant.metadata.error)).not.toContain('secret stack trace');
+  });
+});
+
 describe('/v1/chat 增量文本', () => {
   it('多段 message delta 产生多个 text-delta，且拼起来是最终文本', async () => {
     const { baseUrl, token } = await start(
@@ -293,6 +321,7 @@ describe('/v1/chat 增量文本', () => {
     expect(res.status).toBe(200);
     expect(res.chunks.some((c) => c.type === 'text-start')).toBe(true);
     expect(res.chunks.some((c) => c.type === 'text-end')).toBe(true);
+    // 这里解析的是 SSE 里的 UI message chunk（toUIMessageChunk 输出），字段名是 delta；TextStreamPart 才叫 text。
     const deltas = res.chunks.filter((c) => c.type === 'text-delta').map((c) => c.delta);
     expect(deltas.length).toBeGreaterThan(1);
     expect(deltas.join('')).toBe('你好');
