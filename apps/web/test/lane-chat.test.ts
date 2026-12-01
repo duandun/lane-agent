@@ -65,7 +65,12 @@ describe('Lane 聊天 transport', () => {
       res.write('data: {"type":"start"}\n\n');
       res.end();
     });
-    const transport = createLaneChatTransport({ baseUrl, token: 'tok', sessionID: 's1' });
+    // baseUrl 末尾带斜杠也要拼出单斜杠路径。
+    const transport = createLaneChatTransport({
+      baseUrl: `${baseUrl}/`,
+      token: 'tok',
+      sessionID: 's1',
+    });
     const stream = await transport.sendMessages({
       trigger: 'submit-message',
       chatId: 's1',

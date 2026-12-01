@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
+  APICallError,
   convertToModelMessages,
   Output,
+  RetryError,
   stepCountIs,
+  StreamProviderError,
   tool as sdkTool,
   toUIMessageStream,
   ToolLoopAgent,
@@ -27,6 +30,18 @@ export const INTERNAL_FAILURE: LaneErrorBody = {
   message: '运行失败',
   retryable: false,
 };
+
+/**
+ * 失败分类：API 调用与 provider 流错误属于上游（可重试）；重试耗尽看最后一轮；
+ * 其余（模型契约、内部处理异常）属于内部（不可重试）。
+ */
+function classifyFailure(error: unknown): LaneErrorBody {
+  if (APICallError.isInstance(error) || StreamProviderError.isInstance(error)) {
+    return UPSTREAM_FAILURE;
+  }
+  if (RetryError.isInstance(error)) return classifyFailure(error.lastError);
+  return INTERNAL_FAILURE;
+}
 
 /** 最终回复的结构化对象：正文 + 改动文件 + 后续步骤。 */
 export const AgentOutput = z.object({
@@ -165,7 +180,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
       const output = await Promise.resolve(result.output).catch(() => undefined);
       const metadata: Record<string, unknown> = {};
       if (output) metadata.output = output;
-      if (outcome.status === 'failed') metadata.error = UPSTREAM_FAILURE;
+      if (outcome.status === 'failed') metadata.error = classifyFailure(outcome.error);
       if (Object.keys(metadata).length > 0) {
         responseMessage.metadata = {
           ...((responseMessage.metadata ?? {}) as Record<string, unknown>),
