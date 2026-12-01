@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
@@ -18,15 +18,33 @@ function fold(p: string): string {
   return process.platform === 'win32' ? p.toLowerCase() : p;
 }
 
-/** 把相对路径解析到 root 内；越界（含 ../ 与绝对路径）直接抛错。 */
-export function resolveWithin(root: string, p: string): string {
-  const base = fold(path.resolve(root));
+/** 判断 target 是否在 base 内（target 与 base 均已折叠大小写）。 */
+function inside(base: string, target: string): boolean {
+  return target === base || target.startsWith(base + path.sep);
+}
+
+/**
+ * 把相对路径解析到 root 内：先词法校验，再用 realpath 防软链接逃逸。
+ * 目标不存在时（写新文件）校验最近的已存在父目录。
+ */
+export async function resolveWithin(root: string, p: string): Promise<string> {
   const target = path.resolve(root, p);
-  const rel = path.relative(base, fold(target));
+  const rel = path.relative(fold(path.resolve(root)), fold(target));
   if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
     throw new Error(`路径越界：${p}`);
   }
-  return target;
+
+  const realBase = await realpath(path.resolve(root));
+  try {
+    const real = await realpath(target);
+    if (!inside(fold(realBase), fold(real))) throw new Error(`路径越界：${p}`);
+    return real;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const parent = await realpath(path.dirname(target));
+    if (!inside(fold(realBase), fold(parent))) throw new Error(`路径越界：${p}`);
+    return target;
+  }
 }
 
 type ShellResult = { code: number; stdout: string; stderr: string; missing?: boolean };
@@ -103,7 +121,7 @@ export function makeFileTools(
       requiresPermission: false,
       async execute(input) {
         const { path: p } = readSchema.parse(input);
-        const content = await readFile(resolveWithin(root, p), 'utf8');
+        const content = await readFile(await resolveWithin(root, p), 'utf8');
         return { path: p, content };
       },
     },
@@ -114,7 +132,7 @@ export function makeFileTools(
       requiresPermission: true,
       async execute(input) {
         const { path: p, content } = writeSchema.parse(input);
-        await writeFile(resolveWithin(root, p), content, 'utf8');
+        await writeFile(await resolveWithin(root, p), content, 'utf8');
         return { path: p };
       },
     },
@@ -135,7 +153,9 @@ export function makeFileTools(
       requiresPermission: false,
       async execute(input) {
         const { pattern, path: p } = grepSchema.parse(input);
-        const target = resolveWithin(root, p ?? '.');
+        const target = await resolveWithin(root, p ?? '.');
+        // root 可能是符号链接（如 macOS /var → /private/var），rel 统一按 realpath 后的根计算。
+        const base = await realpath(root);
         const re = new RegExp(pattern);
         const info = await stat(target);
         const files = info.isDirectory()
@@ -145,7 +165,7 @@ export function makeFileTools(
           : [target];
         const matches: Array<{ path: string; line: number; text: string }> = [];
         for (const abs of files) {
-          const rel = toPosix(path.relative(root, abs));
+          const rel = toPosix(path.relative(base, abs));
           let content: string;
           try {
             content = await readFile(abs, 'utf8');
@@ -166,7 +186,7 @@ export function makeFileTools(
       requiresPermission: false,
       async execute(input) {
         const { pattern } = globSchema.parse(input);
-        resolveWithin(root, pattern);
+        await resolveWithin(root, pattern);
         const files = await fg(toPosix(pattern), {
           cwd: root,
           onlyFiles: true,
