@@ -133,6 +133,12 @@ const finish = () => ({
   finishReason: { unified: 'stop', raw: 'stop' },
   usage: usage(),
 });
+// 结构化输出下模型的最终回复必须是符合 AgentOutput 的 JSON 文本。
+const jsonReply = (message: string, id = 't1') => ({
+  type: 'text-delta',
+  id,
+  delta: JSON.stringify({ message, filesChanged: [], nextSteps: [] }),
+});
 
 async function createSession(baseUrl: string, token: string): Promise<{ id: string }> {
   const res = await fetch(`${baseUrl}/v1/sessions`, {
@@ -344,7 +350,7 @@ describe('历史重放', () => {
 
 describe('/v1/chat', () => {
   it('返回 UI message stream 且含 assistant 文本，GET messages 符合 uiMessageSchema', async () => {
-    const { baseUrl, token } = await start(mockModel([[textDelta('你好'), finish()]]));
+    const { baseUrl, token } = await start(mockModel([[jsonReply('你好')]]));
     const session = await createSession(baseUrl, token);
 
     const res = await fetch(`${baseUrl}/v1/chat`, {
@@ -359,6 +365,7 @@ describe('/v1/chat', () => {
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     const body = await res.text();
     expect(body).toContain('你好');
+    expect(body).not.toContain('{"message"');
     expect(body).toContain('[DONE]');
 
     const messages = await (
@@ -366,7 +373,10 @@ describe('/v1/chat', () => {
     ).json();
     const list = messages.data as any[];
     expect(list.some((m) => m.role === 'user')).toBe(true);
-    expect(list.some((m) => m.role === 'assistant')).toBe(true);
+    const assistant = list.find((m) => m.role === 'assistant');
+    expect(assistant).toBeDefined();
+    expect(assistant.parts.some((p: any) => p.type === 'text' && p.text === '你好')).toBe(true);
+    expect((assistant.metadata?.output as any)?.message).toBe('你好');
     for (const m of list) expect(uiMessageSchema.safeParse(m).success).toBe(true);
   });
 });

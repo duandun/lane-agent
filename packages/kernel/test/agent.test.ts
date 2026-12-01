@@ -78,6 +78,12 @@ const finish = () => ({
   finishReason: { unified: 'stop', raw: 'stop' },
   usage: usage(),
 });
+// 结构化输出下模型的最终回复必须是符合 AgentOutput 的 JSON 文本。
+const jsonReply = (message: string, id = 't1') => ({
+  type: 'text-delta',
+  id,
+  delta: JSON.stringify({ message, filesChanged: [], nextSteps: [] }),
+});
 
 describe('makeFileTools', () => {
   it('read/write/grep/glob 拒绝越界路径与绝对路径', async () => {
@@ -148,7 +154,7 @@ describe('runTurn', () => {
     const model = mockModel([
       [toolCall('grep', { pattern: 'x', path: '.' }, 'c1')],
       [toolCall('write', { path: 'out.txt', content: 'x' }, 'c2')],
-      [textDelta('ok'), finish()],
+      [jsonReply('ok'), finish()],
     ]);
     const asked: PermissionRequest[] = [];
     const events = await run({
@@ -175,6 +181,29 @@ describe('runTurn', () => {
     expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => 5 + i));
     // grep 免审批，write 审批一次
     expect(asked.map((r) => r.toolName)).toEqual(['write']);
+  });
+
+  it('结构化输出：text 增量不含 JSON、拼起来等于 message，并返回输出对象', async () => {
+    const tools = makeFileTools('/tmp/w');
+    const model = mockModel([[jsonReply('完成，改了 2 个文件')]]);
+    const events: LaneEvent[] = [];
+    const out = await runTurn({
+      model,
+      system: 's',
+      messages: [{ role: 'user', content: 'x' }],
+      tools,
+      baseSeq: 0,
+      onPermission: async () => 'allow',
+      onEvent: (e) => events.push(e),
+    });
+    const deltas = events
+      .filter((e) => e.type === EVENT.TextDelta)
+      .map((e) => (e.data as any).delta as string);
+    expect(deltas.join('')).toBe('完成，改了 2 个文件');
+    expect(deltas.every((d) => !d.includes('{"message"'))).toBe(true);
+    expect(events.some((e) => e.type === EVENT.TextStarted)).toBe(true);
+    expect(events.some((e) => e.type === EVENT.TextEnded)).toBe(true);
+    expect(out).toMatchObject({ message: '完成，改了 2 个文件', filesChanged: [] });
   });
 
   it('onPermission 拒绝时 write 不执行，产出 tool.failed', async () => {
