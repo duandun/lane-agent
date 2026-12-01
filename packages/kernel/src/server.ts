@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import { convertToModelMessages, stepCountIs, ToolLoopAgent } from 'ai';
-import type { LanguageModel } from 'ai';
+import {
+  convertToModelMessages,
+  createUIMessageStreamResponse,
+  Output,
+  stepCountIs,
+  toUIMessageStream,
+  ToolLoopAgent,
+} from 'ai';
+import type { LanguageModel, TextStreamPart, ToolSet } from 'ai';
 import {
   EVENT,
   encodeEvent,
@@ -13,7 +20,7 @@ import {
   type PermissionRequest,
   type SessionInfo,
 } from '@lane/lane-protocol';
-import { buildAgentTools, runTurn } from './agent';
+import { AgentOutput, buildAgentTools, runTurn, type AgentOutputType } from './agent';
 import { requireToken } from './auth';
 import { listModels } from './models';
 import { makeFileTools } from './tools';
@@ -164,6 +171,36 @@ function applyEvent(
 }
 
 /**
+ * 供 toUIMessageStream 使用的源流：过滤掉结构化输出下的 JSON text part，在 finish 前
+ * 注入 message 的文本 part（单条 text-delta），保证 UI stream 只暴露正文。
+ */
+function buildUISourceStream(result: {
+  stream: ReadableStream<TextStreamPart<ToolSet>>;
+  output: PromiseLike<AgentOutputType | undefined>;
+}): ReadableStream<TextStreamPart<ToolSet>> {
+  const textId = randomUUID();
+  return result.stream.pipeThrough(
+    new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
+      async transform(part, controller) {
+        if (part.type === 'text-start' || part.type === 'text-delta' || part.type === 'text-end') {
+          return; // JSON 片段，不发
+        }
+        if (part.type === 'finish') {
+          const output = await Promise.resolve(result.output).catch(() => undefined);
+          const msg = typeof output?.message === 'string' ? output.message : '';
+          if (msg) {
+            controller.enqueue({ type: 'text-start', id: textId });
+            controller.enqueue({ type: 'text-delta', id: textId, text: msg });
+            controller.enqueue({ type: 'text-end', id: textId });
+          }
+        }
+        controller.enqueue(part);
+      },
+    })
+  );
+}
+
+/**
  * 创建挂好路由与中间件的 express app；不 listen，由调用方 app.listen(port)。
  * M1 无持久化：会话、消息、权限都在闭包里。
  */
@@ -235,7 +272,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     signal.addEventListener('abort', () => denyPendingPermissions(session.info.id), { once: true });
     try {
       const history = await convertToModelMessages(session.messages.slice(0, -1));
-      await runTurn({
+      const output = await runTurn({
         model: opts.model,
         system: SYSTEM,
         messages: history,
@@ -250,6 +287,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           applyEvent(folder, event.type, data);
         },
       });
+      if (output) assistant.metadata = { ...(assistant.metadata ?? {}), output };
     } catch {
       if (!failed) {
         broadcast(EVENT.TurnFailed, INTERNAL_FAILURE);
@@ -423,6 +461,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         instructions: SYSTEM,
         tools: buildAgentTools(makeFileTools(opts.root), askPermission(session.info.id)),
         stopWhen: stepCountIs(8),
+        output: Output.object({ schema: AgentOutput }),
         onError: () => {
           handle(EVENT.TurnFailed, UPSTREAM_FAILURE);
           finish();
@@ -461,13 +500,8 @@ export function createLaneServer(opts: LaneServerOptions): Express {
             });
           }
         },
-        onStepEnd: ({ stepNumber, usage, finishReason, text, reasoningText }) => {
-          // /v1/chat 不消费 result.stream，文本只能从 step 结果折叠，粒度到 step。
-          if (text) {
-            const id = randomUUID();
-            handle(EVENT.TextStarted, { id });
-            handle(EVENT.TextEnded, { id, text });
-          }
+        onStepEnd: ({ stepNumber, usage, finishReason, reasoningText }) => {
+          // 文本改为从结构化输出发出（onEnd），这里不再从 step 文本折叠（那是 JSON）。
           if (reasoningText) {
             const id = randomUUID();
             handle(EVENT.ReasoningStarted, { id });
@@ -475,13 +509,24 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           }
           handle(EVENT.StepEnded, { index: stepNumber, usage, finishReason });
         },
-        onEnd: ({ finishReason, usage }) => {
+        onEnd: async ({ finishReason, usage }) => {
+          const output = await Promise.resolve(result.output).catch(() => undefined);
+          const msg = typeof output?.message === 'string' ? output.message : '';
+          if (msg) {
+            const id = randomUUID();
+            handle(EVENT.TextStarted, { id });
+            handle(EVENT.TextDelta, { id, delta: msg });
+            handle(EVENT.TextEnded, { id, text: msg });
+          }
+          if (output) assistant.metadata = { ...(assistant.metadata ?? {}), output };
           handle(EVENT.TurnSucceeded, { finishReason, usage });
           finish();
         },
       });
 
-      const response = result.toUIMessageStreamResponse();
+      const response = createUIMessageStreamResponse({
+        stream: toUIMessageStream({ stream: buildUISourceStream(result) }),
+      });
       for (const [k, v] of response.headers) res.setHeader(k, v);
       res.status(response.status);
       if (response.body) Readable.fromWeb(response.body as any).pipe(res);
