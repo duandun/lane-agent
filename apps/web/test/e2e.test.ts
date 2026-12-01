@@ -7,12 +7,10 @@ import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createLaneServer, issueToken } from '@lane/kernel';
 import { createLaneClient } from '@core/lib/laneClient';
-import { EVENT, type LaneEvent } from '@lane/lane-protocol';
 
 const usage = () => ({ inputTokens: { total: 1 }, outputTokens: { total: 1 } });
 
 // 规范 v4 流：delta 前补 start、finish 前补 end，缺失 finish 时按 tool-call 自动补齐。
-// 没有 finish（带 usage）时 AI SDK 视为流被中断，不会执行工具。
 function mockModel(steps: any[][]): MockLanguageModelV4 {
   let i = 0;
   return new MockLanguageModelV4({
@@ -62,20 +60,28 @@ const toolCall = (toolName: string, input: unknown, id = 'c1') => ({
   toolName,
   input: JSON.stringify(input),
 });
-const textDelta = (delta: string, id = 't1') => ({ type: 'text-delta', id, delta });
-const finish = () => ({
-  type: 'finish',
-  finishReason: { unified: 'stop', raw: 'stop' },
-  usage: usage(),
+const jsonReply = (message: string, id = 't1') => ({
+  type: 'text-delta',
+  id,
+  delta: JSON.stringify({ message, filesChanged: [], nextSteps: [] }),
 });
 
+const chat = async (baseUrl: string, token: string, sessionId: string, messages: unknown[]) => {
+  const res = await fetch(`${baseUrl}/v1/chat`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionID: sessionId, messages }),
+  });
+  return { status: res.status, body: await res.text() };
+};
+
 describe('端到端闭环', () => {
-  it('create → prompt → 权限审批 → 工具执行 → 文本 → 完成，消息可重建', async () => {
+  it('chat → 审批 → 工具执行 → 文本 → 完成，消息可重建', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lane-'));
     const { token } = issueToken(60_000);
     const model = mockModel([
       [toolCall('write', { path: 'out.txt', content: 'done' })],
-      [textDelta('完成'), finish()],
+      [jsonReply('完成')],
     ]);
     const app = createLaneServer({ root, token, model });
     const server: Server = app.listen(0);
@@ -83,53 +89,43 @@ describe('端到端闭环', () => {
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const client = createLaneClient({ baseUrl, token });
 
-    const events: LaneEvent[] = [];
-    const ac = new AbortController();
-    // 订阅并自动批准权限请求；abort 后生成器会抛 AbortError，这里吞掉。
-    const sub = (async () => {
-      try {
-        for await (const e of client.event.subscribe(ac.signal)) {
-          events.push(e);
-          if (e.type === EVENT.PermissionAsked) {
-            await client.permission.reply((e.data as { id: string }).id, 'allow');
-          }
-        }
-      } catch {
-        // 收尾时机主动 abort，属于正常结束
-      }
-    })();
-    // 等 SSE 连接建立（fetch 在响应头 flush 后 resolve，留一点余量）。
-    await new Promise((r) => setTimeout(r, 50));
-
     try {
       const session = await client.session.create({});
+      const user = { id: 'u1', role: 'user', parts: [{ type: 'text', text: '写文件' }] };
 
-      await client.session.prompt(session.id, '写文件');
+      // 首轮：write 停在 approval-requested，文件未写。
+      const first = await chat(baseUrl, token, session.id, [user]);
+      expect(first.status).toBe(200);
+      expect(first.body).toContain('tool-approval-request');
+      await expect(readFile(join(root, 'out.txt'))).rejects.toThrow();
 
-      // 等一轮结束
-      const deadline = Date.now() + 8000;
-      while (!events.some((e) => e.type === EVENT.TurnSucceeded) && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 50));
+      // 取回服务端折叠的 assistant 消息，补批准响应后重发。
+      const deadline = Date.now() + 3000;
+      let assistant: any;
+      while (Date.now() < deadline) {
+        const msgs = await client.session.messages(session.id);
+        assistant = msgs.data.find(
+          (m) =>
+            m.role === 'assistant' && m.parts?.some((p: any) => p.state === 'approval-requested')
+        );
+        if (assistant) break;
+        await new Promise((r) => setTimeout(r, 20));
       }
+      expect(assistant).toBeDefined();
+      const part = assistant.parts.find((p: any) => p.state === 'approval-requested');
+      part.state = 'approval-responded';
+      part.approval = { ...part.approval, approved: true };
 
-      const types = events.map((e) => e.type);
-      for (const t of [
-        EVENT.TurnStarted,
-        EVENT.PermissionAsked,
-        EVENT.ToolSucceeded,
-        EVENT.TurnSucceeded,
-      ]) {
-        expect(types).toContain(t);
-      }
+      const second = await chat(baseUrl, token, session.id, [user, assistant]);
+      expect(second.status).toBe(200);
+      expect(second.body).toContain('完成');
 
-      const messages = await client.session.messages(session.id);
-      expect(messages.data.some((m) => m.role === 'user')).toBe(true);
-      expect(messages.data.some((m) => m.role === 'assistant')).toBe(true);
+      // 工具执行写文件，消息可重建。
       expect(await readFile(join(root, 'out.txt'), 'utf8')).toBe('done');
+      const msgs = await client.session.messages(session.id);
+      expect(msgs.data.some((m) => m.role === 'user')).toBe(true);
+      expect(msgs.data.some((m) => m.role === 'assistant')).toBe(true);
     } finally {
-      // 先断开 SSE 订阅，再关服务器，否则 sub / close 会一直挂着。
-      ac.abort();
-      await sub;
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
     }

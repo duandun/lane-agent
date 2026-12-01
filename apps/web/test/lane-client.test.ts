@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createLaneClient, LaneClientError } from '@core/lib/laneClient';
-import { encodeEvent, type LaneEvent } from '@lane/lane-protocol';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void | Promise<void>;
 
@@ -56,84 +55,27 @@ describe('错误分类', () => {
 });
 
 describe('请求拼装', () => {
-  it('prompt 与 permission.reply 拼正确的 URL、鉴权头与 body', async () => {
+  it('session 与 model 方法拼正确的 URL、鉴权头与 body', async () => {
     const { baseUrl, calls } = await startMock((_req, res) => json(res, 200, { ok: true }));
     const client = createLaneClient({ baseUrl, token: 'tok' });
-    await client.session.prompt('s1', 'hi');
-    await client.permission.reply('p1', 'deny');
+    await client.session.create({ title: '新会话' });
+    await client.session.interrupt('s1');
+    await client.session.update('s1', { title: '改' });
+    await client.session.messages('s1');
+    await client.model.list();
     expect(calls[0]).toMatchObject({
       method: 'POST',
-      url: '/v1/sessions/s1/prompt',
-      body: '{"text":"hi"}',
+      url: '/v1/sessions',
+      body: '{"title":"新会话"}',
       auth: 'Bearer tok',
     });
-    expect(calls[1]).toMatchObject({
+    expect(calls[1]).toMatchObject({ method: 'POST', url: '/v1/sessions/s1/interrupt' });
+    expect(calls[2]).toMatchObject({
       method: 'POST',
-      url: '/v1/permissions/p1',
-      body: '{"decision":"deny"}',
+      url: '/v1/sessions/s1',
+      body: '{"title":"改"}',
     });
-  });
-});
-
-describe('SSE 订阅', () => {
-  it('按序 yield 事件并按 seq 去重', async () => {
-    const e1 = encodeEvent({
-      id: 'a',
-      seq: 1,
-      created: 1,
-      type: 'text.delta',
-      data: { delta: 'a' },
-    });
-    const e2 = encodeEvent({
-      id: 'b',
-      seq: 2,
-      created: 2,
-      type: 'text.delta',
-      data: { delta: 'b' },
-    });
-    const { baseUrl } = await startMock((_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-      res.write(e1);
-      res.write(e1); // 重复 seq，应被丢弃
-      res.write(e2);
-      res.end();
-    });
-    const client = createLaneClient({ baseUrl, token: 't' });
-    const got: LaneEvent[] = [];
-    for await (const e of client.event.subscribe()) got.push(e);
-    expect(got.map((e) => e.id)).toEqual(['a', 'b']);
-  });
-
-  it('重订阅携带 Last-Event-ID 并丢弃服务端回放', async () => {
-    const e1 = encodeEvent({
-      id: 'a',
-      seq: 1,
-      created: 1,
-      type: 'text.delta',
-      data: { delta: 'a' },
-    });
-    const e2 = encodeEvent({
-      id: 'b',
-      seq: 2,
-      created: 2,
-      type: 'text.delta',
-      data: { delta: 'b' },
-    });
-    const received: string[] = [];
-    let subscribes = 0;
-    const { baseUrl } = await startMock((req, res) => {
-      received.push(String(req.headers['last-event-id'] ?? ''));
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-      res.write(subscribes++ === 0 ? e1 : e1 + e2); // 第二次模拟服务端回放旧事件
-      res.end();
-    });
-    const client = createLaneClient({ baseUrl, token: 't' });
-    const first: LaneEvent[] = [];
-    for await (const e of client.event.subscribe()) first.push(e);
-    const second: LaneEvent[] = [];
-    for await (const e of client.event.subscribe()) second.push(e);
-    expect(first.map((e) => e.id)).toEqual(['a']);
-    expect(received).toEqual(['', 'a']);
-    expect(second.map((e) => e.id)).toEqual(['b']);
+    expect(calls[3]).toMatchObject({ method: 'GET', url: '/v1/sessions/s1/messages' });
+    expect(calls[4]).toMatchObject({ method: 'GET', url: '/v1/models' });
   });
 });
