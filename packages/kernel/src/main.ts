@@ -1,6 +1,7 @@
-// 手动启动：bun packages/kernel/src/main.ts
-// kernel 用无扩展名相对 import，裸 node 无法解析（ERR_MODULE_NOT_FOUND）。
-import { readFile } from 'node:fs/promises';
+// 手动启动：先打包再跑 node（bun 没有 node:sqlite，无法直接 bun 运行）：
+//   bun build packages/kernel/src/main.ts --target node --outfile dist/kernel.mjs
+//   node dist/kernel.mjs
+import { mkdir, readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,9 @@ type ProviderEntry = {
 
 const CONFIG_PATH =
   process.env.LANE_CONFIG ?? join(homedir(), '.config', 'opencode', 'opencode.json');
+
+/** 会话/消息库落在数据目录；SQLite 会自行建库文件，这里只需保证目录存在。 */
+const DATA_DIR = process.env.LANE_DATA_DIR ?? join(homedir(), '.local', 'share', 'lane');
 
 /** 手动启动：读全局 opencode.json 的第一个 OpenAI 兼容供应商，监听随机端口。 */
 async function main(): Promise<void> {
@@ -50,16 +54,18 @@ async function main(): Promise<void> {
     apiKey,
   }).chatModel(modelId);
 
+  await mkdir(DATA_DIR, { recursive: true });
   const { token } = issueToken(24 * 60 * 60 * 1000);
-  const server = createLaneServer({ root: process.cwd(), token, model }).listen(
-    0,
-    '127.0.0.1',
-    () => {
-      const port = (server.address() as AddressInfo).port;
-      console.log(`http://127.0.0.1:${port}`);
-      console.log(`token: ${token}`);
-    }
-  );
+  const server = createLaneServer({
+    root: process.cwd(),
+    token,
+    model,
+    databasePath: join(DATA_DIR, 'opencode.db'),
+  }).listen(0, '127.0.0.1', () => {
+    const port = (server.address() as AddressInfo).port;
+    console.log(`http://127.0.0.1:${port}`);
+    console.log(`token: ${token}`);
+  });
 }
 
 void main().catch((err: unknown) => {

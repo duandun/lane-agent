@@ -83,7 +83,7 @@ describe('端到端闭环', () => {
       [toolCall('write', { path: 'out.txt', content: 'done' })],
       [jsonReply('完成')],
     ]);
-    const app = createLaneServer({ root, token, model });
+    const app = createLaneServer({ root, token, model, databasePath: join(root, 'kernel.db') });
     const server: Server = app.listen(0);
     await new Promise((r) => server.once('listening', r));
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
