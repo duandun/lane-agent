@@ -103,7 +103,7 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
       abortSignal: input.abortSignal,
     });
 
-    for await (const part of result.fullStream) {
+    for await (const part of result.stream) {
       switch (part.type) {
         case 'start-step':
           yield emit(EVENT.StepStarted, { index: stepIndex });
