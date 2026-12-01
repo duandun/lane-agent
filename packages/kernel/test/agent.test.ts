@@ -13,7 +13,10 @@ async function collect(iter: AsyncIterable<LaneEvent>): Promise<LaneEvent[]> {
   return out;
 }
 
+const usage = () => ({ inputTokens: { total: 1 }, outputTokens: { total: 1 } });
+
 // 构造一个 mock 模型：steps[i] 是第 i 次模型调用返回的 v4 stream part 序列。
+// 每次调用都补成规范流：delta 前有 start、finish 前有 end，缺失 finish 时按 tool-call 补。
 // 用 MockLanguageModelV4 + doStream 返回 ReadableStream；耗尽后复用最后一步。
 function mockModel(steps: any[][]): any {
   let i = 0;
@@ -24,7 +27,36 @@ function mockModel(steps: any[][]): any {
       ({
         stream: new ReadableStream({
           start(c) {
-            for (const p of steps[Math.min(i++, steps.length - 1)] ?? []) c.enqueue(p);
+            const step = steps[Math.min(i++, steps.length - 1)] ?? [];
+            const open = new Map<string, 'text' | 'reasoning'>();
+            const close = () => {
+              for (const [id, kind] of open) c.enqueue({ type: `${kind}-end`, id });
+              open.clear();
+            };
+            for (const p of step) {
+              if (p.type === 'finish') close();
+              if (p.type === 'text-start') open.set(p.id, 'text');
+              if (p.type === 'reasoning-start') open.set(p.id, 'reasoning');
+              if ((p.type === 'text-delta' || p.type === 'reasoning-delta') && !open.has(p.id)) {
+                const kind = p.type === 'text-delta' ? 'text' : 'reasoning';
+                open.set(p.id, kind);
+                c.enqueue({ type: `${kind}-start`, id: p.id });
+              }
+              if (p.type === 'text-end' || p.type === 'reasoning-end') open.delete(p.id);
+              c.enqueue(p);
+            }
+            close();
+            if (!step.some((p: any) => p.type === 'finish')) {
+              const sawToolCall = step.some((p: any) => p.type === 'tool-call');
+              c.enqueue({
+                type: 'finish',
+                finishReason: {
+                  unified: sawToolCall ? 'tool-calls' : 'stop',
+                  raw: undefined,
+                },
+                usage: usage(),
+              });
+            }
             c.close();
           },
         }),
@@ -32,7 +64,7 @@ function mockModel(steps: any[][]): any {
   });
 }
 
-// v4 part 辅助：tool-call 的 input 必须是 JSON 字符串，finish 带 usage。
+// v4 part 辅助：tool-call 的 input 必须是 JSON 字符串，finish 带 usage 与对象形 finishReason。
 const toolCall = (toolName: string, input: unknown, id = 'c1') => ({
   type: 'tool-call',
   toolCallId: id,
@@ -42,8 +74,8 @@ const toolCall = (toolName: string, input: unknown, id = 'c1') => ({
 const textDelta = (delta: string, id = 't1') => ({ type: 'text-delta', id, delta });
 const finish = () => ({
   type: 'finish',
-  finishReason: 'stop',
-  usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+  finishReason: { unified: 'stop', raw: 'stop' },
+  usage: usage(),
 });
 
 describe('makeFileTools', () => {
@@ -144,6 +176,37 @@ describe('runTurn', () => {
     const failed = events.find((e) => e.type === EVENT.ToolFailed);
     expect(failed).toBeDefined();
     expect(String((failed!.data as any).error)).toContain('拒绝');
+    await expect(readFile(join(root, 'out.txt'))).rejects.toThrow();
+  });
+
+  it('工具参数不是合法 JSON 时产出 tool.failed，且不执行工具', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-'));
+    const tools = makeFileTools(root);
+    const model = mockModel([
+      [{ type: 'tool-call', toolCallId: 'c1', toolName: 'write', input: '{not json' }],
+      [finish()],
+    ]);
+    const asked: PermissionRequest[] = [];
+    const events = await collect(
+      runTurn({
+        model,
+        system: 's',
+        messages: [{ role: 'user', content: 'do' }],
+        tools,
+        baseSeq: 0,
+        onPermission: async (req) => {
+          asked.push(req);
+          return 'allow';
+        },
+      })
+    );
+    const failed = events.filter((e) => e.type === EVENT.ToolFailed);
+    expect(failed).toHaveLength(1);
+    expect(String((failed[0].data as any).error)).toContain('JSON');
+    expect((failed[0].data as any).retryable).toBe(false);
+    // 参数没解析出来，审批与工具执行都不应发生
+    expect(asked).toEqual([]);
+    expect(events.some((e) => e.type === EVENT.ToolSucceeded)).toBe(false);
     await expect(readFile(join(root, 'out.txt'))).rejects.toThrow();
   });
 

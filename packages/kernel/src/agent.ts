@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { stepCountIs, streamText, tool as sdkTool, wrapLanguageModel } from 'ai';
+import { stepCountIs, streamText, tool as sdkTool } from 'ai';
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 import { EVENT } from '@lane/lane-protocol';
 import type { LaneEvent, PermissionRequest } from '@lane/lane-protocol';
@@ -22,84 +22,6 @@ const isAbortError = (err: unknown): boolean => {
   const name = (err as { name?: string } | null)?.name;
   return name === 'AbortError' || name === 'ResponseAborted';
 };
-
-// 兼容不按 v4 规范产出 finish 的模型（如测试 mock）：补齐 finish，字符串 finishReason 转对象。
-// 否则 AI SDK 会把流当作 interrupted，工具永远不会执行。
-function compatibleModel(model: LanguageModel): LanguageModel {
-  return wrapLanguageModel({
-    model: model as Exclude<LanguageModel, string>,
-    middleware: {
-      wrapStream: async ({ doStream }) => {
-        const { stream, ...rest } = await doStream();
-        let sawFinish = false;
-        let sawToolCall = false;
-        const openTexts = new Set<string>();
-        const openReasonings = new Set<string>();
-        const closeParts = (controller: TransformStreamDefaultController<any>) => {
-          for (const id of openTexts) controller.enqueue({ type: 'text-end', id });
-          for (const id of openReasonings) controller.enqueue({ type: 'reasoning-end', id });
-          openTexts.clear();
-          openReasonings.clear();
-        };
-        return {
-          ...rest,
-          stream: stream.pipeThrough(
-            new TransformStream({
-              transform(part, controller) {
-                if (part.type === 'tool-call') sawToolCall = true;
-                // mock 模型可能只发 delta，AI SDK 内部要求 start 先到。
-                if (part.type === 'text-start') openTexts.add(part.id);
-                if (part.type === 'text-delta' && !openTexts.has(part.id)) {
-                  openTexts.add(part.id);
-                  controller.enqueue({ type: 'text-start', id: part.id });
-                }
-                if (part.type === 'text-end') openTexts.delete(part.id);
-                if (part.type === 'reasoning-start') openReasonings.add(part.id);
-                if (part.type === 'reasoning-delta' && !openReasonings.has(part.id)) {
-                  openReasonings.add(part.id);
-                  controller.enqueue({ type: 'reasoning-start', id: part.id });
-                }
-                if (part.type === 'reasoning-end') openReasonings.delete(part.id);
-                if (part.type === 'finish') {
-                  sawFinish = true;
-                  closeParts(controller);
-                  const reason: any = part.finishReason;
-                  controller.enqueue({
-                    ...part,
-                    finishReason:
-                      typeof reason === 'string' ? { unified: reason, raw: reason } : reason,
-                  } as any);
-                  return;
-                }
-                controller.enqueue(part);
-              },
-              flush(controller) {
-                if (sawFinish) return;
-                closeParts(controller);
-                controller.enqueue({
-                  type: 'finish',
-                  finishReason: {
-                    unified: sawToolCall ? 'tool-calls' : 'interrupted',
-                    raw: undefined,
-                  },
-                  usage: {
-                    inputTokens: {
-                      total: 0,
-                      noCache: undefined,
-                      cacheRead: undefined,
-                      cacheWrite: undefined,
-                    },
-                    outputTokens: { total: 0, text: undefined, reasoning: undefined },
-                  },
-                });
-              },
-            })
-          ),
-        };
-      },
-    },
-  });
-}
 
 export type RunTurnInput = {
   model: LanguageModel;
@@ -148,6 +70,8 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
   const reasonings = new Map<string, string>();
   const openTexts = new Set<string>();
   const openReasonings = new Set<string>();
+  // 参数解析失败已记过 tool.failed，AI SDK 随后还会发同一个 tool-error，避免重复。
+  const failedToolCalls = new Set<string>();
   let stepIndex = 0;
   let finish: { finishReason: string; totalUsage: unknown } | undefined;
 
@@ -167,7 +91,7 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
 
   try {
     const result = streamText({
-      model: compatibleModel(input.model),
+      model: input.model,
       system: input.system,
       messages: input.messages as ModelMessage[],
       tools,
@@ -233,6 +157,7 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
             try {
               toolInput = JSON.parse(toolInput);
             } catch {
+              failedToolCalls.add(part.toolCallId);
               yield emit(EVENT.ToolFailed, {
                 id: part.toolCallId,
                 toolName: part.toolName,
@@ -258,6 +183,7 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
           });
           break;
         case 'tool-error':
+          if (failedToolCalls.has(part.toolCallId)) break;
           yield emit(EVENT.ToolFailed, {
             id: part.toolCallId,
             toolName: part.toolName,
