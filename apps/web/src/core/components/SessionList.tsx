@@ -77,7 +77,6 @@ export default function SessionList({
   const [renaming, setRenaming] = useState<Renaming | null>(null);
   const [title, setTitle] = useState('');
   const [saving, setSaving] = useState(false);
-  // 菜单打开期间保持该行的选中态，指针移到菜单里也不会掉。
   const [openMenuID, setOpenMenuID] = useState<string | null>(null);
 
   function startRenameSession(session: SessionInfo) {
