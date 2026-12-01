@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App as AntdApp, Button, Flex, Input, Modal, Typography } from 'antd';
+import { Alert, App as AntdApp, Button, Flex, Input, Modal, Spin, Typography } from 'antd';
 import { styled } from 'styled-components';
 import { appBridge, type SaveSkillResult } from '../lib/bridge';
 import type { Block } from '../lib/blocks';
@@ -65,6 +65,13 @@ export default function SaveSkillModal({
   const blocksRef = useRef(blocks);
   const binRef = useRef<string | undefined>(undefined);
   const touchedRef = useRef(false);
+  const rewriteAbort = useRef<AbortController | null>(null);
+
+  // 弹窗关闭（或组件卸载）时打断还在跑的 AI 重写。
+  useEffect(() => {
+    if (!open) rewriteAbort.current?.abort();
+  }, [open]);
+  useEffect(() => () => rewriteAbort.current?.abort(), []);
 
   useEffect(() => {
     blocksRef.current = blocks;
@@ -103,14 +110,20 @@ export default function SaveSkillModal({
   // 让当前模型看完整对话重写草稿；失败时保留手动可编辑的规则草稿。
   async function rewrite() {
     if (!client) return;
+    rewriteAbort.current?.abort();
+    const controller = new AbortController();
+    rewriteAbort.current = controller;
     setRewriting(true);
     setError(null);
     try {
       const base = draftSkill(blocksRef.current, { bin: binRef.current });
-      const result = await client.experimental.generate.text({
-        prompt: skillPrompt(blocksRef.current, { bin: binRef.current, draft: base }),
-        model: model ? { providerID: model.providerID, id: model.id } : undefined,
-      });
+      const result = await client.experimental.generate.text(
+        {
+          prompt: skillPrompt(blocksRef.current, { bin: binRef.current, draft: base }),
+          model: model ? { providerID: model.providerID, id: model.id } : undefined,
+        },
+        { signal: controller.signal }
+      );
       const parsed = parseSkill(result.text);
       if (!parsed) throw new Error('模型返回的内容不是 SKILL.md，请重试或手动编辑');
       if (parsed.name) setName(parsed.name);
@@ -120,9 +133,13 @@ export default function SaveSkillModal({
       touchedRef.current = true;
       message.success('已用 AI 重写草稿');
     } catch (cause) {
-      setError(errorText(cause));
+      // 弹窗关闭导致的打断不算错误。
+      if (!controller.signal.aborted) setError(errorText(cause));
     } finally {
-      setRewriting(false);
+      if (rewriteAbort.current === controller) {
+        rewriteAbort.current = null;
+        setRewriting(false);
+      }
     }
   }
 
@@ -176,70 +193,73 @@ export default function SaveSkillModal({
       okButtonProps={{ disabled: !appBridge || rewriting }}
       onCancel={onClose}
       onOk={() => void save()}
+      mask={{ closable: false }}
     >
-      <Flex vertical gap={12}>
-        <Flex justify="space-between" align="center" gap={12}>
-          <Typography.Text type="secondary" className="text-xs!">
-            把本轮操作写成可复用的 skill；保存后刷新技能列表即可使用。
-          </Typography.Text>
-          <GradientButton
-            size="small"
-            type="primary"
-            loading={rewriting}
-            disabled={!client}
-            onClick={() => rewrite()}
-          >
-            用 AI 重写
-          </GradientButton>
+      <Spin spinning={rewriting}>
+        <Flex vertical gap={12}>
+          <Flex justify="space-between" align="center" gap={12}>
+            <Typography.Text type="secondary" className="text-xs!">
+              把本轮操作写成可复用的 skill；保存后刷新技能列表即可使用。
+            </Typography.Text>
+            <GradientButton
+              size="small"
+              type="primary"
+              loading={rewriting}
+              disabled={!client}
+              onClick={() => rewrite()}
+            >
+              用 AI 重写
+            </GradientButton>
+          </Flex>
+
+          {warnings.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              title="草稿里有需要确认的地方"
+              description={
+                <ul className="m-0 pl-4">
+                  {warnings.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              }
+            />
+          )}
+          {error && <Alert type="error" showIcon title={error} />}
+
+          <Field label="名称（kebab-case）">
+            <Input
+              value={name}
+              onChange={(event) => {
+                touchedRef.current = true;
+                setName(event.target.value);
+              }}
+            />
+          </Field>
+          <Field label="描述（决定 agent 何时加载它）">
+            <Input.TextArea
+              value={description}
+              onChange={(event) => {
+                touchedRef.current = true;
+                setDescription(event.target.value);
+              }}
+              autoSize={{ minRows: 2, maxRows: 4 }}
+            />
+          </Field>
+          <Field label="SKILL.md 正文">
+            <Input.TextArea
+              value={body}
+              onChange={(event) => {
+                touchedRef.current = true;
+                setBody(event.target.value);
+              }}
+              rows={16}
+              className="font-mono text-xs!"
+            />
+          </Field>
         </Flex>
-
-        {warnings.length > 0 && (
-          <Alert
-            type="warning"
-            showIcon
-            title="草稿里有需要确认的地方"
-            description={
-              <ul className="m-0 pl-4">
-                {warnings.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            }
-          />
-        )}
-        {error && <Alert type="error" showIcon title={error} />}
-
-        <Field label="名称（kebab-case）">
-          <Input
-            value={name}
-            onChange={(event) => {
-              touchedRef.current = true;
-              setName(event.target.value);
-            }}
-          />
-        </Field>
-        <Field label="描述（决定 agent 何时加载它）">
-          <Input.TextArea
-            value={description}
-            onChange={(event) => {
-              touchedRef.current = true;
-              setDescription(event.target.value);
-            }}
-            autoSize={{ minRows: 2, maxRows: 4 }}
-          />
-        </Field>
-        <Field label="SKILL.md 正文">
-          <Input.TextArea
-            value={body}
-            onChange={(event) => {
-              touchedRef.current = true;
-              setBody(event.target.value);
-            }}
-            rows={16}
-            className="font-mono text-xs!"
-          />
-        </Field>
-      </Flex>
+      </Spin>
     </Modal>
   );
 }
