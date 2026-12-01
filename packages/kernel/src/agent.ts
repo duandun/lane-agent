@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { stepCountIs, streamText, tool as sdkTool } from 'ai';
+import { stepCountIs, tool as sdkTool, ToolLoopAgent } from 'ai';
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 import { EVENT } from '@lane/lane-protocol';
 import type { LaneEvent, PermissionRequest } from '@lane/lane-protocol';
@@ -30,6 +30,8 @@ export type RunTurnInput = {
   tools: Record<string, KernelTool>;
   abortSignal?: AbortSignal;
   baseSeq: number;
+  /** 最大步数，默认 8；传给 ToolLoopAgent 的 stopWhen。 */
+  maxSteps?: number;
   onPermission(req: PermissionRequest): Promise<'allow' | 'deny'>;
 };
 
@@ -90,12 +92,14 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
   };
 
   try {
-    const result = streamText({
+    const agent = new ToolLoopAgent({
       model: input.model,
-      system: input.system,
-      messages: input.messages as ModelMessage[],
+      instructions: input.system,
       tools,
-      stopWhen: stepCountIs(8),
+      stopWhen: stepCountIs(input.maxSteps ?? 8),
+    });
+    const result = await agent.stream({
+      messages: input.messages as ModelMessage[],
       abortSignal: input.abortSignal,
     });
 
