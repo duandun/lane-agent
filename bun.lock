@@ -89,6 +89,7 @@
         "@types/react-dom": "^19.0.0",
         "@types/react-syntax-highlighter": "^15.5.13",
         "@vitejs/plugin-react": "^5.0.0",
+        "ai": "^7.0.0",
         "antd": "^6.7.0",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
