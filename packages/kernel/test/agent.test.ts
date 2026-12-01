@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { makeFileTools } from '../src/tools';
-import { runTurn } from '../src/agent';
+import { runTurn, type RunTurnInput } from '../src/agent';
 import { EVENT, type LaneEvent, type PermissionRequest } from '@lane/lane-protocol';
 
-async function collect(iter: AsyncIterable<LaneEvent>): Promise<LaneEvent[]> {
-  const out: LaneEvent[] = [];
-  for await (const e of iter) out.push(e);
-  return out;
+// runTurn 改为回调发射后，用数组收集事件（等价于旧 for await 消费）。
+async function run(input: Omit<RunTurnInput, 'onEvent'>): Promise<LaneEvent[]> {
+  const events: LaneEvent[] = [];
+  await runTurn({ ...input, onEvent: (e) => events.push(e) });
+  return events;
 }
 
 const usage = () => ({ inputTokens: { total: 1 }, outputTokens: { total: 1 } });
@@ -150,19 +151,17 @@ describe('runTurn', () => {
       [textDelta('ok'), finish()],
     ]);
     const asked: PermissionRequest[] = [];
-    const events = await collect(
-      runTurn({
-        model,
-        system: 's',
-        messages: [{ role: 'user', content: 'do it' }],
-        tools,
-        baseSeq: 5,
-        onPermission: async (req) => {
-          asked.push(req);
-          return 'allow';
-        },
-      })
-    );
+    const events = await run({
+      model,
+      system: 's',
+      messages: [{ role: 'user', content: 'do it' }],
+      tools,
+      baseSeq: 5,
+      onPermission: async (req) => {
+        asked.push(req);
+        return 'allow';
+      },
+    });
     const types = events.map((e) => e.type);
     expect(types).toContain(EVENT.TurnStarted);
     expect(types).toContain(EVENT.ToolStarted);
@@ -185,16 +184,14 @@ describe('runTurn', () => {
       [toolCall('write', { path: 'out.txt', content: 'x' }, 'c1')],
       [finish()],
     ]);
-    const events = await collect(
-      runTurn({
-        model,
-        system: 's',
-        messages: [{ role: 'user', content: 'do' }],
-        tools,
-        baseSeq: 0,
-        onPermission: async () => 'deny',
-      })
-    );
+    const events = await run({
+      model,
+      system: 's',
+      messages: [{ role: 'user', content: 'do' }],
+      tools,
+      baseSeq: 0,
+      onPermission: async () => 'deny',
+    });
     const failed = events.find((e) => e.type === EVENT.ToolFailed);
     expect(failed).toBeDefined();
     expect(String((failed!.data as any).error)).toContain('拒绝');
@@ -209,19 +206,17 @@ describe('runTurn', () => {
       [finish()],
     ]);
     const asked: PermissionRequest[] = [];
-    const events = await collect(
-      runTurn({
-        model,
-        system: 's',
-        messages: [{ role: 'user', content: 'do' }],
-        tools,
-        baseSeq: 0,
-        onPermission: async (req) => {
-          asked.push(req);
-          return 'allow';
-        },
-      })
-    );
+    const events = await run({
+      model,
+      system: 's',
+      messages: [{ role: 'user', content: 'do' }],
+      tools,
+      baseSeq: 0,
+      onPermission: async (req) => {
+        asked.push(req);
+        return 'allow';
+      },
+    });
     const failed = events.filter((e) => e.type === EVENT.ToolFailed);
     expect(failed).toHaveLength(1);
     expect(String((failed[0].data as any).error)).toContain('JSON');
@@ -236,7 +231,8 @@ describe('runTurn', () => {
     const tools = makeFileTools('/tmp/w');
     const ac = new AbortController();
     const model = mockModel([[textDelta('partial')]]);
-    const iter = runTurn({
+    const events: LaneEvent[] = [];
+    const pending = runTurn({
       model,
       system: 's',
       messages: [{ role: 'user', content: 'x' }],
@@ -244,9 +240,10 @@ describe('runTurn', () => {
       baseSeq: 0,
       onPermission: async () => 'allow',
       abortSignal: ac.signal,
+      onEvent: (e) => events.push(e),
     });
     ac.abort();
-    const events = await collect(iter);
+    await pending;
     expect(events.at(-1)?.type).toBe(EVENT.TurnInterrupted);
   });
 });
