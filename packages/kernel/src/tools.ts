@@ -23,16 +23,21 @@ function inside(base: string, target: string): boolean {
   return target === base || target.startsWith(base + path.sep);
 }
 
+/** 词法校验：p 解析后必须仍在 root 内（防 ../ 与绝对路径），不触碰文件系统。 */
+function ensureWithinLexical(root: string, p: string): void {
+  const rel = path.relative(fold(path.resolve(root)), fold(path.resolve(root, p)));
+  if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+    throw new Error(`路径越界：${p}`);
+  }
+}
+
 /**
  * 把相对路径解析到 root 内：先词法校验，再用 realpath 防软链接逃逸。
  * 目标不存在时（写新文件）校验最近的已存在父目录。
  */
 export async function resolveWithin(root: string, p: string): Promise<string> {
+  ensureWithinLexical(root, p);
   const target = path.resolve(root, p);
-  const rel = path.relative(fold(path.resolve(root)), fold(target));
-  if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
-    throw new Error(`路径越界：${p}`);
-  }
 
   const realBase = await realpath(path.resolve(root));
   try {
@@ -186,7 +191,8 @@ export function makeFileTools(
       requiresPermission: false,
       async execute(input) {
         const { pattern } = globSchema.parse(input);
-        await resolveWithin(root, pattern);
+        // glob 模式含通配段（如 **），不能 realpath，只做词法校验；结果由 fast-glob 以 cwd=root 产出，天然在 root 内。
+        ensureWithinLexical(root, pattern);
         const files = await fg(toPosix(pattern), {
           cwd: root,
           onlyFiles: true,

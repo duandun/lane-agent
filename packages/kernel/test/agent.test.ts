@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -111,6 +111,15 @@ describe('makeFileTools', () => {
     await expect(
       tools.write.execute({ path: join('link', 'out.txt'), content: 'x' })
     ).rejects.toThrow(/越界/);
+  });
+
+  it('glob 支持递归通配符 ** 并命中嵌套文件', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-'));
+    const tools = makeFileTools(root);
+    await mkdir(join(root, 'a'), { recursive: true });
+    await writeFile(join(root, 'a', 'b.txt'), 'x');
+    const glob = (await tools.glob.execute({ pattern: '**/*.txt' })) as { files: string[] };
+    expect(glob.files).toContain('a/b.txt');
   });
 
   it('bash 在 root 内执行，grep/glob 命中真实结果', async () => {
