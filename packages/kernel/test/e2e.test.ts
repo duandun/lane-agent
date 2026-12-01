@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createLaneServer, issueToken } from '../src/server';
 import { appendMessage, createSession, listMessages, openDatabase, type Database } from '../src/db';
@@ -39,14 +39,17 @@ type Started = {
   baseUrl: string;
   token: string;
   dbPath: string;
-  dir: string;
   close: () => Promise<void>;
 };
 
 async function start(dbPath: string): Promise<Started> {
-  const dir = await mkdtemp(join(tmpdir(), 'lane-e2e-'));
   const { token } = issueToken(60_000);
-  const app = createLaneServer({ root: dir, token, model: mockModel(), databasePath: dbPath });
+  const app = createLaneServer({
+    root: dirname(dbPath),
+    token,
+    model: mockModel(),
+    databasePath: dbPath,
+  });
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -54,7 +57,6 @@ async function start(dbPath: string): Promise<Started> {
     baseUrl,
     token,
     dbPath,
-    dir,
     close: () => {
       server.closeAllConnections();
       return new Promise<void>((r) => server.close(() => r()));
@@ -170,6 +172,41 @@ describe('持久化', () => {
     ).json();
     expect(detail.title).toBe('新名字');
     await s2.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('落库失败不会把会话卡在 running', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lane-e2e-'));
+    const dbPath = join(dir, 'kernel.db');
+    // 预置触发器：append 的 assistant（seq=2）写入即失败，模拟落库异常；
+    // 客户端历史（seq=1）仍正常写，走的是运行结束后的异步写回路径。
+    const db = openDatabase(dbPath);
+    db.exec(
+      "CREATE TRIGGER fail_assistant BEFORE INSERT ON message WHEN NEW.seq >= 2 BEGIN SELECT RAISE(ABORT, 'forced'); END"
+    );
+    db.close();
+
+    const s = await start(dbPath);
+    const session = await createSessionHttp(s.baseUrl, s.token);
+    const first = await fetch(`${s.baseUrl}/v1/chat`, {
+      method: 'POST',
+      headers: { ...auth(s.token), 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionID: session.id, messages: [userMsg('hi')] }),
+    });
+    expect(first.status).toBe(200);
+    await first.text();
+    await new Promise((r) => setTimeout(r, 100)); // 等异步写回走完 catch/finally
+
+    // 后续请求不再是 409：running/abort 已被 finally 清掉。
+    const again = await fetch(`${s.baseUrl}/v1/chat`, {
+      method: 'POST',
+      headers: { ...auth(s.token), 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionID: session.id, messages: [userMsg('hi')] }),
+    });
+    expect(again.status).not.toBe(409);
+    await again.text();
+
+    await s.close();
     await rm(dir, { recursive: true, force: true });
   });
 });

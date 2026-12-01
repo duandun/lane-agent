@@ -232,16 +232,21 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     // 续轮（审批补发）时 assistant 合并进既有消息（id 不变），走整段替换；
     // 普通轮次只追加新增的那条 assistant。
     const clientIds = new Set(clientHistory.map((m) => m.id));
-    void run.messages.then((msgs) => {
-      if (msgs && msgs.length > 0) {
-        const assistant = msgs[msgs.length - 1];
-        if (assistant.role === 'assistant') {
-          if (clientIds.has(assistant.id)) replaceMessages(db, sessionID, msgs);
-          else appendMessage(db, sessionID, assistant);
+    void run.messages
+      .then((msgs) => {
+        if (msgs && msgs.length > 0) {
+          const assistant = msgs[msgs.length - 1];
+          if (assistant.role === 'assistant') {
+            if (clientIds.has(assistant.id)) replaceMessages(db, sessionID, msgs);
+            else appendMessage(db, sessionID, assistant);
+          }
         }
-      }
-      finish();
-    });
+      })
+      .catch((err: unknown) => {
+        // 落库失败不阻塞本轮响应，只记脱敏日志；finally 负责清 running/abort。
+        console.error('持久化本轮消息失败:', err instanceof Error ? err.message : String(err));
+      })
+      .finally(finish);
 
     const response = createUIMessageStreamResponse({ stream: run.stream });
     for (const [k, v] of response.headers) res.setHeader(k, v);
