@@ -1,19 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import type { LanguageModel, ModelMessage } from 'ai';
+import { convertToModelMessages, stepCountIs, ToolLoopAgent } from 'ai';
+import type { LanguageModel } from 'ai';
 import {
   EVENT,
   encodeEvent,
-  type LaneAssistantMessage,
+  parseEvent,
   type LaneErrorBody,
   type LaneEvent,
-  type LaneReasoningPart,
-  type LaneTextPart,
-  type LaneToolPart,
-  type LaneUserMessage,
+  type LaneMessage,
+  type PermissionRequest,
   type SessionInfo,
 } from '@lane/lane-protocol';
-import { runTurn } from './agent';
+import { buildAgentTools, runTurn } from './agent';
 import { requireToken } from './auth';
 import { listModels } from './models';
 import { makeFileTools } from './tools';
@@ -26,12 +26,9 @@ export type LaneServerOptions = {
   model: LanguageModel;
 };
 
-// 过渡：任务 2 改存 UIMessage 后，这里直接换成 LaneMessage。
-type StoredMessage = LaneUserMessage | LaneAssistantMessage;
-
 type Session = {
   info: SessionInfo;
-  messages: StoredMessage[];
+  messages: LaneMessage[];
   abort?: AbortController;
   running: boolean;
 };
@@ -53,115 +50,113 @@ const INTERNAL_FAILURE: LaneErrorBody = {
   retryable: false,
 };
 
-// shortcut: M1 不携带工具历史，下一轮看不到上一轮的工具结果；持久化（M2）时再补全。
-function toModelMessages(messages: StoredMessage[]): ModelMessage[] {
-  const out: ModelMessage[] = [];
-  for (const m of messages) {
-    if (m.type === 'user') {
-      out.push({ role: 'user', content: m.text });
-      continue;
-    }
-    const text = m.parts
-      .filter((p): p is LaneTextPart => p.type === 'text')
-      .map((p) => p.text)
-      .join('');
-    if (text) out.push({ role: 'assistant', content: text });
-  }
-  return out;
-}
+const errorMessage = (err: unknown): string => {
+  if (err instanceof Error) return err.message;
+  return String(err);
+};
 
-const findPart = <T extends LaneTextPart | LaneReasoningPart | LaneToolPart>(
-  msg: LaneAssistantMessage,
-  type: T['type'],
-  id: string
-): T | undefined => msg.parts.find((p) => p.type === type && p.id === id) as T | undefined;
-
-function ensureText(msg: LaneAssistantMessage, id: string): LaneTextPart {
-  let part = findPart<LaneTextPart>(msg, 'text', id);
-  if (!part) {
-    part = { type: 'text', id, text: '', time: { created: Date.now() } };
-    msg.parts.push(part);
-  }
-  return part;
-}
-
-function ensureReasoning(msg: LaneAssistantMessage, id: string): LaneReasoningPart {
-  let part = findPart<LaneReasoningPart>(msg, 'reasoning', id);
-  if (!part) {
-    part = { type: 'reasoning', id, text: '', time: { created: Date.now() } };
-    msg.parts.push(part);
-  }
-  return part;
-}
-
-function ensureTool(msg: LaneAssistantMessage, id: string): LaneToolPart {
-  let part = findPart<LaneToolPart>(msg, 'tool', id);
-  if (!part) {
-    part = {
-      type: 'tool',
-      id,
-      toolName: '',
-      input: undefined,
-      state: 'running',
-      time: { created: Date.now() },
-    };
-    msg.parts.push(part);
-  }
-  return part;
-}
-
-/** 把 runTurn 的事件增量折叠进 assistant 消息，GET messages 时可直接重建。 */
-function applyEvent(msg: LaneAssistantMessage, type: string, d: any): void {
+/** 事件增量折叠进 assistant UIMessage；text 无 id，用 index 表维护 event id → parts 下标。 */
+function applyEvent(
+  folder: { msg: LaneMessage; index: Map<string, number> },
+  type: string,
+  d: any
+): void {
+  const parts = folder.msg.parts as any[];
   switch (type) {
-    case EVENT.TextStarted:
-      ensureText(msg, d.id);
-      break;
-    case EVENT.TextDelta:
-      ensureText(msg, d.id).text += d.delta;
-      break;
-    case EVENT.TextEnded: {
-      const part = ensureText(msg, d.id);
-      part.text = d.text;
-      part.time.ended = Date.now();
+    case EVENT.TextStarted: {
+      const i = parts.push({ type: 'text', text: '' }) - 1;
+      folder.index.set(d.id, i);
       break;
     }
-    case EVENT.ReasoningStarted:
-      ensureReasoning(msg, d.id);
+    case EVENT.TextDelta: {
+      let i = folder.index.get(d.id);
+      if (i === undefined) {
+        i = parts.push({ type: 'text', text: '' }) - 1;
+        folder.index.set(d.id, i);
+      }
+      parts[i].text += d.delta;
       break;
-    case EVENT.ReasoningDelta:
-      ensureReasoning(msg, d.id).text += d.delta;
+    }
+    case EVENT.TextEnded: {
+      const i = folder.index.get(d.id);
+      if (i !== undefined) parts[i].text = d.text;
       break;
+    }
+    case EVENT.ReasoningStarted: {
+      const i = parts.push({ type: 'reasoning', id: d.id, text: '' }) - 1;
+      folder.index.set(d.id, i);
+      break;
+    }
+    case EVENT.ReasoningDelta: {
+      let i = folder.index.get(d.id);
+      if (i === undefined) {
+        i = parts.push({ type: 'reasoning', id: d.id, text: '' }) - 1;
+        folder.index.set(d.id, i);
+      }
+      parts[i].text += d.delta;
+      break;
+    }
     case EVENT.ReasoningEnded: {
-      const part = ensureReasoning(msg, d.id);
-      part.text = d.text;
-      part.time.ended = Date.now();
+      const i = folder.index.get(d.id);
+      if (i !== undefined) parts[i].text = d.text;
       break;
     }
     case EVENT.ToolCalled: {
-      const part = ensureTool(msg, d.id);
-      part.toolName = d.toolName;
-      part.input = d.input;
+      let i = folder.index.get(d.id);
+      if (i === undefined) {
+        i =
+          parts.push({
+            type: `tool-${d.toolName}`,
+            toolCallId: d.id,
+            input: d.input,
+            state: 'input-available',
+          }) - 1;
+        folder.index.set(d.id, i);
+      } else {
+        parts[i].input = d.input;
+        parts[i].state = 'input-available';
+      }
       break;
     }
     case EVENT.ToolSucceeded: {
-      const part = ensureTool(msg, d.id);
-      part.toolName = d.toolName;
-      part.state = 'succeeded';
-      part.output = d.output;
-      part.time.ended = Date.now();
+      let i = folder.index.get(d.id);
+      if (i === undefined) {
+        i =
+          parts.push({
+            type: `tool-${d.toolName}`,
+            toolCallId: d.id,
+            input: undefined,
+            output: d.output,
+            state: 'output-available',
+          }) - 1;
+        folder.index.set(d.id, i);
+      } else {
+        parts[i].output = d.output;
+        parts[i].state = 'output-available';
+      }
       break;
     }
     case EVENT.ToolFailed: {
-      const part = ensureTool(msg, d.id);
-      part.toolName = d.toolName;
-      part.state = 'failed';
-      part.error = String(d.error);
-      part.time.ended = Date.now();
+      let i = folder.index.get(d.id);
+      if (i === undefined) {
+        i =
+          parts.push({
+            type: `tool-${d.toolName}`,
+            toolCallId: d.id,
+            input: undefined,
+            errorText: String(d.error),
+            state: 'output-error',
+          }) - 1;
+        folder.index.set(d.id, i);
+      } else {
+        parts[i].errorText = String(d.error);
+        parts[i].state = 'output-error';
+      }
       break;
     }
     case EVENT.TurnFailed:
       // 失败体已由调用方分类并脱敏，绝不带原始错误文本/堆栈。
-      msg.error = d as LaneErrorBody;
+      folder.msg.metadata = { ...(folder.msg.metadata ?? {}), error: d };
       break;
     default:
       break;
@@ -193,9 +188,10 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     res.status(status).json({ code, message, retryable } satisfies LaneErrorBody);
   };
 
-  // 服务端统一分配 seq 与 id，保证 SSE 流（含 permission.asked）严格单调。
+  // 服务端统一分配 seq 与 id，保证 SSE 流（含 permission.asked）严格单调；广播前先过协议校验。
   const broadcast = (type: string, data: unknown): void => {
     const event: LaneEvent = { id: randomUUID(), seq: seq++, created: Date.now(), type, data };
+    parseEvent(event);
     log.push(event);
     for (const client of clients) {
       try {
@@ -222,44 +218,46 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     }
   };
 
+  const askPermission = (sessionId: string) => (req: PermissionRequest) =>
+    new Promise<Decision>((resolve) => {
+      permissions.set(req.id, { resolve, sessionId });
+      broadcast(EVENT.PermissionAsked, req);
+    });
+
   const runPrompt = async (
     session: Session,
-    assistant: LaneAssistantMessage,
+    assistant: LaneMessage,
     signal: AbortSignal
   ): Promise<void> => {
     let failed = false;
+    const folder = { msg: assistant, index: new Map<string, number>() };
     // 中断时先把该会话待审批权限全部拒绝，避免 onPermission 的 Promise 永久挂起导致 finally 不执行。
     signal.addEventListener('abort', () => denyPendingPermissions(session.info.id), { once: true });
     try {
-      const events = runTurn({
+      const history = await convertToModelMessages(session.messages.slice(0, -1));
+      await runTurn({
         model: opts.model,
         system: SYSTEM,
-        // 最后一条是本轮 assistant 占位消息，不属于历史。
-        messages: toModelMessages(session.messages.slice(0, -1)),
+        messages: history,
         tools: makeFileTools(opts.root),
         abortSignal: signal,
         baseSeq: 0, // 广播时会重排 seq，这里的值不使用
-        onPermission: (req) =>
-          new Promise<Decision>((resolve) => {
-            permissions.set(req.id, { resolve, sessionId: session.info.id });
-            broadcast(EVENT.PermissionAsked, req);
-          }),
+        onPermission: askPermission(session.info.id),
+        onEvent: (event) => {
+          const data = event.type === EVENT.TurnFailed ? UPSTREAM_FAILURE : event.data;
+          if (event.type === EVENT.TurnFailed) failed = true;
+          broadcast(event.type, data);
+          applyEvent(folder, event.type, data);
+        },
       });
-      for await (const event of events) {
-        const data = event.type === EVENT.TurnFailed ? UPSTREAM_FAILURE : event.data;
-        if (event.type === EVENT.TurnFailed) failed = true;
-        broadcast(event.type, data);
-        applyEvent(assistant, event.type, data);
-      }
     } catch {
       if (!failed) {
         broadcast(EVENT.TurnFailed, INTERNAL_FAILURE);
-        applyEvent(assistant, EVENT.TurnFailed, INTERNAL_FAILURE);
+        applyEvent(folder, EVENT.TurnFailed, INTERNAL_FAILURE);
       }
     } finally {
       // 兜底：无论以何种方式结束，都不留下挂起的审批。
       denyPendingPermissions(session.info.id);
-      assistant.time.completed = Date.now();
       session.running = false;
       session.abort = undefined;
       session.info.updatedAt = Date.now();
@@ -271,7 +269,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
   app.get('/v1/health', (_req, res) => {
     res.json({
       version: '0.1.0',
-      capabilities: ['sessions', 'prompt', 'permissions', 'events', 'models'],
+      capabilities: ['sessions', 'prompt', 'chat', 'permissions', 'events', 'models'],
     });
   });
 
@@ -326,19 +324,15 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     }
 
     const now = Date.now();
-    const user: LaneUserMessage = {
+    const user: LaneMessage = {
       id: randomUUID(),
-      sessionID: session.info.id,
-      type: 'user',
-      text,
-      time: { created: now },
+      role: 'user',
+      parts: [{ type: 'text', text }],
     };
-    const assistant: LaneAssistantMessage = {
+    const assistant: LaneMessage = {
       id: randomUUID(),
-      sessionID: session.info.id,
-      type: 'assistant',
+      role: 'assistant',
       parts: [],
-      time: { created: now },
     };
     session.messages.push(user, assistant);
     if (session.info.title === '新会话') session.info.title = text.slice(0, 30);
@@ -349,6 +343,166 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     session.running = true;
     res.json({ ok: true });
     void runPrompt(session, assistant, abort.signal);
+  });
+
+  // UI message stream：body 里是完整 UIMessage 历史（含本轮 user 消息），
+  // 用 ToolLoopAgent 生命周期回调广播 step/tool/turn，响应体走 toUIMessageStreamResponse 供 useChat 消费。
+  app.post('/v1/chat', async (req, res) => {
+    const body = req.body ?? {};
+    const messages = body.messages;
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return fail(res, 400, 'invalid-request', '缺少 messages');
+    }
+
+    let session: Session | undefined;
+    if (typeof body.sessionID === 'string' && body.sessionID) {
+      session = sessions.get(body.sessionID);
+      if (!session) return fail(res, 404, 'not-found', '会话不存在');
+    }
+    if (!session) {
+      const now = Date.now();
+      const info: SessionInfo = {
+        id: randomUUID(),
+        title: '新会话',
+        createdAt: now,
+        updatedAt: now,
+        location: opts.root,
+      };
+      session = { info, messages: [], running: false };
+      sessions.set(info.id, session);
+    }
+    if (session.running) return fail(res, 409, 'invalid-request', '会话正在运行', true);
+
+    // 信任边界：入会话前做最轻量形状校验，非法直接 400。
+    for (const m of messages) {
+      const ok =
+        m &&
+        typeof m === 'object' &&
+        typeof (m as any).id === 'string' &&
+        ((m as any).role === 'user' ||
+          (m as any).role === 'assistant' ||
+          (m as any).role === 'system') &&
+        Array.isArray((m as any).parts);
+      if (!ok) return fail(res, 400, 'invalid-request', 'messages 形状不合法');
+    }
+
+    const assistant: LaneMessage = { id: randomUUID(), role: 'assistant', parts: [] };
+    session.messages = [...(messages as LaneMessage[]), assistant];
+    if (session.info.title === '新会话') {
+      const first = (messages[0] as LaneMessage).parts.find((p) => p.type === 'text') as
+        { text?: unknown } | undefined;
+      if (typeof first?.text === 'string' && first.text) {
+        session.info.title = first.text.slice(0, 30);
+      }
+    }
+
+    const abort = new AbortController();
+    session.abort = abort;
+    session.running = true;
+    const folder = { msg: assistant, index: new Map<string, number>() };
+
+    const handle = (type: string, data: unknown): void => {
+      broadcast(type, data);
+      applyEvent(folder, type, data);
+    };
+    const finish = (): void => {
+      denyPendingPermissions(session!.info.id);
+      session!.running = false;
+      session!.abort = undefined;
+      session!.info.updatedAt = Date.now();
+    };
+
+    abort.signal.addEventListener('abort', () => denyPendingPermissions(session!.info.id), {
+      once: true,
+    });
+
+    try {
+      const history = await convertToModelMessages(messages as LaneMessage[]);
+      const agent = new ToolLoopAgent({
+        model: opts.model,
+        instructions: SYSTEM,
+        tools: buildAgentTools(makeFileTools(opts.root), askPermission(session.info.id)),
+        stopWhen: stepCountIs(8),
+        onError: () => {
+          handle(EVENT.TurnFailed, UPSTREAM_FAILURE);
+          finish();
+        },
+        onAbort: () => {
+          handle(EVENT.TurnInterrupted, {});
+          finish();
+        },
+      });
+      handle(EVENT.TurnStarted, {});
+      const result = await agent.stream({
+        messages: history,
+        abortSignal: abort.signal,
+        onStepStart: ({ stepNumber }) => handle(EVENT.StepStarted, { index: stepNumber }),
+        onToolExecutionStart: ({ toolCall }) => {
+          handle(EVENT.ToolStarted, { id: toolCall.toolCallId, toolName: toolCall.toolName });
+          handle(EVENT.ToolCalled, {
+            id: toolCall.toolCallId,
+            toolName: toolCall.toolName,
+            input: toolCall.input,
+          });
+        },
+        onToolExecutionEnd: ({ toolCall, toolOutput }) => {
+          if (toolOutput.type === 'tool-result') {
+            handle(EVENT.ToolSucceeded, {
+              id: toolCall.toolCallId,
+              toolName: toolCall.toolName,
+              output: toolOutput.output,
+            });
+          } else {
+            handle(EVENT.ToolFailed, {
+              id: toolCall.toolCallId,
+              toolName: toolCall.toolName,
+              error: errorMessage(toolOutput.error),
+              retryable: false,
+            });
+          }
+        },
+        onStepEnd: ({ stepNumber, usage, finishReason, text, reasoningText }) => {
+          // /v1/chat 不消费 result.stream，文本只能从 step 结果折叠，粒度到 step。
+          if (text) {
+            const id = randomUUID();
+            handle(EVENT.TextStarted, { id });
+            handle(EVENT.TextEnded, { id, text });
+          }
+          if (reasoningText) {
+            const id = randomUUID();
+            handle(EVENT.ReasoningStarted, { id });
+            handle(EVENT.ReasoningEnded, { id, text: reasoningText });
+          }
+          handle(EVENT.StepEnded, { index: stepNumber, usage, finishReason });
+        },
+        onEnd: ({ finishReason, usage }) => {
+          handle(EVENT.TurnSucceeded, { finishReason, usage });
+          finish();
+        },
+      });
+
+      const response = result.toUIMessageStreamResponse();
+      for (const [k, v] of response.headers) res.setHeader(k, v);
+      res.status(response.status);
+      if (response.body) Readable.fromWeb(response.body as any).pipe(res);
+      else res.end();
+      // 客户端中途断开（未正常收完）时中止本轮，避免会话卡在 running 状态。
+      res.on('close', () => {
+        if (!res.writableEnded) abort.abort();
+      });
+    } catch (err) {
+      // 同步阶段（转换/建流）失败：中断 vs 上游分类，不留挂起审批。
+      if (abort.signal.aborted) handle(EVENT.TurnInterrupted, {});
+      else handle(EVENT.TurnFailed, UPSTREAM_FAILURE);
+      finish();
+      fail(
+        res,
+        500,
+        abort.signal.aborted ? 'internal' : 'upstream',
+        '运行失败',
+        !abort.signal.aborted
+      );
+    }
   });
 
   app.post('/v1/sessions/:id/interrupt', (req, res) => {

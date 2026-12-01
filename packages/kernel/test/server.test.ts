@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createLaneServer, issueToken } from '../src/server';
-import { EVENT, type LaneEvent } from '@lane/lane-protocol';
+import { EVENT, uiMessageSchema, type LaneEvent } from '@lane/lane-protocol';
 
 async function start(model: unknown, ttlMs = 60_000) {
   const root = await mkdtemp(join(tmpdir(), 'lane-'));
@@ -67,13 +67,14 @@ async function readEventsUntil(
 // steps[i] 是第 i 次模型调用的 part 序列，耗尽后复用最后一步。
 const usage = () => ({ inputTokens: { total: 1 }, outputTokens: { total: 1 } });
 
-function mockModel(steps: any[][]): MockLanguageModelV4 {
+function buildMock(steps: any[][], onCall?: (messages: any) => void): MockLanguageModelV4 {
   let i = 0;
   return new MockLanguageModelV4({
     provider: 'test',
     modelId: 'm',
-    doStream: async () =>
-      ({
+    doStream: async (opts: any) => {
+      onCall?.(opts.prompt);
+      return {
         stream: new ReadableStream({
           start(c) {
             const step = steps[Math.min(i++, steps.length - 1)] ?? [];
@@ -106,8 +107,18 @@ function mockModel(steps: any[][]): MockLanguageModelV4 {
             c.close();
           },
         }),
-      }) as any,
+      } as any;
+    },
   });
+}
+
+function mockModel(steps: any[][]): MockLanguageModelV4 {
+  return buildMock(steps);
+}
+
+function recordingModel(steps: any[][]): { model: MockLanguageModelV4; calls: any[] } {
+  const calls: any[] = [];
+  return { model: buildMock(steps, (messages) => calls.push(messages)), calls };
 }
 
 const toolCall = (toolName: string, input: unknown, id = 'c1') => ({
@@ -167,7 +178,12 @@ describe('会话', () => {
     const messages = await (
       await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
     ).json();
-    expect(messages.data.some((m: any) => m.type === 'user' && m.text === 'hi')).toBe(true);
+    expect(
+      messages.data.some(
+        (m: any) =>
+          m.role === 'user' && m.parts?.some((p: any) => p.type === 'text' && p.text === 'hi')
+      )
+    ).toBe(true);
   });
 
   it('health / models / 列表 / 详情 / rename / interrupt 可用', async () => {
@@ -286,10 +302,72 @@ describe('错误分类', () => {
     const messages = await (
       await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
     ).json();
-    const failed = messages.data.find((m: any) => m.type === 'assistant');
-    const err = failed?.error;
+    const failed = messages.data.find((m: any) => m.role === 'assistant');
+    const err = failed?.metadata?.error;
     expect(err).toMatchObject({ code: 'upstream', retryable: true });
     expect(JSON.stringify(err)).not.toContain('secret stack trace');
+  });
+});
+
+describe('历史重放', () => {
+  it('首轮工具调用后，第二轮模型收到 assistant tool-call 与 tool 结果', async () => {
+    const { model, calls } = recordingModel([
+      [toolCall('grep', { pattern: 'x', path: '.' }, 'c1')],
+      [textDelta('done'), finish()],
+    ]);
+    const { baseUrl, token } = await start(model);
+    const session = await createSession(baseUrl, token);
+
+    const firstDone = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnSucceeded);
+    await prompt(baseUrl, token, session.id, 'write');
+    await firstDone;
+
+    const secondDone = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnSucceeded);
+    await prompt(baseUrl, token, session.id, 'again');
+    await secondDone;
+
+    const secondTurn = calls.at(-1);
+    const assistant = secondTurn.find((m: any) => m.role === 'assistant');
+    expect(assistant).toBeDefined();
+    expect(assistant.content.find((p: any) => p.type === 'tool-call')).toMatchObject({
+      toolCallId: 'c1',
+      toolName: 'grep',
+    });
+    const tool = secondTurn.find((m: any) => m.role === 'tool');
+    expect(tool).toBeDefined();
+    expect(tool.content.find((p: any) => p.type === 'tool-result')).toMatchObject({
+      toolCallId: 'c1',
+      toolName: 'grep',
+    });
+  });
+});
+
+describe('/v1/chat', () => {
+  it('返回 UI message stream 且含 assistant 文本，GET messages 符合 uiMessageSchema', async () => {
+    const { baseUrl, token } = await start(mockModel([[textDelta('你好'), finish()]]));
+    const session = await createSession(baseUrl, token);
+
+    const res = await fetch(`${baseUrl}/v1/chat`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionID: session.id,
+        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const body = await res.text();
+    expect(body).toContain('你好');
+    expect(body).toContain('[DONE]');
+
+    const messages = await (
+      await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
+    ).json();
+    const list = messages.data as any[];
+    expect(list.some((m) => m.role === 'user')).toBe(true);
+    expect(list.some((m) => m.role === 'assistant')).toBe(true);
+    for (const m of list) expect(uiMessageSchema.safeParse(m).success).toBe(true);
   });
 });
 

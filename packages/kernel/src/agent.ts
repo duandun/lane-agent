@@ -23,38 +23,19 @@ const isAbortError = (err: unknown): boolean => {
   return name === 'AbortError' || name === 'ResponseAborted';
 };
 
-export type RunTurnInput = {
-  model: LanguageModel;
-  system: string;
-  messages: unknown[];
-  tools: Record<string, KernelTool>;
-  abortSignal?: AbortSignal;
-  baseSeq: number;
-  /** 最大步数，默认 8；传给 ToolLoopAgent 的 stopWhen。 */
-  maxSteps?: number;
-  onPermission(req: PermissionRequest): Promise<'allow' | 'deny'>;
-};
-
-/** 跑一轮 agent loop，把 AI SDK 流映射成有序的 Lane 事件。 */
-export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
-  let seq = input.baseSeq;
-  const emit = <T>(type: string, data: T): LaneEvent<T> => ({
-    id: randomUUID(),
-    seq: seq++,
-    created: Date.now(),
-    type,
-    data,
-  });
-
-  // 审批闭包挂到每个需审批的工具上，工具执行前先问一次。
-  const tools: ToolSet = {};
-  for (const [name, t] of Object.entries(input.tools)) {
-    tools[name] = sdkTool({
+/** 把内核工具包成 AI SDK 工具；审批闭包挂到需审批的工具上，runTurn 与 /v1/chat 共用。 */
+export function buildAgentTools(
+  tools: Record<string, KernelTool>,
+  onPermission: (req: PermissionRequest) => Promise<'allow' | 'deny'>
+): ToolSet {
+  const out: ToolSet = {};
+  for (const [name, t] of Object.entries(tools)) {
+    out[name] = sdkTool({
       description: t.description,
       inputSchema: t.schema,
       execute: async (value: unknown) => {
         if (t.requiresPermission) {
-          const decision = await input.onPermission({
+          const decision = await onPermission({
             id: randomUUID(),
             toolName: name,
             input: value,
@@ -65,8 +46,40 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
       },
     });
   }
+  return out;
+}
 
-  yield emit(EVENT.TurnStarted, {});
+export type RunTurnInput = {
+  model: LanguageModel;
+  system: string;
+  messages: ModelMessage[];
+  tools: Record<string, KernelTool>;
+  abortSignal?: AbortSignal;
+  baseSeq: number;
+  /** 最大步数，默认 8；传给 ToolLoopAgent 的 stopWhen。 */
+  maxSteps?: number;
+  onPermission(req: PermissionRequest): Promise<'allow' | 'deny'>;
+  /** 每个 Lane 事件生成后同步回调；调用方负责广播/落库。 */
+  onEvent(event: LaneEvent): void;
+};
+
+/** 跑一轮 agent loop，把 AI SDK 流映射成有序的 Lane 事件，同步交给 onEvent。 */
+export async function runTurn(input: RunTurnInput): Promise<void> {
+  let seq = input.baseSeq;
+  const emit = <T>(type: string, data: T): LaneEvent<T> => ({
+    id: randomUUID(),
+    seq: seq++,
+    created: Date.now(),
+    type,
+    data,
+  });
+  const fire = <T>(type: string, data: T): void => {
+    input.onEvent(emit(type, data));
+  };
+
+  const tools = buildAgentTools(input.tools, input.onPermission);
+
+  fire(EVENT.TurnStarted, {});
 
   const texts = new Map<string, string>();
   const reasonings = new Map<string, string>();
@@ -78,17 +91,15 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
   let finish: { finishReason: string; totalUsage: unknown } | undefined;
 
   // mock 模型可能不发 text-start/text-end，按 delta 补开始、按 step 边界补结束。
-  const endOpenParts = (): LaneEvent[] => {
-    const out: LaneEvent[] = [];
+  const endOpenParts = (): void => {
     for (const id of openTexts) {
       openTexts.delete(id);
-      out.push(emit(EVENT.TextEnded, { id, text: texts.get(id) ?? '' }));
+      fire(EVENT.TextEnded, { id, text: texts.get(id) ?? '' });
     }
     for (const id of openReasonings) {
       openReasonings.delete(id);
-      out.push(emit(EVENT.ReasoningEnded, { id, text: reasonings.get(id) ?? '' }));
+      fire(EVENT.ReasoningEnded, { id, text: reasonings.get(id) ?? '' });
     }
-    return out;
   };
 
   try {
@@ -99,18 +110,18 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
       stopWhen: stepCountIs(input.maxSteps ?? 8),
     });
     const result = await agent.stream({
-      messages: input.messages as ModelMessage[],
+      messages: input.messages,
       abortSignal: input.abortSignal,
     });
 
     for await (const part of result.stream) {
       switch (part.type) {
         case 'start-step':
-          yield emit(EVENT.StepStarted, { index: stepIndex });
+          fire(EVENT.StepStarted, { index: stepIndex });
           break;
         case 'finish-step':
-          for (const event of endOpenParts()) yield event;
-          yield emit(EVENT.StepEnded, {
+          endOpenParts();
+          fire(EVENT.StepEnded, {
             index: stepIndex,
             usage: part.usage,
             finishReason: part.finishReason,
@@ -120,40 +131,40 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
         case 'text-start':
           texts.set(part.id, '');
           openTexts.add(part.id);
-          yield emit(EVENT.TextStarted, { id: part.id });
+          fire(EVENT.TextStarted, { id: part.id });
           break;
         case 'text-delta': {
           if (!openTexts.has(part.id)) {
             texts.set(part.id, '');
             openTexts.add(part.id);
-            yield emit(EVENT.TextStarted, { id: part.id });
+            fire(EVENT.TextStarted, { id: part.id });
           }
           texts.set(part.id, (texts.get(part.id) ?? '') + part.text);
-          yield emit(EVENT.TextDelta, { id: part.id, delta: part.text });
+          fire(EVENT.TextDelta, { id: part.id, delta: part.text });
           break;
         }
         case 'text-end':
           openTexts.delete(part.id);
-          yield emit(EVENT.TextEnded, { id: part.id, text: texts.get(part.id) ?? '' });
+          fire(EVENT.TextEnded, { id: part.id, text: texts.get(part.id) ?? '' });
           break;
         case 'reasoning-start':
           reasonings.set(part.id, '');
           openReasonings.add(part.id);
-          yield emit(EVENT.ReasoningStarted, { id: part.id });
+          fire(EVENT.ReasoningStarted, { id: part.id });
           break;
         case 'reasoning-delta': {
           if (!openReasonings.has(part.id)) {
             reasonings.set(part.id, '');
             openReasonings.add(part.id);
-            yield emit(EVENT.ReasoningStarted, { id: part.id });
+            fire(EVENT.ReasoningStarted, { id: part.id });
           }
           reasonings.set(part.id, (reasonings.get(part.id) ?? '') + part.text);
-          yield emit(EVENT.ReasoningDelta, { id: part.id, delta: part.text });
+          fire(EVENT.ReasoningDelta, { id: part.id, delta: part.text });
           break;
         }
         case 'reasoning-end':
           openReasonings.delete(part.id);
-          yield emit(EVENT.ReasoningEnded, { id: part.id, text: reasonings.get(part.id) ?? '' });
+          fire(EVENT.ReasoningEnded, { id: part.id, text: reasonings.get(part.id) ?? '' });
           break;
         case 'tool-call': {
           let toolInput: unknown = part.input;
@@ -162,7 +173,7 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
               toolInput = JSON.parse(toolInput);
             } catch {
               failedToolCalls.add(part.toolCallId);
-              yield emit(EVENT.ToolFailed, {
+              fire(EVENT.ToolFailed, {
                 id: part.toolCallId,
                 toolName: part.toolName,
                 error: '工具参数不是合法 JSON',
@@ -171,8 +182,8 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
               break;
             }
           }
-          yield emit(EVENT.ToolStarted, { id: part.toolCallId, toolName: part.toolName });
-          yield emit(EVENT.ToolCalled, {
+          fire(EVENT.ToolStarted, { id: part.toolCallId, toolName: part.toolName });
+          fire(EVENT.ToolCalled, {
             id: part.toolCallId,
             toolName: part.toolName,
             input: toolInput,
@@ -180,7 +191,7 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
           break;
         }
         case 'tool-result':
-          yield emit(EVENT.ToolSucceeded, {
+          fire(EVENT.ToolSucceeded, {
             id: part.toolCallId,
             toolName: part.toolName,
             output: part.output,
@@ -188,7 +199,7 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
           break;
         case 'tool-error':
           if (failedToolCalls.has(part.toolCallId)) break;
-          yield emit(EVENT.ToolFailed, {
+          fire(EVENT.ToolFailed, {
             id: part.toolCallId,
             toolName: part.toolName,
             error: errorMessage(part.error),
@@ -207,20 +218,20 @@ export async function* runTurn(input: RunTurnInput): AsyncIterable<LaneEvent> {
       }
     }
 
-    for (const event of endOpenParts()) yield event;
+    endOpenParts();
     if (input.abortSignal?.aborted) {
-      yield emit(EVENT.TurnInterrupted, {});
+      fire(EVENT.TurnInterrupted, {});
       return;
     }
-    yield emit(
+    fire(
       EVENT.TurnSucceeded,
       finish ? { finishReason: finish.finishReason, usage: finish.totalUsage } : {}
     );
   } catch (err) {
     if (input.abortSignal?.aborted || isAbortError(err)) {
-      yield emit(EVENT.TurnInterrupted, {});
+      fire(EVENT.TurnInterrupted, {});
     } else {
-      yield emit(EVENT.TurnFailed, {
+      fire(EVENT.TurnFailed, {
         code: 'upstream',
         message: errorMessage(err),
         retryable: false,
