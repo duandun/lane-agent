@@ -103,4 +103,37 @@ describe('SSE 订阅', () => {
     for await (const e of client.event.subscribe()) got.push(e);
     expect(got.map((e) => e.id)).toEqual(['a', 'b']);
   });
+
+  it('重订阅携带 Last-Event-ID 并丢弃服务端回放', async () => {
+    const e1 = encodeEvent({
+      id: 'a',
+      seq: 1,
+      created: 1,
+      type: 'text.delta',
+      data: { delta: 'a' },
+    });
+    const e2 = encodeEvent({
+      id: 'b',
+      seq: 2,
+      created: 2,
+      type: 'text.delta',
+      data: { delta: 'b' },
+    });
+    const received: string[] = [];
+    let subscribes = 0;
+    const { baseUrl } = await startMock((req, res) => {
+      received.push(String(req.headers['last-event-id'] ?? ''));
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      res.write(subscribes++ === 0 ? e1 : e1 + e2); // 第二次模拟服务端回放旧事件
+      res.end();
+    });
+    const client = createLaneClient({ baseUrl, token: 't' });
+    const first: LaneEvent[] = [];
+    for await (const e of client.event.subscribe()) first.push(e);
+    const second: LaneEvent[] = [];
+    for await (const e of client.event.subscribe()) second.push(e);
+    expect(first.map((e) => e.id)).toEqual(['a']);
+    expect(received).toEqual(['', 'a']);
+    expect(second.map((e) => e.id)).toEqual(['b']);
+  });
 });

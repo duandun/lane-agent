@@ -64,6 +64,9 @@ async function errorFrom(res: Response): Promise<LaneClientError> {
 export function createLaneClient(opts: { baseUrl: string; token: string }): LaneClient {
   const baseUrl = opts.baseUrl.replace(/\/+$/, '');
   const auth = { authorization: `Bearer ${opts.token}` };
+  // 客户端级续传游标：跨多次 subscribe() 保留，重订阅时带回 Last-Event-ID 并按 seq 丢弃回放。
+  let lastEventId: string | undefined;
+  let lastSeen = Number.NEGATIVE_INFINITY;
 
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const res = await fetch(baseUrl + path, {
@@ -78,11 +81,10 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
   const sessionPath = (id: string) => `/v1/sessions/${encodeURIComponent(id)}`;
 
   async function* subscribe(signal?: AbortSignal): AsyncIterable<LaneEvent> {
-    const res = await fetch(`${baseUrl}/v1/events`, {
-      // shortcut: M1 不自动重连，因此不发 Last-Event-ID；M3 加断线重连时补上。
-      headers: { ...auth, accept: 'text/event-stream' },
-      signal,
-    });
+    const headers: Record<string, string> = { ...auth, accept: 'text/event-stream' };
+    // shortcut: M1 不自动重连，只在调用方重新 subscribe 时续传。
+    if (lastEventId !== undefined) headers['Last-Event-ID'] = lastEventId;
+    const res = await fetch(`${baseUrl}/v1/events`, { headers, signal });
     if (!res.ok) throw await errorFrom(res);
     if (!res.body) {
       throw new LaneClientError({ code: 'internal', message: '事件流没有正文', retryable: false });
@@ -91,7 +93,6 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
     const reader = res.body.getReader();
     const text = new TextDecoder();
     const decoder = createEventDecoder();
-    let lastSeen = Number.NEGATIVE_INFINITY;
     try {
       for (;;) {
         const { done, value } = await reader.read();
@@ -100,6 +101,7 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
           // seq 单调递增：重连回放或重复帧按 seq 丢弃。
           if (event.seq <= lastSeen) continue;
           lastSeen = event.seq;
+          lastEventId = event.id;
           yield event;
         }
       }
