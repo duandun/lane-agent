@@ -7,9 +7,9 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { createLaneServer, issueToken } from '../src/server';
 import { EVENT, type LaneEvent } from '@lane/lane-protocol';
 
-async function start(model: unknown) {
+async function start(model: unknown, ttlMs = 60_000) {
   const root = await mkdtemp(join(tmpdir(), 'lane-'));
-  const { token } = issueToken(60_000);
+  const { token } = issueToken(ttlMs);
   const app = createLaneServer({ root, token, model: model as any });
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
@@ -148,6 +148,14 @@ describe('鉴权', () => {
     const bad = await fetch(`${baseUrl}/v1/sessions`, { headers: auth('wrong') });
     expect(bad.status).toBe(401);
   });
+
+  it('过期 token 返回 401 auth', async () => {
+    const { baseUrl, token } = await start(mockModel([[textDelta('ok'), finish()]]), 20);
+    await new Promise((r) => setTimeout(r, 30));
+    const res = await fetch(`${baseUrl}/v1/health`, { headers: auth(token) });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ code: 'auth', retryable: false });
+  });
 });
 
 describe('会话', () => {
@@ -220,7 +228,7 @@ describe('权限桥', () => {
 });
 
 describe('错误分类', () => {
-  it('模型抛异常 → 消息标 internal 且不回传堆栈', async () => {
+  it('模型抛异常 → 事件与消息标 upstream、retryable 且不回传堆栈', async () => {
     const boom = new MockLanguageModelV4({
       provider: 'test',
       modelId: 'm',
@@ -232,13 +240,16 @@ describe('错误分类', () => {
     const session = await createSession(baseUrl, token);
     const failedEvents = readEventsUntil(baseUrl, token, (e) => e.type === EVENT.TurnFailed);
     await prompt(baseUrl, token, session.id, 'x');
-    await failedEvents;
+    const failedEvent = (await failedEvents).find((e) => e.type === EVENT.TurnFailed);
+    expect(failedEvent?.data).toMatchObject({ code: 'upstream', retryable: true });
+    expect(JSON.stringify(failedEvent?.data)).not.toContain('secret stack trace');
+
     const messages = await (
       await fetch(`${baseUrl}/v1/sessions/${session.id}/messages`, { headers: auth(token) })
     ).json();
     const failed = messages.data.find((m: any) => m.type === 'assistant');
     const err = failed?.error;
-    expect(err.code).toBe('internal');
+    expect(err).toMatchObject({ code: 'upstream', retryable: true });
     expect(JSON.stringify(err)).not.toContain('secret stack trace');
   });
 });
