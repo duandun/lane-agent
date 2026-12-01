@@ -1,3 +1,5 @@
+// 手动启动：bun packages/kernel/src/main.ts
+// kernel 用无扩展名相对 import，裸 node 无法解析（ERR_MODULE_NOT_FOUND）。
 import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
@@ -36,6 +38,11 @@ async function main(): Promise<void> {
     provider.settings?.apiKey ??
     provider.options?.apiKey ??
     (provider.env?.[0] ? process.env[provider.env[0]] : undefined);
+  if (!apiKey) {
+    throw new Error(
+      `供应商缺少 apiKey（也未在环境变量 ${provider.env?.[0] ?? '(未声明)'} 中设置）`
+    );
+  }
 
   const model = createOpenAICompatible({
     name: provider.name ?? 'lane',
