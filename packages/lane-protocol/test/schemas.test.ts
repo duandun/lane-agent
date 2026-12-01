@@ -76,6 +76,13 @@ describe('LaneEventSchema / parseEvent', () => {
     expect(result.success).toBe(false);
   });
 
+  it('safeParseEvent 接受合法事件', () => {
+    const event = ev(EVENT.TextDelta, { id: 't1', delta: 'hi' });
+    const result = safeParseEvent(event);
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data).toEqual(event);
+  });
+
   it('17 种事件的 data 都能通过校验', () => {
     const samples = [
       ev(EVENT.TurnStarted, {}),

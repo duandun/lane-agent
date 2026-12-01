@@ -65,7 +65,7 @@ const StepEndedSchema = z.object({
 });
 
 /** 信封固定，type 与 data 按 17 种事件做判别联合。 */
-const event = <T extends z.ZodType>(type: string, data: T) =>
+const event = <T extends string, D extends z.ZodType>(type: T, data: D) =>
   z.object({
     id: z.string(),
     seq: z.number(),
@@ -96,6 +96,12 @@ export const LaneEventSchema = z.discriminatedUnion('type', [
   event(EVENT.StepEnded, StepEndedSchema),
   event(EVENT.PermissionAsked, PermissionRequestSchema),
 ]);
+
+// 编译期检查：type 必须是 17 个字面量的联合；若退化成 string，Assert<false> 直接报错。
+type Assert<T extends true> = T;
+type _EventTypeIsLiteral = Assert<
+  string extends z.infer<typeof LaneEventSchema>['type'] ? false : true
+>;
 
 /** 客户端/服务端收到事件后校验；非法事件直接抛错。 */
 export function parseEvent(value: unknown): LaneEvent {
