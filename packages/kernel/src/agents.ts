@@ -1,7 +1,12 @@
 import type { AgentInfo, ModelRef } from '@lane/lane-protocol';
 import type { AgentConfig, LaneConfig } from './config';
 
-export type ResolvedAgent = { info: AgentInfo; system?: string; model?: ModelRef };
+export type ResolvedAgent = {
+  info: AgentInfo;
+  system?: string;
+  model?: ModelRef;
+  steps?: number;
+};
 
 function modelOf(value: AgentConfig['model']): ModelRef | undefined {
   if (!value) return undefined;
@@ -41,9 +46,11 @@ export function resolveAgent(config: LaneConfig, id?: string): ResolvedAgent | u
   if (!target) return undefined;
   const agent = config.agents?.[target];
   if (!agent || !available(agent)) return undefined;
+  const steps = Number.isInteger(agent.steps) && (agent.steps ?? 0) > 0 ? agent.steps : undefined;
   return {
     info: infoOf(target, agent),
     ...(agent.system ? { system: agent.system } : {}),
     ...(modelOf(agent.model) ? { model: modelOf(agent.model) } : {}),
+    ...(steps ? { steps } : {}),
   };
 }

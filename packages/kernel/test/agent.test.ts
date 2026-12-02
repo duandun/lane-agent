@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModel } from 'ai';
 import { makeFileTools, type KernelTool } from '../src/tools';
-import { buildAgentTools, MAX_STEPS, runChat, SYSTEM } from '../src/agent';
+import { buildAgentTools, runChat, SYSTEM } from '../src/agent';
 
 describe('makeFileTools', () => {
   it('read/write/edit/grep/glob 拒绝越界路径与绝对路径', async () => {
@@ -263,6 +263,7 @@ describe('runChat 轮次上限', () => {
       root,
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: [],
+      maxSteps: 3,
     });
     for await (const _chunk of run.stream) {
     }
@@ -273,6 +274,72 @@ describe('runChat 轮次上限', () => {
     expect(notice.role).toBe('system');
     expect((notice.parts[0] as { text: string }).text).toContain('上限');
   });
+
+  it('未配置 steps 时不限制单轮步数', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-unlimited-'));
+    await writeFile(join(root, 'a.txt'), 'hi');
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () => {
+        calls += 1;
+        const toolStep = calls <= 30;
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              if (toolStep) {
+                c.enqueue({
+                  type: 'tool-call',
+                  toolCallId: `c${calls}`,
+                  toolName: 'read',
+                  input: JSON.stringify({ path: 'a.txt' }),
+                });
+                c.enqueue({
+                  type: 'finish',
+                  finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+                  usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+                });
+              } else {
+                c.enqueue({ type: 'text-start', id: 't1' });
+                c.enqueue({ type: 'text-delta', id: 't1', delta: '好' });
+                c.enqueue({ type: 'text-end', id: 't1' });
+                c.enqueue({
+                  type: 'finish',
+                  finishReason: { unified: 'stop', raw: 'stop' },
+                  usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+                });
+              }
+              c.close();
+            },
+          }),
+        } as any;
+      },
+    });
+    const run = await runChat({
+      sessionID: 's1',
+      model: model as unknown as LanguageModel,
+      modelRef: { providerID: 'p', id: 'm' },
+      modelInfo: {
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 0, output: 0 },
+      },
+      root,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
+      instructions: [],
+    });
+    for await (const _chunk of run.stream) {
+    }
+    const messages = await run.messages;
+    const assistant = messages!.find((m) => m.role === 'assistant')!;
+    expect(calls).toBe(31);
+    expect(assistant.metadata?.stoppedByLimit).toBeUndefined();
+    expect(messages!.some((m) => m.role === 'system')).toBe(false);
+  }, 30_000);
 });
 
 describe('runChat step 元数据', () => {

@@ -89,9 +89,6 @@ function classifyFailure(error: unknown): LaneErrorBody {
   return INTERNAL_FAILURE;
 }
 
-/** 单轮最多模型 step 数；达到后停止并给用户一条 system 提示。 */
-export const MAX_STEPS = 24;
-
 /** 输出上限：部分 OpenAI 兼容网关不传 max_tokens 时只给 1–2 个 token，必须显式设置。 */
 export function outputBudget(limit: LaneModelInfo['limit']): number {
   return Math.max(1024, Math.min(limit.output || 8192, 8192));
@@ -200,6 +197,8 @@ export type RunChatInput = {
   webSearchKey?: string;
   /** 官方 DeepSeek provider 的 key；有值时用 DeepSeek 独立 Search API。 */
   deepseekSearchKey?: string;
+  /** 单轮最多模型 step 数；不传表示不限制（模型不再调用工具即结束）。 */
+  maxSteps?: number;
   agentID?: string;
   permissionMode?: PermissionMode;
   context?: string[];
@@ -267,7 +266,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
       ...input.instructions,
     ].join('\n\n'),
     tools,
-    stopWhen: stepCountIs(MAX_STEPS),
+    stopWhen: input.maxSteps ? stepCountIs(input.maxSteps) : () => false,
     maxRetries: 0,
     maxOutputTokens: outputBudget(input.modelInfo.limit),
     toolApproval: approvalConfig(fileTools, input.permissionMode ?? 'read-only'),
@@ -331,7 +330,9 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   });
 
   const hitStepLimit = (): boolean =>
-    steps.length >= MAX_STEPS && steps[steps.length - 1]?.finish === 'tool-calls';
+    input.maxSteps !== undefined &&
+    steps.length >= input.maxSteps &&
+    steps[steps.length - 1]?.finish === 'tool-calls';
   const metadata = (): LaneMessageMetadata => ({
     created,
     model: input.modelRef,
@@ -520,6 +521,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       skillsRoot: input.skillsRoot,
       webSearchKey: input.config.exaApiKey,
       deepseekSearchKey,
+      maxSteps: agent?.steps,
       agentID: input.agentID,
       permissionMode: input.permissionMode,
       context,

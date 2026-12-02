@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { APICallError } from 'ai';
 import { createLaneServer, issueToken } from '../src/server';
-import { MAX_STEPS } from '../src/agent';
 import { uiMessageSchema } from '@lane/lane-protocol';
 
 async function start(
@@ -928,13 +927,16 @@ describe('聊天历史与上下文', () => {
   });
 
   it('轮次上限产生的 system notice 不会让下一轮 500', async () => {
+    const STEP_LIMIT = 3;
     const steps = [
-      ...Array.from({ length: MAX_STEPS }, (_, i) => [
+      ...Array.from({ length: STEP_LIMIT }, (_, i) => [
         toolCall('read', { path: 'x.txt' }, `c${i}`),
       ]),
       [jsonReply('好')],
     ];
-    const { baseUrl, token, root } = await start(mockModel(steps));
+    const { baseUrl, token, root } = await start(mockModel(steps), 60_000, {
+      agents: { build: { steps: STEP_LIMIT } },
+    });
     await writeFile(join(root, 'x.txt'), 'x');
     const session = await createSession(baseUrl, token);
     const first = await chatBody(baseUrl, token, {
