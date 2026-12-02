@@ -91,6 +91,64 @@ nav a.active {
   overflow-x: hidden;
 }
 
+/*
+ * Radix ScrollArea 的内容包裹层是 display: table + min-width: 100%，会按最长内容
+ * 撑宽整列（代码块/表格），气泡的 max-width 失效并出现底部横向滚动条。
+ * 改成 block 让内容受容器宽度约束，横向滚动交给 pre / table 自己处理。
+ */
+.phone-scroll .rt-ScrollAreaViewport > div {
+  display: block !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.phone-scroll .rt-ScrollAreaViewport {
+  overflow-x: hidden !important;
+}
+
+/*
+ * 手机页固定一屏：头部和输入区固定，只有消息区滚动。
+ * :has 只在手机页生效，不影响监控页。
+ */
+.radix-themes:has(.phone-page) {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.phone-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.phone-page > .rt-Container,
+.phone-page .rt-ContainerInner {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.phone-page .rt-ContainerInner {
+  display: flex;
+  flex-direction: column;
+}
+
+.phone-page .rt-Card {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.phone-page .phone-scroll {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
 .phone-row {
   display: flex;
   min-width: 0;
@@ -320,12 +378,54 @@ nav a.active {
   overflow-x: auto;
 }
 
+/* 内容在固定列宽内折行；表格整体可以横向撑开，由 Table 自带的 ScrollArea 滚动。 */
+.monitor-table-wrap th,
+.monitor-table-wrap td {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.monitor-table-wrap table {
+  table-layout: fixed;
+  width: max-content;
+  min-width: 100%;
+}
+
+.monitor-table-wrap th:nth-child(1),
+.monitor-table-wrap td:nth-child(1) {
+  width: 90px;
+}
+
+.monitor-table-wrap th:nth-child(2),
+.monitor-table-wrap td:nth-child(2) {
+  width: 110px;
+}
+
+.monitor-table-wrap th:nth-child(3),
+.monitor-table-wrap td:nth-child(3) {
+  width: 190px;
+}
+
+.monitor-table-wrap th:nth-child(4),
+.monitor-table-wrap td:nth-child(4) {
+  width: 280px;
+}
+
+.monitor-table-wrap th:nth-child(5),
+.monitor-table-wrap td:nth-child(5) {
+  width: 90px;
+}
+
+.monitor-table-wrap th:nth-child(6),
+.monitor-table-wrap td:nth-child(6) {
+  width: 120px;
+}
+
 .monitor-ua {
   display: block;
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* lane-agent palette */

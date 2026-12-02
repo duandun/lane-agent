@@ -53,14 +53,14 @@ function Monitor() {
 
   return (
     <main>
-      <Container size="3" px="4" py="6">
+      <Container size="3" px="4" py="3">
         <Flex align="center" justify="between" gap="3" wrap="wrap" mb="2">
           <Heading size="6">监控</Heading>
           <Badge size="2" color={error ? 'red' : 'green'} variant="soft">
             {error ? '连接异常' : `${data?.count ?? 0} 个连接`}
           </Badge>
         </Flex>
-        <Text size="1" color="gray" as="p" mb="4">
+        <Text size="1" color="gray" as="p" mb="3">
           {data ? `每 2 秒刷新 · 更新于 ${new Date(data.updatedAt).toLocaleTimeString()}` : '加载中…'}
         </Text>
 
