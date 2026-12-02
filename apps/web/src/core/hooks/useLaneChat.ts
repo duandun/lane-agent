@@ -20,6 +20,13 @@ export type LaneChatOptions = {
   token: string;
   sessionID: string;
   getRequest?: () => LaneChatRequest;
+  onFinish?: (options: {
+    message: UIMessage;
+    messages: UIMessage[];
+    isAbort: boolean;
+    isDisconnect: boolean;
+    isError: boolean;
+  }) => void;
 };
 
 /** 内核 /v1/chat 使用 UI message stream；用 prepareSendMessagesRequest 附加每轮选择。 */
@@ -44,7 +51,13 @@ export function createLaneChatTransport(
 }
 
 /** useChat 的薄封装：审批响应后自动补发本轮。 */
-export function useLaneChat({ baseUrl, token, sessionID, getRequest }: LaneChatOptions) {
+export function useLaneChat({
+  baseUrl,
+  token,
+  sessionID,
+  getRequest,
+  onFinish,
+}: LaneChatOptions) {
   const request = useRef(getRequest);
   request.current = getRequest;
   const transport = useMemo(
@@ -59,6 +72,7 @@ export function useLaneChat({ baseUrl, token, sessionID, getRequest }: LaneChatO
   );
   return useChat({
     transport,
+    onFinish,
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
   });
 }

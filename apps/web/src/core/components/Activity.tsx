@@ -58,7 +58,7 @@ function ProcessRow({ block, active }: { block: ActivityBlock; active: boolean }
   const [open, setOpen] = useState(false);
   const reasoning = block.kind === 'reasoning';
   const text = reasoning ? block.text : block.detail;
-  const preview = text.trim().split('\n')[0] ?? '';
+  const preview = text.trim().replace(/\n/g, '');
 
   return (
     <DisclosureRow

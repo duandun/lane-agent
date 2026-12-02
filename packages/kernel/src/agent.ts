@@ -32,7 +32,8 @@ import { makeQuestionTool, type AskForm } from './forms';
 import { makeFileTools, type KernelTool } from './tools';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
-export const SYSTEM = '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。';
+export const SYSTEM =
+  '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。';
 
 // 失败体只回传脱敏文案，绝不带原始错误文本或堆栈。
 export const UPSTREAM_FAILURE: LaneErrorBody = {
@@ -57,6 +58,9 @@ function classifyFailure(error: unknown): LaneErrorBody {
   if (RetryError.isInstance(error)) return classifyFailure(error.lastError);
   return INTERNAL_FAILURE;
 }
+
+/** 单轮最多模型 step 数；达到后停止并给用户一条 system 提示。 */
+const MAX_STEPS = 24;
 
 /** 输出上限：部分 OpenAI 兼容网关不传 max_tokens 时只给 1–2 个 token，必须显式设置。 */
 export function outputBudget(limit: LaneModelInfo['limit']): number {
@@ -226,7 +230,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
       ...input.instructions,
     ].join('\n\n'),
     tools,
-    stopWhen: stepCountIs(8),
+    stopWhen: stepCountIs(MAX_STEPS),
     maxRetries: 0,
     maxOutputTokens: outputBudget(input.modelInfo.limit),
     toolApproval: approvalConfig(fileTools, input.permissionMode ?? 'read-only'),
@@ -236,7 +240,11 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
         messages: pruneMessages({
           messages: messages as ModelMessage[],
           reasoning: 'all',
-          toolCalls: 'before-last-3-messages',
+          // toolCalls: 'before-last-3-messages',
+          toolCalls: [
+            { type: 'before-last-message', tools: ['read'] },
+            { type: 'all', tools: ['grep', 'glob'] },
+          ],
           emptyMessages: 'remove',
         }),
       };
@@ -247,7 +255,11 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     messages: history,
     abortSignal: input.abortSignal,
     ...(input.modelInfo.reasoningEffort
-      ? { providerOptions: { openaiCompatible: { reasoningEffort: input.modelInfo.reasoningEffort } } }
+      ? {
+          providerOptions: {
+            openaiCompatible: { reasoningEffort: input.modelInfo.reasoningEffort },
+          },
+        }
       : {}),
     onStepStart: ({ stepNumber }) => {
       steps[stepNumber] = {
@@ -281,12 +293,15 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     resolveMessages = resolve;
   });
 
+  const hitStepLimit = (): boolean =>
+    steps.length >= MAX_STEPS && steps[steps.length - 1]?.finish === 'tool-calls';
   const metadata = (): LaneMessageMetadata => ({
     created,
     model: input.modelRef,
     ...(input.agentID ? { agent: input.agentID } : {}),
     context,
     ...(input.compaction ? { compaction: input.compaction } : {}),
+    ...(hitStepLimit() ? { stoppedByLimit: true } : {}),
     steps: steps.filter(Boolean),
   });
 
@@ -304,10 +319,28 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     onEnd: async ({ messages, responseMessage, outcome, isAborted, isCancelled }) => {
       const next: LaneMessageMetadata = metadata();
       if (outcome.status === 'failed') next.error = classifyFailure(outcome.error);
+      const stoppedByLimit = !isAborted && !isCancelled && hitStepLimit();
+      if (stoppedByLimit) next.stoppedByLimit = true;
       responseMessage.metadata = { ...(responseMessage.metadata ?? next), ...next };
-      resolveMessages(
-        isAborted || isCancelled ? undefined : (messages as unknown as LaneMessage[])
-      );
+      if (isAborted || isCancelled) {
+        resolveMessages(undefined);
+        return;
+      }
+      const finalMessages = messages as unknown as LaneMessage[];
+      if (stoppedByLimit) {
+        finalMessages.push({
+          id: randomUUID(),
+          role: 'system',
+          metadata: { created: Date.now(), kind: 'notice' },
+          parts: [
+            {
+              type: 'text',
+              text: `已达到单轮步数上限，本轮已停止。回复“继续”可以接着处理。`,
+            },
+          ],
+        });
+      }
+      resolveMessages(finalMessages);
     },
   });
 

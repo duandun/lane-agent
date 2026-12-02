@@ -37,10 +37,23 @@ export function useLaneSession({
   const setModel = useAppStore((state) => state.setModel);
 
   const pending = useRef<Pick<LaneChatRequest, 'skills' | 'truncateAfter'>>({});
+  async function refreshMessages() {
+    if (!sessionID) return;
+    const page = await client.session.messages(sessionID, { limit: PAGE_SIZE });
+    chat.setMessages(page.data as UIMessage[]);
+    setOlderCursor(page.next);
+  }
+
   const chat = useLaneChat({
     baseUrl: conn.baseUrl,
     token: conn.token,
     sessionID: sessionID ?? '',
+    onFinish: ({ message, isAbort, isError }) => {
+      if (isAbort || isError) return;
+      if ((message.metadata as { stoppedByLimit?: boolean })?.stoppedByLimit) {
+        void refreshMessages();
+      }
+    },
     getRequest: () => ({
       ...(selectedModel ? { model: selectedModel } : {}),
       ...(agentID ? { agent: agentID } : {}),

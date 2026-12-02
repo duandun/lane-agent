@@ -4,7 +4,6 @@ import {
   isReasoningUIPart,
   isTextUIPart,
   isToolUIPart,
-  type UIMessage,
 } from 'ai';
 import type { LaneForm, LaneMessage } from '@lane/lane-protocol';
 import type { Block, SessionMessageInfo, StepInfo, TokenUsage, ToolStatus } from './blocks';
@@ -55,6 +54,22 @@ export function blocksFromUIMessages(messages: LaneMessage[]): Block[] {
         skills: message.metadata?.skills,
         meta: { at: message.metadata?.created },
       });
+      continue;
+    }
+    if (message.role === 'system') {
+      if (message.metadata?.kind === 'compaction') continue;
+      const text = message.parts
+        .filter(isTextUIPart)
+        .map((part) => part.text)
+        .join('\n');
+      if (text.trim()) {
+        blocks.push({
+          id: `msg:${message.id}`,
+          kind: 'notice',
+          text,
+          meta: { at: message.metadata?.created },
+        });
+      }
       continue;
     }
     if (message.role !== 'assistant') continue;
@@ -197,7 +212,13 @@ export function toSessionMessageInfo(message: LaneMessage): SessionMessageInfo {
     };
   }
   if (message.role !== 'assistant') {
-    return { ...base, text: message.parts.filter(isTextUIPart).map((part) => part.text).join('\n') };
+    return {
+      ...base,
+      text: message.parts
+        .filter(isTextUIPart)
+        .map((part) => part.text)
+        .join('\n'),
+    };
   }
 
   const meta = message.metadata;
