@@ -6,6 +6,7 @@ import type { Conn } from './client';
 export type ThemeMode = 'auto' | 'light' | 'dark';
 export type CompanionKind = 'eagle' | 'cat';
 export type SavedModel = { providerID: string; id: string };
+export type PermissionMode = 'read-only' | 'workspace' | 'full';
 export type CustomModel = {
   providerID: string;
   modelID: string;
@@ -32,6 +33,8 @@ type AppState = {
   companion: CompanionKind;
   /** 选中的模型偏好；不在当前目录模型列表里时会被清掉。 */
   model: SavedModel | null;
+  /** 本轮权限模式：只读审批 / 工作区内修改 / 完全权限。 */
+  permissionMode: PermissionMode;
   /** 通过界面添加的自定义模型，用于显示「自定义」标记和编辑 / 删除按钮。 */
   customModels: CustomModel[];
   /** 自定义角色的前端记录；真正的角色配置在项目 .lane/lane.json 里。 */
@@ -52,6 +55,7 @@ type AppActions = {
   setThemeMode: (mode: ThemeMode) => void;
   setCompanion: (kind: CompanionKind) => void;
   setModel: (model: SavedModel | null) => void;
+  setPermissionMode: (mode: PermissionMode) => void;
   saveCustomModel: (model: CustomModel, previous?: CustomModel) => void;
   removeCustomModel: (model: CustomModel) => void;
   saveCustomAgent: (agent: CustomAgent, previousID?: string) => void;
@@ -71,6 +75,7 @@ export const useAppStore = create<AppState & AppActions>()(
       themeMode: 'auto',
       companion: 'eagle',
       model: null,
+      permissionMode: 'read-only',
       customModels: [],
       customAgents: [],
       seededAgentDirs: [],
@@ -82,6 +87,7 @@ export const useAppStore = create<AppState & AppActions>()(
       setThemeMode: (themeMode) => set({ themeMode }),
       setCompanion: (companion) => set({ companion }),
       setModel: (model) => set({ model }),
+      setPermissionMode: (permissionMode) => set({ permissionMode }),
       // 一个 Provider 下可以有任意多个模型；编辑时把旧条目一并替换掉。
       saveCustomModel: (model, previous) =>
         set((state) => ({
@@ -141,6 +147,7 @@ export const useAppStore = create<AppState & AppActions>()(
         themeMode,
         companion,
         model,
+        permissionMode,
         customModels,
         customAgents,
         seededAgentDirs,
@@ -153,6 +160,7 @@ export const useAppStore = create<AppState & AppActions>()(
         themeMode,
         companion,
         model,
+        permissionMode,
         customModels,
         customAgents,
         seededAgentDirs,

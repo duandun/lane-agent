@@ -45,7 +45,7 @@ export function useTrajectory(input: {
     wasBusy.current = false;
     if (!sessionID) return;
 
-    void (async () => {
+    async function loadInitial() {
       try {
         const page = await loadPage();
         if (cancelled) return;
@@ -56,7 +56,8 @@ export function useTrajectory(input: {
       } finally {
         if (!cancelled) setReady(true);
       }
-    })();
+    }
+    void loadInitial();
 
     return () => {
       cancelled = true;
@@ -73,7 +74,7 @@ export function useTrajectory(input: {
     if (!wasBusy.current) return;
     wasBusy.current = false;
     let cancelled = false;
-    void (async () => {
+    async function mergeLatest() {
       try {
         const page = await loadPage();
         if (cancelled) return;
@@ -83,7 +84,8 @@ export function useTrajectory(input: {
       } catch {
         // 保留旧快照。
       }
-    })();
+    }
+    void mergeLatest();
     return () => {
       cancelled = true;
     };

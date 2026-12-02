@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   Alert,
   App as AntdApp,
@@ -7,7 +7,6 @@ import {
   Drawer,
   Dropdown,
   Flex,
-  Select,
   Segmented,
   Spin,
   Tag,
@@ -17,6 +16,9 @@ import {
 import { Sender } from '@ant-design/x';
 import {
   DesktopOutlined,
+  DownOutlined,
+  EditOutlined,
+  EyeOutlined,
   FileAddOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
@@ -24,6 +26,7 @@ import {
   MenuUnfoldOutlined,
   MoonOutlined,
   SunOutlined,
+  UnlockOutlined,
 } from '@ant-design/icons';
 import type { SessionInfo, SkillInfo } from '@lane/lane-protocol';
 import type { PhoneForm } from '@lane/protocol';
@@ -46,10 +49,16 @@ import { makeClient, type Conn } from '@core/lib/client';
 import { errorText } from '@core/lib/error';
 import { hasTurnOperation, isSkillLoaded } from '@core/lib/skillDraft';
 import { stopLanAgent } from '@core/lib/socket';
-import { useAppStore } from '@core/lib/store';
+import { useAppStore, type PermissionMode } from '@core/lib/store';
 import type { Workspace } from '@core/lib/workspaces';
 
 type ChatStatus = 'connecting' | 'online' | 'offline';
+
+const PERMISSION_ITEMS = [
+  { key: 'read-only' as const, label: '仅可查看', icon: <EyeOutlined /> },
+  { key: 'workspace' as const, label: '工作区内修改', icon: <EditOutlined /> },
+  { key: 'full' as const, label: '完全权限', icon: <UnlockOutlined /> },
+];
 
 const THEME_ITEMS = [
   { key: 'auto', label: '跟随系统', icon: <DesktopOutlined /> },
@@ -102,10 +111,13 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     cancelForm,
     regenerate,
     model,
-    setModel,
     setAgent,
   } = useLaneSession({ client, conn, location: conn.directory });
   const projectID = workspaceID;
+  const permissionMode = useAppStore((state) => state.permissionMode);
+  const setPermissionMode = useAppStore((state) => state.setPermissionMode);
+  const permissionItem =
+    PERMISSION_ITEMS.find((item) => item.key === permissionMode) ?? PERMISSION_ITEMS[0];
   const loadingMessages = !sessionID;
   const revision = 0;
 
@@ -524,10 +536,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 }
                 footer={
                   <Flex align="center" justify="space-between" gap={8}>
-                    <Flex align="center" gap={4}>
-                      {/*{appBridge && (*/}
-                      {/*  <AttachmentButton onClick={attachments.open} disabled={!sessionID || busy} />*/}
-                      {/*)}*/}
+                    <Flex align="center" gap={6}>
                       {appBridge && (
                         <SkillPicker
                           skills={skills}
@@ -540,17 +549,37 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                           onRefresh={() => void refreshSkills()}
                         />
                       )}
+                      <Dropdown
+                        trigger={['click']}
+                        disabled={busy}
+                        menu={{
+                          selectable: true,
+                          selectedKeys: [permissionMode],
+                          items: PERMISSION_ITEMS.map((item) => ({
+                            key: item.key,
+                            icon: item.icon,
+                            label: item.label,
+                          })),
+                          onClick: ({ key }) => setPermissionMode(key as PermissionMode),
+                        }}
+                      >
+                        <Button
+                          size="small"
+                          type="text"
+                          disabled={busy}
+                          className="max-w-[150px]!"
+                          icon={permissionItem.icon}
+                        >
+                          {permissionItem.label}
+                          <DownOutlined className="text-[10px]!" />
+                        </Button>
+                      </Dropdown>
                     </Flex>
-                    <Flex align="center" gap={6}>
-                      <Typography.Text type="secondary" className="text-xs! max-sm:hidden!">
-                        Enter 发送 · Shift+Enter 换行
-                      </Typography.Text>
-                      <ModelPicker
-                        client={client}
-                        location={conn.directory}
-                        onOptionsChange={setAgentModelOptions}
-                      />
-                    </Flex>
+                    <ModelPicker
+                      client={client}
+                      location={conn.directory}
+                      onOptionsChange={setAgentModelOptions}
+                    />
                   </Flex>
                 }
               />

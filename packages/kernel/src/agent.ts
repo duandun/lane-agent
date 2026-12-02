@@ -88,11 +88,21 @@ export function buildAgentTools(tools: Record<string, KernelTool>): ToolSet {
   return out;
 }
 
-/** write/bash 需用户审批，read/grep/glob 直接执行；requiresPermission 是映射来源。 */
-function approvalConfig(tools: Record<string, KernelTool>): Record<string, 'user-approval'> {
+export type PermissionMode = 'read-only' | 'workspace' | 'full';
+
+/**
+ * read-only：write/bash 都审批；workspace：工作区内 write 免审批，bash 仍审批；
+ * full：全部免审批。read/grep/glob 本身 requiresPermission=false。
+ */
+function approvalConfig(
+  tools: Record<string, KernelTool>,
+  mode: PermissionMode
+): Record<string, 'user-approval'> {
   const approval: Record<string, 'user-approval'> = {};
   for (const [name, t] of Object.entries(tools)) {
-    if (t.requiresPermission) approval[name] = 'user-approval';
+    if (!t.requiresPermission || mode === 'full') continue;
+    if (mode === 'workspace' && name === 'write') continue;
+    approval[name] = 'user-approval';
   }
   return approval;
 }
@@ -153,6 +163,7 @@ export type RunChatInput = {
   /** 技能目录，写进 instructions 方便模型知道技能在哪。 */
   skillsRoot?: string;
   agentID?: string;
+  permissionMode?: PermissionMode;
   context?: string[];
   compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
   askForm?: AskForm;
@@ -218,7 +229,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     stopWhen: stepCountIs(8),
     maxRetries: 0,
     maxOutputTokens: outputBudget(input.modelInfo.limit),
-    toolApproval: approvalConfig(fileTools),
+    toolApproval: approvalConfig(fileTools, input.permissionMode ?? 'read-only'),
     prepareStep: ({ messages }) => {
       if (JSON.stringify(messages).length / 2 <= budget) return undefined;
       return {

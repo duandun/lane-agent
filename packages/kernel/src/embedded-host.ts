@@ -64,32 +64,36 @@ type ParentPort = {
 /** 在 Electron utilityProcess 里监听主进程消息；普通 node 导入时不注册。 */
 const parentPort = (process as unknown as { parentPort?: ParentPort }).parentPort;
 if (parentPort) {
+  const port = parentPort;
   let host: LaneHost | undefined;
-  parentPort.on('message', (event) => {
+
+  async function handleMessage(message: any): Promise<void> {
+    if (message?.type === 'start') {
+      try {
+        host = await startLaneHost({
+          dataDir: String(message.dataDir),
+          cors: Array.isArray(message.cors) ? message.cors.map(String) : [],
+          defaultLocation: String(message.defaultLocation ?? process.cwd()),
+          ...(message.skillsRoot ? { skillsRoot: String(message.skillsRoot) } : {}),
+        });
+        port.postMessage({ type: 'ready', url: host.url, token: host.token });
+      } catch (error) {
+        port.postMessage({
+          type: 'error',
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
+    if (message?.type === 'stop') {
+      await host?.close();
+      process.exit(0);
+    }
+  }
+
+  port.on('message', (event) => {
     // Electron 的 parentPort 消息是 MessageEvent，数据在 .data；普通 node 注入时可能是原对象。
     const message = (event as unknown as { data?: unknown })?.data ?? event;
-    void (async () => {
-      if (message?.type === 'start') {
-        try {
-          host = await startLaneHost({
-            dataDir: String(message.dataDir),
-            cors: Array.isArray(message.cors) ? message.cors.map(String) : [],
-            defaultLocation: String(message.defaultLocation ?? process.cwd()),
-            ...(message.skillsRoot ? { skillsRoot: String(message.skillsRoot) } : {}),
-          });
-          parentPort.postMessage({ type: 'ready', url: host.url, token: host.token });
-        } catch (error) {
-          parentPort.postMessage({
-            type: 'error',
-            message: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return;
-      }
-      if (message?.type === 'stop') {
-        await host?.close();
-        process.exit(0);
-      }
-    })();
+    void handleMessage(message);
   });
 }

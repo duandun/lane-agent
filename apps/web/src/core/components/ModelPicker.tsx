@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { App as AntdApp, Button, Select } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import { App as AntdApp, Button, Dropdown, Flex } from 'antd';
+import { DeleteOutlined, DownOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import type { Client } from '../lib/client';
 import { errorText } from '../lib/error';
 import {
@@ -13,6 +13,13 @@ import { useAppStore, type CustomModel } from '../lib/store';
 import CustomModelModal from './CustomModelModal';
 
 const CUSTOM_ADD_VALUE = '__custom_add__';
+
+const REASONING_ITEMS = [
+  { key: 'auto' as const, label: '默认推理' },
+  { key: 'low' as const, label: '低推理' },
+  { key: 'medium' as const, label: '中推理' },
+  { key: 'high' as const, label: '高推理' },
+];
 
 type ModelOption = {
   value: string;
@@ -65,6 +72,8 @@ export default function ModelPicker({
   const currentReasoningEffort =
     modelOptions.find((option) => option.value === `${model?.providerID}/${model?.id}`)
       ?.reasoningEffort ?? 'auto';
+  const currentReasoningItem =
+    REASONING_ITEMS.find((item) => item.key === currentReasoningEffort) ?? REASONING_ITEMS[0];
 
   async function changeReasoningEffort(effort: 'auto' | 'low' | 'medium' | 'high') {
     if (!model) return;
@@ -77,17 +86,6 @@ export default function ModelPicker({
       message.error(errorText(cause));
     }
   }
-
-  const modelSelectOptions = [
-    ...modelOptions,
-    {
-      value: CUSTOM_ADD_VALUE,
-      label: '添加自定义模型',
-      providerID: '',
-      modelID: '',
-      className: 'model-add-option',
-    },
-  ];
 
   const currentCustomModel =
     customModels.find(
@@ -185,48 +183,70 @@ export default function ModelPicker({
   }
 
   return (
-    <>
-      <Select
-        size="small"
-        variant="filled"
-        className="w-[170px]! max-sm:w-[118px]!"
-        placeholder="选择模型"
-        value={model ? `${model.providerID}/${model.id}` : undefined}
-        options={modelSelectOptions}
-        optionRender={renderModelOption}
-        classNames={{ popup: { root: 'model-picker' } }}
-        onChange={(value) => {
-          if (value === CUSTOM_ADD_VALUE) {
-            setEditingModel(null);
-            setCustomOpen(true);
-            return;
-          }
-          pickModel(value);
+    <Flex vertical={false} gap={6}>
+      <Dropdown
+        trigger={['click']}
+        styles={{ root: { width: 'fit-content' } }}
+        menu={{
+          selectable: true,
+          style: { maxHeight: 320, overflowY: 'auto' },
+          selectedKeys: model ? [`${model.providerID}/${model.id}`] : [],
+          items: [
+            ...modelOptions.map((option) => ({
+              key: option.value,
+              label: renderModelOption({
+                value: option.value,
+                label: option.label,
+                data: option,
+              }),
+            })),
+            { type: 'divider' as const },
+            {
+              key: CUSTOM_ADD_VALUE,
+              label: (
+                <span className="flex w-full items-center gap-1.5 text-[13px] text-(--muted)">
+                  <PlusOutlined className="text-[11px]" />
+                  添加自定义模型
+                </span>
+              ),
+            },
+          ],
+          onClick: ({ key }) => {
+            if (key === CUSTOM_ADD_VALUE) {
+              setEditingModel(null);
+              setCustomOpen(true);
+              return;
+            }
+            pickModel(key);
+          },
         }}
-        popupMatchSelectWidth={false}
-        showSearch={{
-          filterOption: (input, option) =>
-            `${option?.label ?? ''} ${option?.providerID ?? ''}`
-              .toLowerCase()
-              .includes(input.toLowerCase()),
-        }}
-      />
-      <Select
-        size="small"
-        variant="filled"
-        className="w-[92px]!"
-        value={currentReasoningEffort}
+      >
+        <Button size="small" type="text" className="w-[170px]! justify-between max-sm:w-[118px]!">
+          <span className="min-w-0 truncate">
+            {model
+              ? (modelOptions.find((option) => option.value === `${model.providerID}/${model.id}`)
+                  ?.label ?? model.id)
+              : '选择模型'}
+          </span>
+          <DownOutlined className="text-[10px]!" />
+        </Button>
+      </Dropdown>
+      <Dropdown
+        trigger={['click']}
         disabled={!model}
-        options={[
-          { value: 'auto', label: '默认推理' },
-          { value: 'low', label: '低推理' },
-          { value: 'medium', label: '中推理' },
-          { value: 'high', label: '高推理' },
-        ]}
-        onChange={(value) =>
-          void changeReasoningEffort(value as 'auto' | 'low' | 'medium' | 'high')
-        }
-      />
+        menu={{
+          selectable: true,
+          selectedKeys: [currentReasoningEffort],
+          items: REASONING_ITEMS,
+          onClick: ({ key }) =>
+            void changeReasoningEffort(key as 'auto' | 'low' | 'medium' | 'high'),
+        }}
+      >
+        <Button size="small" type="text" disabled={!model} className="max-w-[110px]!">
+          {currentReasoningItem.label}
+          <DownOutlined className="text-[10px]!" />
+        </Button>
+      </Dropdown>
       <CustomModelModal
         open={customOpen}
         client={client}
@@ -242,6 +262,6 @@ export default function ModelPicker({
           setModel({ providerID: saved.providerID, id: saved.modelID });
         }}
       />
-    </>
+    </Flex>
   );
 }
