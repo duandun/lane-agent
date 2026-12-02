@@ -7,7 +7,7 @@ import { DEFAULT_CONN, makeClient, type Conn } from '@core/lib/client';
 import { errorText } from '@core/lib/error';
 import laneIcon from '@assets/favicon.svg';
 
-/** 连接表单：先用 Basic Auth 校验服务端，通过后再保存 Conn。 */
+/** 连接表单：先用 token 调 health 校验服务端，通过后再保存 Conn。 */
 export default function Connect({
   initial,
   onConnect,
@@ -27,7 +27,7 @@ export default function Connect({
       if (!alive || !service) return;
       const current = String(form.getFieldValue('baseUrl') ?? '');
       if (current && current !== DEFAULT_CONN.baseUrl) return;
-      form.setFieldsValue({ baseUrl: service.url, password: service.password });
+      form.setFieldsValue({ baseUrl: service.url, token: service.token });
     });
     return () => {
       alive = false;
@@ -43,7 +43,7 @@ export default function Connect({
   async function submit(values: Conn) {
     const next: Conn = {
       baseUrl: values.baseUrl.trim(),
-      password: values.password ?? '',
+      token: values.token ?? '',
       directory: appBridge ? (values.directory ?? '').trim() : DEFAULT_CONN.directory,
     };
 
@@ -56,10 +56,10 @@ export default function Connect({
     setPending(true);
     setError(null);
     try {
-      await makeClient(next).server.info();
+      await makeClient(next).health();
       onConnect(next);
     } catch (cause) {
-      setError(`${errorText(cause)}${appBridge ? '' : '（检查地址、OPENCODE_PASSWORD、CORS）'}`);
+      setError(`${errorText(cause)}${appBridge ? '' : '（检查服务地址、token 和 CORS）'}`);
     } finally {
       setPending(false);
     }
@@ -83,7 +83,7 @@ export default function Connect({
           description={
             appBridge
               ? '桌面端 AI agent。服务由应用在本机启动。'
-              : '浏览器端的 AI agent 外壳。连接你自己启动的 opencode serve。'
+              : '浏览器端的 AI agent 外壳。连接你自己启动的 Lane 内核。'
           }
         />
 
@@ -102,16 +102,21 @@ export default function Connect({
           >
             <Input
               prefix={<LinkOutlined />}
-              placeholder="http://127.0.0.1:4096"
+              placeholder="http://127.0.0.1:随机端口"
               autoComplete="url"
             />
           </Form.Item>
 
-          <Form.Item name="password" label="密码（OPENCODE_PASSWORD）" hidden={!!appBridge}>
+          <Form.Item
+            name="token"
+            label="访问 token"
+            rules={[{ required: true, message: '请填写 token' }]}
+            hidden={!!appBridge}
+          >
             <Input.Password
               prefix={<LockOutlined />}
-              placeholder="留空表示服务器未设密码"
-              autoComplete="current-password"
+              placeholder="从内核启动日志复制 token"
+              autoComplete="off"
             />
           </Form.Item>
 
@@ -159,8 +164,9 @@ export default function Connect({
           <Typography.Text type="secondary" className="text-xs!">
             先在终端启动服务
           </Typography.Text>
-          <pre className="m-0 overflow-x-auto font-mono text-xs leading-[1.7] text-(--muted)">{`OPENCODE_PASSWORD=your-secret \\
-  opencode serve --hostname 0.0.0.0 --port 4096 --cors https://ai.cr123.life`}</pre>
+          <pre className="m-0 overflow-x-auto font-mono text-xs leading-[1.7] text-(--muted)">{`bun run build:main
+node dist/kernel.mjs
+# 复制日志里的 http://127.0.0.1:PORT 和 token`}</pre>
         </Card>
       )}
     </div>

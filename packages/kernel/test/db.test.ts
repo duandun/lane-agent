@@ -11,8 +11,11 @@ import {
   getMeta,
   getSession,
   InvalidCursorError,
+  listAllMessages,
   listMessages,
   listSessions,
+  mergeMessages,
+  MessageNotFoundError,
   openDatabase,
   replaceMessages,
   setMeta,
@@ -22,6 +25,11 @@ import {
 /** 造一条最小的 UIMessage，只为验证 JSON 存取的往返。 */
 function msg(id: string, text: string): UIMessage {
   return { id, role: 'user', parts: [{ type: 'text', text }] };
+}
+
+/** 列表会补 metadata.created，比较原文时剥掉它。 */
+function bare(messages: UIMessage[]): UIMessage[] {
+  return messages.map(({ metadata: _metadata, ...rest }) => rest);
 }
 
 describe('openDatabase', () => {
@@ -182,7 +190,7 @@ describe('appendMessage / listMessages', () => {
 
     const all = listMessages(db, s.id, { limit: 10 });
     expect(all.next).toBeNull();
-    expect(all.data).toEqual([m2, m1]); // seq 倒序
+    expect(bare(all.data)).toEqual([m2, m1]); // seq 倒序
     expect(getSession(db, s.id)!.updatedAt).toBeGreaterThan(before);
     db.close();
   });
@@ -218,11 +226,11 @@ describe('replaceMessages', () => {
     const history = [msg('m1', '一'), msg('m2', '二')];
 
     replaceMessages(db, s.id, history);
-    expect(listMessages(db, s.id, { limit: 10 }).data).toEqual([history[1], history[0]]);
+    expect(bare(listMessages(db, s.id, { limit: 10 }).data)).toEqual([history[1], history[0]]);
 
     // 同一批 id 再次替换不冲突：先删后插，符合每轮传完整历史的语义。
     replaceMessages(db, s.id, history);
-    expect(listMessages(db, s.id, { limit: 10 }).data).toEqual([history[1], history[0]]);
+    expect(bare(listMessages(db, s.id, { limit: 10 }).data)).toEqual([history[1], history[0]]);
     expect(getSession(db, s.id)!.updatedAt).toBeGreaterThan(before);
     db.close();
   });
@@ -235,7 +243,84 @@ describe('replaceMessages', () => {
 
     const kept = msg('new1', 'c');
     replaceMessages(db, s.id, [kept]);
-    expect(listMessages(db, s.id, { limit: 10 }).data).toEqual([kept]);
+    expect(bare(listMessages(db, s.id, { limit: 10 }).data)).toEqual([kept]);
+    db.close();
+  });
+});
+
+describe('mergeMessages', () => {
+  it('保留未发送的旧消息，同 id 更新但不改 seq', () => {
+    const db = openDatabase(':memory:');
+    const s = createSession(db, { location: '/w', title: 't' });
+    appendMessage(db, s.id, msg('m1', '一'));
+    appendMessage(db, s.id, msg('m2', '二'));
+    appendMessage(db, s.id, msg('m3', '三'));
+
+    mergeMessages(db, s.id, [msg('m2', '二改'), msg('m3', '三')]);
+    expect(listAllMessages(db, s.id).map((m) => m.parts)).toEqual([
+      [{ type: 'text', text: '一' }],
+      [{ type: 'text', text: '二改' }],
+      [{ type: 'text', text: '三' }],
+    ]);
+    db.close();
+  });
+
+  it('truncateAfter 删除其后的行，未知 id 抛错', () => {
+    const db = openDatabase(':memory:');
+    const s = createSession(db, { location: '/w', title: 't' });
+    appendMessage(db, s.id, msg('m1', '一'));
+    appendMessage(db, s.id, msg('m2', '二'));
+    appendMessage(db, s.id, msg('m3', '三'));
+
+    mergeMessages(db, s.id, [msg('m1', '一')], { truncateAfter: 'm1' });
+    expect(listAllMessages(db, s.id).map((m) => m.id)).toEqual(['m1']);
+    expect(() => mergeMessages(db, s.id, [], { truncateAfter: 'missing' })).toThrow(
+      MessageNotFoundError
+    );
+    db.close();
+  });
+
+  it('客户端合并不覆盖服务端 metadata，authoritative 时覆盖', () => {
+    const db = openDatabase(':memory:');
+    const s = createSession(db, { location: '/w', title: 't' });
+    const original = {
+      ...msg('a1', '答'),
+      role: 'assistant' as const,
+      metadata: { created: 1, steps: [{ index: 0, started: 1, tokens: { input: 1, output: 1, total: 2 }, cost: 0 }] },
+    };
+    appendMessage(db, s.id, original);
+    const incoming = {
+      ...msg('a1', '答'),
+      role: 'assistant' as const,
+      metadata: { created: 2, steps: [] },
+    };
+
+    mergeMessages(db, s.id, [incoming]);
+    const kept = listAllMessages(db, s.id)[0].metadata as {
+      created: number;
+      steps: unknown[];
+    };
+    expect(kept.steps).toHaveLength(1);
+    expect(kept.created).toBe(1);
+
+    mergeMessages(db, s.id, [incoming], { authoritativeMetadata: true });
+    const replaced = listAllMessages(db, s.id)[0].metadata as {
+      created: number;
+      steps: unknown[];
+    };
+    expect(replaced.steps).toHaveLength(0);
+    expect(replaced.created).toBeGreaterThan(1);
+    db.close();
+  });
+
+  it('listMessages/listAllMessages 补 created，session 索引存在', () => {
+    const db = openDatabase(':memory:');
+    const s = createSession(db, { location: '/w', title: 't' });
+    appendMessage(db, s.id, msg('m1', '一'));
+    expect((listMessages(db, s.id, { limit: 10 }).data[0].metadata as { created: number }).created).toBeGreaterThan(0);
+    expect((listAllMessages(db, s.id)[0].metadata as { created: number }).created).toBeGreaterThan(0);
+    const indexes = db.prepare('PRAGMA index_list(session)').all().map((row) => row.name);
+    expect(indexes).toContain('session_location_updated');
     db.close();
   });
 });

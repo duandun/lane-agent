@@ -1,25 +1,51 @@
-import type { LaneErrorBody, LaneMessage, SessionInfo } from '@lane/lane-protocol';
-
-/** 与 packages/kernel/src/models.ts 的 LaneModelInfo 对应，服务端返回的形状。 */
-export type LaneModelInfo = {
-  id: string;
-  name: string;
-  provider: string;
-  capabilities: { input: Array<'text' | 'image'> };
-  limit: { context: number; output: number };
-  cost: { input: number; output: number };
-};
+import type {
+  AgentInfo,
+  LaneErrorBody,
+  LaneFormAnswer,
+  LaneMessage,
+  LaneModelInfo,
+  ModelRef,
+  SessionInfo,
+  SkillInfo,
+} from '@lane/lane-protocol';
 
 export type LaneClient = {
+  health(): Promise<{ version: string; capabilities: string[] }>;
   session: {
-    list(): Promise<{ data: SessionInfo[] }>;
-    create(input?: { title?: string }): Promise<SessionInfo>;
+    list(input?: {
+      location?: string;
+      limit?: number;
+      cursor?: string;
+      archived?: boolean;
+    }): Promise<{ data: SessionInfo[]; next: string | null }>;
+    create(input?: { location?: string; title?: string }): Promise<SessionInfo>;
     get(id: string): Promise<SessionInfo>;
-    interrupt(id: string): Promise<{ ok: boolean }>;
     update(id: string, patch: { title: string }): Promise<SessionInfo>;
-    messages(id: string): Promise<{ data: LaneMessage[] }>;
+    delete(id: string): Promise<{ ok: boolean }>;
+    messages(
+      id: string,
+      input?: { limit?: number; cursor?: string }
+    ): Promise<{ data: LaneMessage[]; next: string | null }>;
+    interrupt(id: string): Promise<{ ok: boolean }>;
   };
-  model: { list(): Promise<{ data: LaneModelInfo[] }> };
+  model: { list(input?: { location?: string }): Promise<{ data: LaneModelInfo[] }> };
+  agent: { list(input?: { location?: string }): Promise<{ data: AgentInfo[] }> };
+  skill: { list(input?: { location?: string }): Promise<{ data: SkillInfo[] }> };
+  file: {
+    read(input: { location?: string; path: string }): Promise<string>;
+    write(input: { location?: string; path: string; content: string }): Promise<void>;
+  };
+  location: { resolve(path: string): Promise<{ location: string }> };
+  generate: {
+    text(input: {
+      location?: string;
+      model?: ModelRef;
+      agent?: string;
+      prompt: string;
+      system?: string;
+    }): Promise<{ text: string }>;
+  };
+  form: { reply(sessionID: string, formID: string, answer: LaneFormAnswer): Promise<void> };
 };
 
 export class LaneClientError extends Error {
@@ -52,6 +78,17 @@ async function errorFrom(res: Response): Promise<LaneClientError> {
   });
 }
 
+type QueryValue = string | number | boolean | undefined;
+
+function withQuery(path: string, params: Record<string, QueryValue>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) search.set(key, String(value));
+  }
+  const query = search.toString();
+  return query ? `${path}?${query}` : path;
+}
+
 export function createLaneClient(opts: { baseUrl: string; token: string }): LaneClient {
   const baseUrl = opts.baseUrl.replace(/\/+$/, '');
   const auth = { authorization: `Bearer ${opts.token}` };
@@ -69,14 +106,78 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
   const sessionPath = (id: string) => `/v1/sessions/${encodeURIComponent(id)}`;
 
   return {
+    health: () => request('GET', '/v1/health'),
     session: {
-      list: () => request('GET', '/v1/sessions'),
-      create: (input) => request('POST', '/v1/sessions', input ?? {}),
+      list: (input = {}) =>
+        request(
+          'GET',
+          withQuery('/v1/sessions', {
+            location: input.location,
+            limit: input.limit,
+            cursor: input.cursor,
+            archived: input.archived,
+          })
+        ),
+      create: (input = {}) => request('POST', '/v1/sessions', input),
       get: (id) => request('GET', sessionPath(id)),
-      interrupt: (id) => request('POST', `${sessionPath(id)}/interrupt`),
       update: (id, patch) => request('POST', sessionPath(id), patch),
-      messages: (id) => request('GET', `${sessionPath(id)}/messages`),
+      delete: (id) => request('DELETE', sessionPath(id)),
+      messages: (id, input = {}) =>
+        request(
+          'GET',
+          withQuery(`${sessionPath(id)}/messages`, { limit: input.limit, cursor: input.cursor })
+        ),
+      interrupt: (id) => request('POST', `${sessionPath(id)}/interrupt`),
     },
-    model: { list: () => request('GET', '/v1/models') },
+    model: {
+      list: (input = {}) => request('GET', withQuery('/v1/models', { location: input.location })),
+    },
+    agent: {
+      list: (input = {}) => request('GET', withQuery('/v1/agents', { location: input.location })),
+    },
+    skill: {
+      list: (input = {}) => request('GET', withQuery('/v1/skills', { location: input.location })),
+    },
+    file: {
+      read: async (input) => {
+        const data = await request<{ content: string }>(
+          'GET',
+          withQuery('/v1/files', { location: input.location, path: input.path })
+        );
+        return data.content;
+      },
+      write: async (input) => {
+        await request('POST', withQuery('/v1/files', { location: input.location, path: input.path }), {
+          content: input.content,
+        });
+      },
+    },
+    location: {
+      resolve: (path) => request('GET', withQuery('/v1/locations/resolve', { path })),
+    },
+    generate: {
+      text: (input) =>
+        request(
+          'POST',
+          withQuery('/v1/generate', { location: input.location }),
+          Object.fromEntries(
+            Object.entries({
+              model: input.model,
+              agent: input.agent,
+              prompt: input.prompt,
+              system: input.system,
+            }).filter(([, value]) => value !== undefined)
+          )
+        ),
+    },
+    form: {
+      reply: async (sessionID, formID, answer) => {
+        await request(
+          'POST',
+          `${sessionPath(sessionID)}/forms/${encodeURIComponent(formID)}/reply`,
+          answer
+        );
+      },
+    },
   };
 }

@@ -4,13 +4,16 @@ import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
 
+/** 工具执行上下文：表单工具需要 toolCallId，长任务需要 abortSignal。 */
+export type ToolContext = { toolCallId?: string; abortSignal?: AbortSignal };
+
 /** 工具统一形状：schema 供模型生成参数，execute 接收已解析的参数。 */
 export type KernelTool = {
   name: string;
   description: string;
   schema: z.ZodType;
   requiresPermission: boolean;
-  execute(input: unknown): Promise<unknown>;
+  execute(input: unknown, ctx?: ToolContext): Promise<unknown>;
 };
 
 /** Windows 下盘符与大小写都可能不一致，比较前统一折叠。 */
@@ -46,9 +49,20 @@ export async function resolveWithin(root: string, p: string): Promise<string> {
     return real;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    const parent = await realpath(path.dirname(target));
-    if (!inside(fold(realBase), fold(parent))) throw new Error(`路径越界：${p}`);
-    return target;
+    // 目标不存在时向上找最近的已存在父目录，允许写新文件/新嵌套目录，同时防软链接逃逸。
+    let parent = path.dirname(target);
+    for (;;) {
+      try {
+        const realParent = await realpath(parent);
+        if (!inside(fold(realBase), fold(realParent))) throw new Error(`路径越界：${p}`);
+        return target;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        const next = path.dirname(parent);
+        if (next === parent) throw new Error(`路径越界：${p}`);
+        parent = next;
+      }
+    }
   }
 }
 

@@ -1,0 +1,248 @@
+import {
+  getToolName,
+  isDynamicToolUIPart,
+  isReasoningUIPart,
+  isTextUIPart,
+  isToolUIPart,
+  type UIMessage,
+} from 'ai';
+import type { LaneForm, LaneMessage } from '@lane/lane-protocol';
+import type { Block, SessionMessageInfo, StepInfo, TokenUsage, ToolStatus } from './blocks';
+
+function tokensOf(message: LaneMessage): TokenUsage | undefined {
+  const steps = message.metadata?.steps;
+  if (!steps?.length) return undefined;
+  const sum = steps.reduce(
+    (acc, step) => ({
+      input: acc.input + step.tokens.input,
+      output: acc.output + step.tokens.output,
+      total: acc.total + step.tokens.total,
+    }),
+    { input: 0, output: 0, total: 0 }
+  );
+  return { ...sum, reasoning: 0, cache: { read: 0, write: 0 } };
+}
+
+function timeOf(message: LaneMessage): SessionMessageInfo['time'] {
+  const steps = message.metadata?.steps ?? [];
+  const last = steps[steps.length - 1];
+  return {
+    created: message.metadata?.created ?? 0,
+    ...(last?.ended ? { completed: last.ended } : {}),
+    ...(last?.firstToken ? { firstToken: last.firstToken } : {}),
+    ...(last?.ended ? { streamed: last.ended } : {}),
+  };
+}
+
+function textId(message: LaneMessage, part: unknown, index: number): string {
+  return `msg:${message.id}:${index}`;
+}
+
+/** 把 UIMessage 历史投影成对话 Block；压缩 system 消息与表单工具不生成气泡。 */
+export function blocksFromUIMessages(messages: LaneMessage[]): Block[] {
+  const blocks: Block[] = [];
+  for (const message of messages) {
+    if (message.role === 'user') {
+      const text = message.parts
+        .filter(isTextUIPart)
+        .map((part) => part.text)
+        .join('\n');
+      if (!text.trim()) continue;
+      blocks.push({
+        id: `msg:${message.id}`,
+        kind: 'user',
+        text,
+        skills: message.metadata?.skills,
+        meta: { at: message.metadata?.created },
+      });
+      continue;
+    }
+    if (message.role !== 'assistant') continue;
+
+    const shared = {
+      messageID: message.id,
+      at: message.metadata?.created,
+      end: timeOf(message).completed,
+    };
+    message.parts.forEach((part, index) => {
+      if (isTextUIPart(part)) {
+        if (!part.text.trim()) return;
+        blocks.push({
+          id: textId(message, part, index),
+          kind: 'text',
+          text: part.text,
+          meta: shared,
+        });
+        return;
+      }
+      if (isReasoningUIPart(part)) {
+        if (!part.text.trim()) return;
+        blocks.push({
+          id: textId(message, part, index),
+          kind: 'reasoning',
+          text: part.text,
+          meta: shared,
+        });
+        return;
+      }
+      if (!isToolUIPart(part) && !isDynamicToolUIPart(part)) return;
+      const name = getToolName(part);
+      if (name === 'question') return;
+      const status: ToolStatus =
+        part.state === 'output-available'
+          ? 'ok'
+          : part.state === 'output-error' || part.state === 'output-denied'
+            ? 'error'
+            : 'running';
+      blocks.push({
+        id: `tool:${part.toolCallId}`,
+        kind: 'tool',
+        name,
+        status,
+        detail:
+          part.state === 'output-available'
+            ? typeof part.output === 'string'
+              ? part.output
+              : JSON.stringify(part.output)
+            : part.state === 'output-error'
+              ? part.errorText
+              : JSON.stringify(part.input ?? {}, null, 2),
+        input: part.input,
+        meta: shared,
+      });
+    });
+  }
+  return blocks;
+}
+
+/** 从 assistant metadata.steps 生成轨迹 step 汇总。 */
+export function stepsFromUIMessages(messages: LaneMessage[]): Record<string, StepInfo> {
+  const steps: Record<string, StepInfo> = {};
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    const meta = message.metadata;
+    const list = meta?.steps;
+    if (!list?.length) continue;
+    const last = list[list.length - 1];
+    steps[message.id] = {
+      messageID: message.id,
+      agent: meta?.agent,
+      model: meta?.model ? `${meta.model.providerID}/${meta.model.id}` : undefined,
+      started: list[0].started,
+      firstToken: list.find((step) => step.firstToken !== undefined)?.firstToken,
+      ended: last.ended,
+      finish: last.finish,
+      tokens: tokensOf(message),
+      cost: list.reduce((sum, step) => sum + step.cost, 0),
+    };
+  }
+  return steps;
+}
+
+/** 待回答的 question 工具表单。 */
+export function formsFromUIMessages(messages: LaneMessage[]): LaneForm[] {
+  const forms: LaneForm[] = [];
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const part of message.parts) {
+      if ((!isToolUIPart(part) && !isDynamicToolUIPart(part)) || getToolName(part) !== 'question') {
+        continue;
+      }
+      if (part.state !== 'input-available' || !part.input) continue;
+      const input = part.input as { questions?: Array<any> };
+      forms.push({
+        id: part.toolCallId,
+        sessionID: '',
+        title: '问题',
+        fields: (input.questions ?? []).map((question, index) => ({
+          key: `q${index}`,
+          title: question.header,
+          description: question.question,
+          type: question.multiple ? 'multiselect' : 'string',
+          options: (question.options ?? []).map((option: any) => ({
+            value: option.label,
+            label: option.label,
+            description: option.description,
+          })),
+          custom: true,
+        })),
+      });
+    }
+  }
+  return forms;
+}
+
+/** LaneMessage → 轨迹适配形状。 */
+export function toSessionMessageInfo(message: LaneMessage): SessionMessageInfo {
+  const base: SessionMessageInfo = { id: message.id, type: 'system', time: timeOf(message) };
+  if (message.role === 'user') {
+    return {
+      ...base,
+      type: 'user',
+      text: message.parts
+        .filter(isTextUIPart)
+        .map((part) => part.text)
+        .join('\n'),
+      skills: message.metadata?.skills,
+    };
+  }
+  if (message.role === 'system' && message.metadata?.kind === 'compaction') {
+    const summary = message.parts.find(isTextUIPart)?.text ?? '';
+    return {
+      ...base,
+      type: 'compaction',
+      status: 'completed',
+      reason: message.metadata.compaction?.reason,
+      summary,
+    };
+  }
+  if (message.role !== 'assistant') {
+    return { ...base, text: message.parts.filter(isTextUIPart).map((part) => part.text).join('\n') };
+  }
+
+  const meta = message.metadata;
+  const list = meta?.steps ?? [];
+  const last = list[list.length - 1];
+  const content: any[] = [];
+  for (const part of message.parts) {
+    if (isTextUIPart(part)) {
+      content.push({ type: 'text', text: part.text, time: { created: base.time.created } });
+      continue;
+    }
+    if (isReasoningUIPart(part)) {
+      content.push({ type: 'reasoning', text: part.text, time: { created: base.time.created } });
+      continue;
+    }
+    if (!isToolUIPart(part) && !isDynamicToolUIPart(part)) continue;
+    const status =
+      part.state === 'output-available'
+        ? 'completed'
+        : part.state === 'output-error' || part.state === 'output-denied'
+          ? 'error'
+          : 'running';
+    content.push({
+      type: 'tool',
+      id: part.toolCallId,
+      name: getToolName(part),
+      time: { created: base.time.created, completed: base.time.completed },
+      state: {
+        status,
+        input: part.input,
+        ...(part.state === 'output-available' ? { content: part.output } : {}),
+        ...(part.state === 'output-error' ? { content: part.errorText } : {}),
+      },
+    });
+  }
+
+  return {
+    ...base,
+    type: 'assistant',
+    agent: meta?.agent,
+    model: meta?.model,
+    context: meta?.context,
+    finish: last?.finish,
+    tokens: tokensOf(message),
+    cost: list.reduce((sum, step) => sum + step.cost, 0),
+    content,
+  };
+}

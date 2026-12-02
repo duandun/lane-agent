@@ -1,4 +1,19 @@
 import type { UIMessage } from 'ai';
+import type { LaneErrorBody, LaneStep, ModelRef } from './schemas';
+
+/** 消息 metadata：服务端写入的展示与轨迹信息。 */
+export type LaneMessageMetadata = {
+  created: number;
+  model?: ModelRef;
+  agent?: string;
+  steps?: LaneStep[];
+  context?: string[];
+  skills?: Array<{ id: string; name: string }>;
+  compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
+  output?: unknown;
+  error?: LaneErrorBody;
+  kind?: 'compaction';
+};
 
 /** 线上与持久化的统一消息类型，采用 AI SDK 的 UIMessage。 */
-export type LaneMessage = UIMessage;
+export type LaneMessage = UIMessage<LaneMessageMetadata>;

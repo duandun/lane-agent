@@ -95,8 +95,8 @@ async function rewriteFile(file: string, bin: string): Promise<void> {
 }
 
 /**
- * 把内置的 agent-desktop CLI 和 skill 安装到 OpenCode 的全局 skills 目录，
- * 这样用户机器不需要预装 agent-desktop，也不需要手动把 skill 放进 ~/.claude/skills。
+ * 把内置的 agent-desktop CLI 和 skill 安装到 ~/.agents/skills，
+ * 这样用户机器不需要预装 agent-desktop。
  */
 export async function installAgentDesktopSkill(): Promise<void> {
   const key = `${process.platform}-${process.arch}`;
@@ -105,7 +105,7 @@ export async function installAgentDesktopSkill(): Promise<void> {
 
   const { pkg, skill } = roots();
   const version = JSON.parse(await readFile(join(pkg, 'package.json'), 'utf8')).version as string;
-  const target = join(homedir(), '.config', 'opencode', 'skills', 'agent-desktop');
+  const target = join(homedir(), '.agents', 'skills', 'agent-desktop');
   const marker = join(target, '.installed');
   const want = `${version}-${key}-${SKILL_REVISION}`;
 

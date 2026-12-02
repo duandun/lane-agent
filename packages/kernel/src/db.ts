@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS message (
 );
 
 CREATE INDEX IF NOT EXISTS message_session_seq ON message(session_id, seq);
+CREATE INDEX IF NOT EXISTS session_location_updated ON session(location, updated);
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -143,11 +144,16 @@ export function getSession(db: Database, id: string): StoredSession | undefined 
 
 export function listSessions(
   db: Database,
-  options: { limit: number; cursor?: string; archived?: boolean }
+  options: { limit: number; cursor?: string; archived?: boolean; location?: string }
 ): { data: StoredSession[]; next: string | null } {
   const limit = normalizeLimit(options.limit);
   const where = [options.archived ? 'archived IS NOT NULL' : 'archived IS NULL'];
   const params: (string | number)[] = [];
+
+  if (options.location) {
+    where.push('location = ?');
+    params.push(options.location);
+  }
 
   if (options.cursor) {
     const cursor = decodeCursor(options.cursor, isSessionCursor);
@@ -244,6 +250,104 @@ export function replaceMessages(db: Database, sessionID: string, messages: UIMes
   }
 }
 
+export class MessageNotFoundError extends Error {
+  constructor(id: string) {
+    super(`消息不存在：${id}`);
+    this.name = 'MessageNotFoundError';
+  }
+}
+
+/** 给缺 metadata.created 的消息补上落库时间；`force` 时用服务端时间覆盖。 */
+function withCreated(message: UIMessage, created: number, force = false): UIMessage {
+  const metadata = isRecord(message.metadata) ? message.metadata : {};
+  return {
+    ...message,
+    metadata: {
+      ...metadata,
+      created: force || typeof metadata.created !== 'number' ? created : metadata.created,
+    },
+  };
+}
+
+/**
+ * 按 id 合并消息：已存在的更新 data，新消息追加；未出现在数组里的旧行保留。
+ * `truncateAfter` 用于重新生成，删除该消息之后的全部行。
+ */
+export function mergeMessages(
+  db: Database,
+  sessionID: string,
+  messages: UIMessage[],
+  options: { truncateAfter?: string; authoritativeMetadata?: boolean } = {}
+): void {
+  const stamp = Date.now();
+  db.exec('BEGIN');
+  try {
+    if (options.truncateAfter) {
+      const row = db
+        .prepare('SELECT seq FROM message WHERE session_id = ? AND id = ?')
+        .get(sessionID, options.truncateAfter);
+      if (!row) throw new MessageNotFoundError(options.truncateAfter);
+      db.prepare('DELETE FROM message WHERE session_id = ? AND seq > ?').run(
+        sessionID,
+        Number(row.seq)
+      );
+    }
+
+    const find = db.prepare('SELECT seq, data, created FROM message WHERE session_id = ? AND id = ?');
+    const insert = db.prepare(
+      'INSERT INTO message (id, session_id, seq, data, created) VALUES (?, ?, ?, ?, ?)'
+    );
+    const update = db.prepare('UPDATE message SET data = ? WHERE session_id = ? AND id = ?');
+    let nextSeq = Number(
+      db
+        .prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM message WHERE session_id = ?')
+        .get(sessionID)?.seq ?? 1
+    );
+
+    for (const message of messages) {
+      const existing = find.get(sessionID, message.id);
+      if (existing) {
+        const created = Number(existing.created);
+        const prev = JSON.parse(String(existing.data)) as UIMessage;
+        const merged = withCreated(message, created, true);
+        if (!options.authoritativeMetadata && isRecord(prev.metadata)) {
+          const metadata = { ...(merged.metadata as Record<string, unknown>) };
+          for (const key of ['created', 'steps', 'context', 'compaction', 'output', 'error']) {
+            if (prev.metadata[key] !== undefined) metadata[key] = prev.metadata[key];
+          }
+          merged.metadata = metadata;
+        }
+        update.run(JSON.stringify(merged), sessionID, message.id);
+      } else {
+        insert.run(
+          message.id,
+          sessionID,
+          nextSeq++,
+          JSON.stringify(withCreated(message, stamp, true)),
+          stamp
+        );
+      }
+    }
+    db.prepare('UPDATE session SET updated = MAX(?, updated + 1) WHERE id = ?').run(
+      stamp,
+      sessionID
+    );
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function listAllMessages(db: Database, sessionID: string): UIMessage[] {
+  const rows = db
+    .prepare('SELECT data, created FROM message WHERE session_id = ? ORDER BY seq ASC')
+    .all(sessionID);
+  return rows.map((row) =>
+    withCreated(JSON.parse(String(row.data)) as UIMessage, Number(row.created))
+  );
+}
+
 export function listMessages(
   db: Database,
   sessionID: string,
@@ -260,10 +364,14 @@ export function listMessages(
   }
 
   const rows = db
-    .prepare(`SELECT seq, data FROM message WHERE ${where.join(' AND ')} ORDER BY seq DESC LIMIT ?`)
+    .prepare(
+      `SELECT seq, data, created FROM message WHERE ${where.join(' AND ')} ORDER BY seq DESC LIMIT ?`
+    )
     .all(...params, limit + 1);
 
-  const data = rows.slice(0, limit).map((row) => JSON.parse(String(row.data)) as UIMessage);
+  const data = rows
+    .slice(0, limit)
+    .map((row) => withCreated(JSON.parse(String(row.data)) as UIMessage, Number(row.created)));
   const last = rows[limit - 1];
   return {
     data,

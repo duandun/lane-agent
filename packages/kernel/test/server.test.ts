@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -8,19 +8,60 @@ import { APICallError } from 'ai';
 import { createLaneServer, issueToken } from '../src/server';
 import { uiMessageSchema } from '@lane/lane-protocol';
 
-async function start(model: unknown, ttlMs = 60_000) {
+async function start(
+  model: unknown,
+  ttlMs = 60_000,
+  extra: {
+    agents?: Record<string, unknown>;
+    model?: string;
+    modelID?: string;
+    factory?: (entry: any) => unknown;
+    limit?: { context: number; output: number };
+    summarize?: (input: {
+      model: any;
+      prompt: string;
+      signal?: AbortSignal;
+    }) => Promise<string>;
+    cors?: string[];
+  } = {}
+) {
   const root = await mkdtemp(join(tmpdir(), 'lane-'));
+  const configPath = join(root, 'lane.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      providers: {
+        test: {
+          package: 'openai-compatible',
+          settings: { baseURL: 'http://test', apiKey: 'k' },
+          models: {
+            m: {
+              name: 'Mock',
+              ...(extra.modelID ? { modelID: extra.modelID } : {}),
+              ...(extra.limit ? { limit: extra.limit } : {}),
+            },
+          },
+        },
+      },
+      model: extra.model ?? 'test/m',
+      ...(extra.agents ? { agents: extra.agents } : {}),
+    })
+  );
   const { token } = issueToken(ttlMs);
   const app = createLaneServer({
-    root,
     token,
-    model: model as any,
     databasePath: join(root, 'kernel.db'),
+    configPath,
+    defaultLocation: root,
+    modelFactory: (extra.factory ?? (() => model)) as any,
+    skillsRoot: join(root, 'skills'),
+    ...(extra.summarize ? { summarize: extra.summarize } : {}),
+    ...(extra.cors ? { cors: extra.cors } : {}),
   });
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   const port = (server.address() as AddressInfo).port;
-  return { server, root, token, baseUrl: `http://127.0.0.1:${port}` };
+  return { server, root, configPath, token, baseUrl: `http://127.0.0.1:${port}` };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -453,5 +494,511 @@ describe('/v1/chat 增量文本', () => {
     expect(assistant.parts.some((p: any) => p.type === 'text' && p.text === '你好')).toBe(true);
     expect((assistant.metadata?.output as any)?.message).toBe('你好');
     for (const m of list) expect(uiMessageSchema.safeParse(m).success).toBe(true);
+  });
+});
+
+describe('location 与目录路由', () => {
+  it('建会话按 location 归属，列表可按 location 过滤', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
+    const other = await mkdtemp(join(tmpdir(), 'lane-other-'));
+    const created = await (
+      await fetch(`${baseUrl}/v1/sessions`, {
+        method: 'POST',
+        headers: auth(token),
+        body: JSON.stringify({ location: other }),
+      })
+    ).json();
+    expect(created.location).toContain('lane-other-');
+
+    const filtered = await (
+      await fetch(`${baseUrl}/v1/sessions?location=${encodeURIComponent(other)}`, {
+        headers: auth(token),
+      })
+    ).json();
+    expect(filtered.data.map((item: any) => item.id)).toContain(created.id);
+
+    const rootList = await (
+      await fetch(`${baseUrl}/v1/sessions?location=${encodeURIComponent(root)}`, {
+        headers: auth(token),
+      })
+    ).json();
+    expect(rootList.data.map((item: any) => item.id)).not.toContain(created.id);
+  });
+
+  it('非法 location 400 workspace，resolve 软链接返回 realpath', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
+    const bad = await fetch(`${baseUrl}/v1/sessions`, {
+      method: 'POST',
+      headers: auth(token),
+      body: JSON.stringify({ location: 'relative/path' }),
+    });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ code: 'workspace' });
+
+    const target = await mkdtemp(join(tmpdir(), 'lane-target-'));
+    await symlink(target, join(root, 'link'), 'dir');
+    const resolved = await (
+      await fetch(`${baseUrl}/v1/locations/resolve?path=${encodeURIComponent(join(root, 'link'))}`, {
+        headers: auth(token),
+      })
+    ).json();
+    expect(resolved.location).toContain('lane-target-');
+  });
+
+  it('models/agents/skills 返回配置与技能目录内容', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]), 60_000, {
+      agents: { build: { description: '默认' } },
+    });
+    const models = await (await fetch(`${baseUrl}/v1/models`, { headers: auth(token) })).json();
+    expect(models.data).toEqual([
+      expect.objectContaining({ id: 'm', provider: 'test', name: 'Mock' }),
+    ]);
+    const agents = await (await fetch(`${baseUrl}/v1/agents`, { headers: auth(token) })).json();
+    expect(agents.data).toEqual([expect.objectContaining({ id: 'build', name: 'build' })]);
+
+    await mkdir(join(root, 'skills', 'demo'), { recursive: true });
+    await writeFile(
+      join(root, 'skills', 'demo', 'SKILL.md'),
+      '---\nname: demo\ndescription: 演示\n---\n正文'
+    );
+    const skills = await (await fetch(`${baseUrl}/v1/skills`, { headers: auth(token) })).json();
+    expect(skills.data).toEqual([{ id: 'demo', name: 'demo', description: '演示' }]);
+  });
+
+  it('未知 model 返回 400 invalid-request', async () => {
+    const { baseUrl, token } = await start(mockModel([[jsonReply('好')]]));
+    const session = await createSession(baseUrl, token);
+    const res = await fetch(`${baseUrl}/v1/chat`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionID: session.id,
+        messages: [userMsg('hi')],
+        model: { providerID: 'test', id: 'missing' },
+      }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'invalid-request' });
+  });
+});
+
+describe('聊天历史与上下文', () => {
+  const chatBody = async (
+    baseUrl: string,
+    token: string,
+    body: Record<string, unknown>
+  ): Promise<{ status: number; text: string }> => {
+    const res = await fetch(`${baseUrl}/v1/chat`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, text: await res.text() };
+  };
+
+  it('分页窗口只带部分历史时，未发送的 assistant 仍保留', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([[jsonReply('一')], [jsonReply('二')]])
+    );
+    const session = await createSession(baseUrl, token);
+    await chat(baseUrl, token, session.id, [userMsg('u1')]);
+    const first = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some((m) => m.role === 'assistant')
+    );
+    const assistantID = first.find((m) => m.role === 'assistant').id;
+
+    await chat(baseUrl, token, session.id, [
+      userMsg('u1'),
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: '继续' }] },
+    ]);
+    const list = await waitForMessages(
+      baseUrl,
+      token,
+      session.id,
+      (msgs) => msgs.filter((m) => m.role === 'assistant').length >= 2
+    );
+    expect(list.map((m) => m.id)).toContain(assistantID);
+    expect(list.map((m) => m.id)).toContain('u2');
+  });
+
+  it('truncateAfter 删除旧回答，未知 id 返回 400', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([[jsonReply('一')], [jsonReply('二')]])
+    );
+    const session = await createSession(baseUrl, token);
+    await chat(baseUrl, token, session.id, [userMsg('u1')]);
+    const first = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some((m) => m.role === 'assistant')
+    );
+    const assistantID = first.find((m) => m.role === 'assistant').id;
+
+    const res = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      truncateAfter: 'u1',
+    });
+    expect(res.status).toBe(200);
+    const list = await waitForMessages(
+      baseUrl,
+      token,
+      session.id,
+      (msgs) =>
+        msgs.filter((m) => m.role === 'assistant').length === 1 &&
+        msgs.find((m) => m.role === 'assistant')?.id !== assistantID
+    );
+    expect(list.find((m) => m.role === 'assistant')?.id).not.toBe(assistantID);
+
+    const bad = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      truncateAfter: 'missing',
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it('agent 与 skills 注入 instructions，未知值 400', async () => {
+    const prompts: string[] = [];
+    const capture = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async (params) => {
+        prompts.push(JSON.stringify(params.prompt));
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue(jsonReply('好'));
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: usage(),
+              });
+              c.close();
+            },
+          }),
+        } as any;
+      },
+    });
+    const { baseUrl, token, root } = await start(capture, 60_000, {
+      agents: { build: { system: '角色指令' } },
+    });
+    await mkdir(join(root, 'skills', 'demo'), { recursive: true });
+    await writeFile(
+      join(root, 'skills', 'demo', 'SKILL.md'),
+      '---\nname: demo\ndescription: 演示\n---\n技能正文'
+    );
+    const session = await createSession(baseUrl, token);
+    const res = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      agent: 'build',
+      skills: ['demo'],
+    });
+    expect(res.status).toBe(200);
+    expect(prompts.at(-1)).toContain('角色指令');
+    expect(prompts.at(-1)).toContain('技能正文');
+
+    const badAgent = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      agent: 'missing',
+    });
+    expect(badAgent.status).toBe(400);
+    const badSkill = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      skills: ['missing'],
+    });
+    expect(badSkill.status).toBe(400);
+  });
+
+  const questions = {
+    questions: [{ question: '选哪个？', header: '方案', options: [{ label: 'A' }, { label: 'B' }] }],
+  };
+
+  async function openQuestion(baseUrl: string, token: string, sessionID: string) {
+    const res = await fetch(`${baseUrl}/v1/chat`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionID, messages: [userMsg('问')] }),
+    });
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    const readUntil = async (pred: (value: string) => boolean) => {
+      while (!pred(text)) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      return text;
+    };
+    const readAll = async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      return text;
+    };
+    return { readUntil, readAll };
+  }
+
+  it('question 挂起，回复后流继续；重复回复 409、错误会话 404', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([[toolCall('question', questions)], [jsonReply('好')]])
+    );
+    const session = await createSession(baseUrl, token);
+    const stream = await openQuestion(baseUrl, token, session.id);
+    await stream.readUntil((value) => value.includes('tool-input-available'));
+
+    const reply = await fetch(`${baseUrl}/v1/sessions/${session.id}/forms/c1/reply`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ answer: { q0: 'A' } }),
+    });
+    expect(reply.status).toBe(200);
+    const body = await stream.readAll();
+    expect(body).toContain('tool-output-available');
+    expect(body).toContain('好');
+
+    const again = await fetch(`${baseUrl}/v1/sessions/${session.id}/forms/c1/reply`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ answer: { q0: 'A' } }),
+    });
+    expect(again.status).toBe(409);
+
+    const other = await createSession(baseUrl, token);
+    const wrong = await fetch(`${baseUrl}/v1/sessions/${other.id}/forms/c1/reply`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ answer: { q0: 'A' } }),
+    });
+    expect(wrong.status).toBe(404);
+  });
+
+  it('取消表单后工具返回取消文案，再次回复 404', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([[toolCall('question', questions)], [jsonReply('好')]])
+    );
+    const session = await createSession(baseUrl, token);
+    const stream = await openQuestion(baseUrl, token, session.id);
+    await stream.readUntil((value) => value.includes('tool-input-available'));
+
+    const cancel = await fetch(`${baseUrl}/v1/sessions/${session.id}/forms/c1/reply`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ cancel: true }),
+    });
+    expect(cancel.status).toBe(200);
+    expect(await stream.readAll()).toContain('用户取消');
+
+    const after = await fetch(`${baseUrl}/v1/sessions/${session.id}/forms/c1/reply`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ cancel: true }),
+    });
+    expect(after.status).toBe(404);
+  });
+
+  it('超过阈值时先压缩，DB 出现 compaction 消息', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({
+      id: `u${i}`,
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: 'x'.repeat(100) }],
+    }));
+    const { baseUrl, token } = await start(mockModel([[jsonReply('好')]]), 60_000, {
+      limit: { context: 1000, output: 100 },
+      summarize: async () => '摘要',
+    });
+    const session = await createSession(baseUrl, token);
+    const res = await chat(baseUrl, token, session.id, many);
+    expect(res.status).toBe(200);
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some((m) => m.metadata?.kind === 'compaction')
+    );
+    const compaction = list.find((m) => m.metadata?.kind === 'compaction');
+    expect(compaction.role).toBe('system');
+    expect(compaction.metadata.compaction).toMatchObject({ reason: 'auto' });
+    expect(compaction.parts[0].text).toBe('摘要');
+  });
+
+  it('上游超长错误触发一次压缩重试', async () => {
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () => {
+        if (calls++ === 0) {
+          throw new APICallError({
+            message: 'context length exceeded',
+            url: 'http://upstream.test',
+            requestBodyValues: {},
+            statusCode: 400,
+            responseBody: '',
+            isRetryable: false,
+          });
+        }
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
+              c.enqueue(jsonReply('重试成功'));
+              c.enqueue({ type: 'text-end', id: 't1' });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: usage(),
+              });
+              c.close();
+            },
+          }),
+        } as any;
+      },
+    });
+    const many = Array.from({ length: 8 }, (_, i) => ({
+      id: `u${i}`,
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: 'x'.repeat(100) }],
+    }));
+    const { baseUrl, token } = await start(model, 60_000, {
+      limit: { context: 200_000, output: 100 },
+      summarize: async () => '摘要',
+    });
+    const session = await createSession(baseUrl, token);
+    const res = await chat(baseUrl, token, session.id, many);
+    expect(res.status).toBe(200);
+    expect(res.body).toContain('重试成功');
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some((m) => m.metadata?.kind === 'compaction')
+    );
+    expect(list.find((m) => m.metadata?.kind === 'compaction')?.metadata.compaction).toMatchObject({
+      reason: 'overflow',
+    });
+  });
+
+  it('modelFactory 收到 modelID 对应的 upstreamID', async () => {
+    let seen: any;
+    const { baseUrl, token } = await start(mockModel([[jsonReply('好')]]), 60_000, {
+      modelID: 'real-model',
+      factory: (entry) => {
+        seen = entry;
+        return mockModel([[jsonReply('好')]]);
+      },
+    });
+    const session = await createSession(baseUrl, token);
+    await chat(baseUrl, token, session.id, [userMsg('u1')]);
+    expect(seen.info.id).toBe('m');
+    expect(seen.upstreamID).toBe('real-model');
+  });
+});
+
+describe('文件、生成与 CORS', () => {
+  const jsonHeaders = (token: string) => ({
+    ...auth(token),
+    'content-type': 'application/json',
+  });
+
+  it('文件读写只允许 location 内路径', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
+    const write = await fetch(
+      `${baseUrl}/v1/files?location=${encodeURIComponent(root)}&path=${encodeURIComponent('.lane/lane.json')}`,
+      { method: 'POST', headers: jsonHeaders(token), body: JSON.stringify({ content: '{"a":1}' }) }
+    );
+    expect(write.status).toBe(200);
+    const read = await (
+      await fetch(
+        `${baseUrl}/v1/files?location=${encodeURIComponent(root)}&path=${encodeURIComponent('.lane/lane.json')}`,
+        { headers: auth(token) }
+      )
+    ).json();
+    expect(read.content).toBe('{"a":1}');
+
+    for (const bad of ['../secret', '/etc/passwd']) {
+      const res = await fetch(
+        `${baseUrl}/v1/files?location=${encodeURIComponent(root)}&path=${encodeURIComponent(bad)}`,
+        { headers: auth(token) }
+      );
+      expect(res.status).toBe(400);
+    }
+
+    const outside = await mkdtemp(join(tmpdir(), 'lane-outside-'));
+    await writeFile(join(outside, 'secret'), 'x');
+    await symlink(outside, join(root, 'link'), 'dir');
+    const escaped = await fetch(
+      `${baseUrl}/v1/files?location=${encodeURIComponent(root)}&path=${encodeURIComponent('link/secret')}`,
+      { headers: auth(token) }
+    );
+    expect(escaped.status).toBe(400);
+
+    const big = await fetch(
+      `${baseUrl}/v1/files?location=${encodeURIComponent(root)}&path=${encodeURIComponent('big.txt')}`,
+      {
+        method: 'POST',
+        headers: jsonHeaders(token),
+        body: JSON.stringify({ content: 'x'.repeat(1024 * 1024 + 1) }),
+      }
+    );
+    expect(big.status).toBe(400);
+  });
+
+  it('/v1/generate 选模型并返回 text，非法参数 400', async () => {
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doGenerate: async () =>
+        ({
+          content: [{ type: 'text', text: '生成结果' }],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage: usage(),
+          warnings: [],
+        }) as any,
+    });
+    const { baseUrl, token, root } = await start(model, 60_000, {
+      agents: { build: { system: '角色指令' } },
+    });
+    const ok = await fetch(`${baseUrl}/v1/generate?location=${encodeURIComponent(root)}`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+      body: JSON.stringify({ prompt: '写一句', agent: 'build' }),
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ text: '生成结果' });
+
+    const badModel = await fetch(`${baseUrl}/v1/generate`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+      body: JSON.stringify({ prompt: 'x', model: { providerID: 'test', id: 'missing' } }),
+    });
+    expect(badModel.status).toBe(400);
+    const badAgent = await fetch(`${baseUrl}/v1/generate`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+      body: JSON.stringify({ prompt: 'x', agent: 'missing' }),
+    });
+    expect(badAgent.status).toBe(400);
+    const huge = await fetch(`${baseUrl}/v1/generate`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+      body: JSON.stringify({ prompt: 'x'.repeat(64 * 1024 + 1) }),
+    });
+    expect(huge.status).toBe(400);
+  });
+
+  it('CORS 只回放允许的 Origin，OPTIONS 204', async () => {
+    const { baseUrl } = await start(mockModel([[jsonReply('好')]]), 60_000, {
+      cors: ['http://localhost:5173'],
+    });
+    const ok = await fetch(`${baseUrl}/v1/chat`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://localhost:5173' },
+    });
+    expect(ok.status).toBe(204);
+    expect(ok.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+    const bad = await fetch(`${baseUrl}/v1/chat`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://evil.test' },
+    });
+    expect(bad.headers.get('access-control-allow-origin')).toBeNull();
   });
 });

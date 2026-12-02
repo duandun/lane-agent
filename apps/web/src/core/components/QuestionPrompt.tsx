@@ -1,8 +1,24 @@
 import { useEffect, useState } from 'react';
 import { Button, Input, InputNumber, Tag, Typography } from 'antd';
-import type { FormAnswer, FormField, FormInfo, FormValue } from '@opencode/client';
-
+type FormValue = string | number | boolean | string[];
+type FormAnswer = Record<string, FormValue>;
+type FormField = {
+  key: string;
+  type: string;
+  title?: string;
+  description?: string;
+  required?: boolean;
+  hidden?: boolean;
+  when?: Array<{ key: string; op: 'eq' | 'neq'; value: string | number | boolean }>;
+  options?: Array<{ value: string; label: string; description?: string }>;
+  custom?: boolean;
+  default?: any;
+  minItems?: number;
+  maxItems?: number;
+  [key: string]: any;
+};
 type Answers = Record<string, FormValue | undefined>;
+type FormInfo = { id: string; sessionID: string; title: string; fields: FormField[] };
 
 function initialAnswers(form: FormInfo): Answers {
   const answers: Answers = {};
@@ -148,7 +164,7 @@ export default function QuestionPrompt({
       return (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
-            {field.options.map((option) => (
+            {(field.options ?? []).map((option) => (
               <Button
                 key={option.value}
                 className="whitespace-normal! text-left! text-[15px]!"
@@ -195,7 +211,7 @@ export default function QuestionPrompt({
       return (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
-            {field.options.map((option) => (
+            {(field.options ?? []).map((option) => (
               <Button
                 key={option.value}
                 className="whitespace-normal! text-left! text-[15px]!"

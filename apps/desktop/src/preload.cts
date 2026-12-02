@@ -24,7 +24,7 @@ contextBridge.exposeInMainWorld('appBridge', {
     save: (input: { name: string; description: string; body: string; overwrite?: boolean }) =>
       ipcRenderer.invoke('skills:save', input),
   },
-  opencodeConfig: {
+  laneConfig: {
     read: () => ipcRenderer.invoke('config:read'),
     write: (content: string) => ipcRenderer.invoke('config:write', content),
     ensureIdentity: (content: string) => ipcRenderer.invoke('config:ensureIdentity', content),

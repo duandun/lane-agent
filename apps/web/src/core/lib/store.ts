@@ -22,7 +22,7 @@ export type PendingOpen = { sessionID?: string; create?: boolean };
 const STORE_KEY = 'lane.store';
 
 type AppState = {
-  /** 当前连接；桌面端从主进程拿到地址和密码后只在内存里保留。 */
+  /** 当前连接；桌面端从主进程拿到地址和 token 后只在内存里保留。 */
   conn: Conn | null;
   /** 上次连接的项目目录；桌面端不持久化凭据，启动时只靠它恢复工作目录。 */
   directory: string;
@@ -34,12 +34,16 @@ type AppState = {
   model: SavedModel | null;
   /** 通过界面添加的自定义模型，用于显示「自定义」标记和编辑 / 删除按钮。 */
   customModels: CustomModel[];
-  /** 自定义角色的前端记录；真正的角色配置在项目 opencode.json 里。 */
+  /** 自定义角色的前端记录；真正的角色配置在项目 .lane/lane.json 里。 */
   customAgents: CustomAgent[];
-  /** 已经把内置默认角色写入 opencode.json 的项目目录，避免每次连接重复播种。 */
+  /** 已经把内置默认角色写入 .lane/lane.json 的项目目录，避免每次连接重复播种。 */
   seededAgentDirs: string[];
-  /** 跨工作区切换的目标，useChatSession 启动新目录的聊天时消费并清空，不持久化。 */
+  /** 跨工作区切换的目标，useLaneSession 启动新目录的聊天时消费并清空，不持久化。 */
   pending: PendingOpen | null;
+  /** 用户添加过的工作区（canonical directory）。 */
+  knownWorkspaces: string[];
+  /** 工作区显示名覆盖，id 是 canonical directory。 */
+  workspaceLabels: Record<string, string>;
 };
 
 type AppActions = {
@@ -54,6 +58,8 @@ type AppActions = {
   removeCustomAgent: (id: string) => void;
   markAgentSeeded: (directory: string) => void;
   setPending: (pending: PendingOpen | null) => void;
+  addWorkspace: (location: string) => void;
+  setWorkspaceLabel: (location: string, name: string) => void;
 };
 
 /** 全局状态：连接、主题、智能伙伴、模型偏好和自定义模型，统一持久化。 */
@@ -69,6 +75,8 @@ export const useAppStore = create<AppState & AppActions>()(
       customAgents: [],
       seededAgentDirs: [],
       pending: null,
+      knownWorkspaces: [],
+      workspaceLabels: {},
       connect: (conn) => set((state) => ({ conn, directory: conn.directory || state.directory })),
       disconnect: () => set({ conn: null }),
       setThemeMode: (themeMode) => set({ themeMode }),
@@ -114,6 +122,14 @@ export const useAppStore = create<AppState & AppActions>()(
             : [...state.seededAgentDirs, directory],
         })),
       setPending: (pending) => set({ pending }),
+      addWorkspace: (location) =>
+        set((state) => ({
+          knownWorkspaces: state.knownWorkspaces.includes(location)
+            ? state.knownWorkspaces
+            : [...state.knownWorkspaces, location],
+        })),
+      setWorkspaceLabel: (location, name) =>
+        set((state) => ({ workspaceLabels: { ...state.workspaceLabels, [location]: name } })),
     }),
     {
       name: STORE_KEY,
@@ -128,6 +144,8 @@ export const useAppStore = create<AppState & AppActions>()(
         customModels,
         customAgents,
         seededAgentDirs,
+        knownWorkspaces,
+        workspaceLabels,
       }) => ({
         // 桌面端的内嵌服务每次启动都换端口和密码，凭据不落盘；地址由主进程启动时下发。
         conn: appBridge ? null : conn,
@@ -138,6 +156,8 @@ export const useAppStore = create<AppState & AppActions>()(
         customModels,
         customAgents,
         seededAgentDirs,
+        knownWorkspaces,
+        workspaceLabels,
       }),
     }
   )

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Input, Typography, Tooltip, type InputRef, type MenuProps } from 'antd';
 import { AppstoreOutlined, SearchOutlined } from '@ant-design/icons';
-import type { SkillInfo } from '@opencode/client';
+import type { SkillInfo } from '@lane/lane-protocol';
 
 /** 输入框左下角的 skill 选择器：Dropdown + 搜索，单选，选中项显示为 Sender 的 skill chip。 */
 export default function SkillPicker({

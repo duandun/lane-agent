@@ -54,6 +54,55 @@ describe('错误分类', () => {
   });
 });
 
+describe('M3 资源', () => {
+  it('session/messages/models/agents/skills 的 URL 与 query', async () => {
+    const { baseUrl, calls } = await startMock((_req, res) => json(res, 200, { data: [], next: null }));
+    const client = createLaneClient({ baseUrl, token: 't' });
+    await client.session.list({ location: '/w', limit: 30, cursor: 'c', archived: false });
+    await client.session.messages('s1', { limit: 200 });
+    await client.model.list({ location: '/w' });
+    await client.agent.list({ location: '/w' });
+    await client.skill.list({ location: '/w' });
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'GET /v1/sessions?location=%2Fw&limit=30&cursor=c&archived=false',
+      'GET /v1/sessions/s1/messages?limit=200',
+      'GET /v1/models?location=%2Fw',
+      'GET /v1/agents?location=%2Fw',
+      'GET /v1/skills?location=%2Fw',
+    ]);
+  });
+
+  it('files/locations/generate/forms/health 的请求体', async () => {
+    const { baseUrl, calls } = await startMock((req, res) => {
+      if (req.url?.startsWith('/v1/files') && req.method === 'GET') {
+        return json(res, 200, { content: 'x' });
+      }
+      if (req.url?.startsWith('/v1/locations')) return json(res, 200, { location: '/w' });
+      if (req.url?.startsWith('/v1/generate')) return json(res, 200, { text: 't' });
+      if (req.url?.includes('/forms/')) return json(res, 200, { ok: true });
+      return json(res, 200, { version: '0.1.0', capabilities: [] });
+    });
+    const client = createLaneClient({ baseUrl, token: 't' });
+    await client.file.read({ location: '/w', path: '.lane/lane.json' });
+    await client.file.write({ location: '/w', path: 'a.txt', content: 'x' });
+    await client.location.resolve('/w/../w');
+    await client.generate.text({ location: '/w', prompt: '写', agent: 'build' });
+    await client.form.reply('s1', 'f1', { formID: 'f1', answer: { q0: 'x' } });
+    await client.health();
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'GET /v1/files?location=%2Fw&path=.lane%2Flane.json',
+      'POST /v1/files?location=%2Fw&path=a.txt',
+      'GET /v1/locations/resolve?path=%2Fw%2F..%2Fw',
+      'POST /v1/generate?location=%2Fw',
+      'POST /v1/sessions/s1/forms/f1/reply',
+      'GET /v1/health',
+    ]);
+    expect(calls[1].body).toBe('{"content":"x"}');
+    expect(JSON.parse(calls[3].body)).toEqual({ prompt: '写', agent: 'build' });
+    expect(JSON.parse(calls[4].body)).toEqual({ formID: 'f1', answer: { q0: 'x' } });
+  });
+});
+
 describe('请求拼装', () => {
   it('session 与 model 方法拼正确的 URL、鉴权头与 body', async () => {
     const { baseUrl, calls } = await startMock((_req, res) => json(res, 200, { ok: true }));

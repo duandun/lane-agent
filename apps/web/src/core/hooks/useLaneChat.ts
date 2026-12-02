@@ -1,36 +1,63 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useChat } from '@ai-sdk/react';
 import {
   DefaultChatTransport,
   lastAssistantMessageIsCompleteWithApprovalResponses,
   type UIMessage,
 } from 'ai';
+import type { ModelRef } from '@lane/lane-protocol';
+
+export type LaneChatRequest = {
+  model?: ModelRef;
+  agent?: string;
+  skills?: string[];
+  truncateAfter?: string;
+};
 
 export type LaneChatOptions = {
   baseUrl: string;
   token: string;
   sessionID: string;
+  getRequest?: () => LaneChatRequest;
 };
 
-/** 内核 /v1/chat 使用 UI message stream，直接用 AI SDK 默认 transport。 */
-export function createLaneChatTransport(opts: LaneChatOptions): DefaultChatTransport<UIMessage> {
+/** 内核 /v1/chat 使用 UI message stream；用 prepareSendMessagesRequest 附加每轮选择。 */
+export function createLaneChatTransport(
+  opts: LaneChatOptions
+): DefaultChatTransport<UIMessage> {
+  const api = `${opts.baseUrl.replace(/\/+$/, '')}/v1/chat`;
+  const headers = { Authorization: `Bearer ${opts.token}` };
   return new DefaultChatTransport<UIMessage>({
-    // 与 makeClient 一致，去掉末尾斜杠再拼路径。
-    api: `${opts.baseUrl.replace(/\/+$/, '')}/v1/chat`,
-    headers: { Authorization: `Bearer ${opts.token}` },
-    body: { sessionID: opts.sessionID },
+    api,
+    headers,
+    prepareSendMessagesRequest: ({ messages }) => ({
+      api,
+      headers,
+      body: {
+        sessionID: opts.sessionID,
+        messages,
+        ...(opts.getRequest?.() ?? {}),
+      },
+    }),
   });
 }
 
-/** useChat 的薄封装：连接参数变化时重建 transport，审批响应后自动补发本轮。 */
-export function useLaneChat({ baseUrl, token, sessionID }: LaneChatOptions) {
+/** useChat 的薄封装：审批响应后自动补发本轮。 */
+export function useLaneChat({ baseUrl, token, sessionID, getRequest }: LaneChatOptions) {
+  const request = useRef(getRequest);
+  request.current = getRequest;
   const transport = useMemo(
-    () => createLaneChatTransport({ baseUrl, token, sessionID }),
+    () =>
+      createLaneChatTransport({
+        baseUrl,
+        token,
+        sessionID,
+        getRequest: () => request.current?.() ?? {},
+      }),
     [baseUrl, token, sessionID]
   );
-  const chat = useChat({
+  return useChat({
     transport,
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
   });
-  return chat;
 }

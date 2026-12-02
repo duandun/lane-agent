@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { makeFileTools } from '../src/tools';
-import { buildAgentTools } from '../src/agent';
+import { MockLanguageModelV4 } from 'ai/test';
+import type { LanguageModel } from 'ai';
+import { makeFileTools, type KernelTool } from '../src/tools';
+import { buildAgentTools, runChat, SYSTEM } from '../src/agent';
 
 describe('makeFileTools', () => {
   it('read/write/grep/glob 拒绝越界路径与绝对路径', async () => {
@@ -74,5 +76,131 @@ describe('buildAgentTools', () => {
     expect(tools.write).toBeDefined();
     // 审批由 agent 的 toolApproval 配置，工具本身不再带权限闭包。
     expect((tools.write as { execute: unknown }).execute).toBeTypeOf('function');
+  });
+
+  it('把 toolCallId / abortSignal 透传给内核工具', async () => {
+    let seen: unknown;
+    const fake: KernelTool = {
+      name: 'fake',
+      description: '测试',
+      schema: (await import('zod')).z.object({}),
+      requiresPermission: false,
+      execute: async (_input, ctx) => {
+        seen = ctx;
+        return { ok: true };
+      },
+    };
+    const tools = buildAgentTools({ fake });
+    const signal = new AbortController().signal;
+    await (tools as any).fake.execute({}, { toolCallId: 'c1', abortSignal: signal });
+    expect(seen).toEqual({ toolCallId: 'c1', abortSignal: signal });
+  });
+});
+
+describe('runChat step 元数据', () => {
+  const usage = () => ({ inputTokens: { total: 2 }, outputTokens: { total: 3 } });
+  const json = (message: string, id = 't1') => ({
+    type: 'text-delta',
+    id,
+    delta: JSON.stringify({ message, filesChanged: [], nextSteps: [] }),
+  });
+
+  it('收集两步、firstToken、instructions，并流式下发 metadata', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-steps-'));
+    await writeFile(join(root, 'a.txt'), 'hello');
+    let prompt = '';
+    let call = 0;
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async (params) => {
+        prompt = JSON.stringify(params.prompt);
+        const step = call++;
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              if (step === 0) {
+                c.enqueue({
+                  type: 'tool-call',
+                  toolCallId: 'c1',
+                  toolName: 'read',
+                  input: JSON.stringify({ path: 'a.txt' }),
+                });
+                c.enqueue({
+                  type: 'finish',
+                  finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+                  usage: usage(),
+                });
+              } else {
+                c.enqueue({ type: 'text-start', id: 't1' });
+                c.enqueue({ type: 'text-delta', id: 't1', delta: json('完成').delta });
+                c.enqueue({ type: 'text-end', id: 't1' });
+                c.enqueue({
+                  type: 'finish',
+                  finishReason: { unified: 'stop', raw: 'stop' },
+                  usage: usage(),
+                });
+              }
+              c.close();
+            },
+          }),
+        } as any;
+      },
+    });
+
+    const run = await runChat({
+      sessionID: 's1',
+      model: model as unknown as LanguageModel,
+      modelRef: { providerID: 'p', id: 'm' },
+      modelInfo: {
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 1, output: 2 },
+      },
+      root,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
+      instructions: ['身份指令', '角色指令', '技能正文'],
+      agentID: 'build',
+      context: ['system', 'identity', 'agent:build', 'skill:demo'],
+    });
+
+    const chunks: any[] = [];
+    for await (const chunk of run.stream) chunks.push(chunk);
+    const messages = await run.messages;
+    const assistant = messages!.find((message) => message.role === 'assistant')!;
+    const meta = assistant.metadata as any;
+
+    expect(meta.steps).toHaveLength(2);
+    expect(meta.steps[0]).toMatchObject({
+      index: 0,
+      finish: 'tool-calls',
+      tokens: { input: 2, output: 3, total: 5 },
+    });
+    expect(meta.steps[0].started).toBeTypeOf('number');
+    expect(meta.steps[0].ended).toBeTypeOf('number');
+    expect(meta.steps[0].firstToken).toBeUndefined();
+    expect(meta.steps[1].firstToken).toBeTypeOf('number');
+    expect(meta.steps[0].cost).toBeCloseTo((2 / 1e6) * 1 + (3 / 1e6) * 2);
+    expect(meta.model).toEqual({ providerID: 'p', id: 'm' });
+    expect(meta.agent).toBe('build');
+    expect(meta.context).toEqual(['system', 'identity', 'agent:build', 'skill:demo']);
+    expect(meta.created).toBeTypeOf('number');
+
+    expect(
+      chunks.some(
+        (chunk) =>
+          (chunk.type === 'start' || chunk.type === 'finish') &&
+          Array.isArray(chunk.messageMetadata?.steps)
+      )
+    ).toBe(true);
+    expect(prompt).toContain(SYSTEM);
+    // DeepSeek 的 json_object 模式要求 prompt 里出现 json，否则 400。
+    expect(SYSTEM.toLowerCase()).toContain('json');
+    expect(prompt).toContain('身份指令');
+    expect(prompt).toContain('角色指令');
+    expect(prompt).toContain('技能正文');
   });
 });

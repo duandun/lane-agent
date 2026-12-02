@@ -1,23 +1,23 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ipcMain } from 'electron';
-import { embeddedDataDir } from '../service.js';
+import { laneDataDir } from '../service.js';
 
 const MAX_BYTES = 1024 * 1024;
 const IDENTITY_FILE = 'lane-identity.md';
 
-// 与 embedded-host 传给服务端的 config.file 是同一个文件。
+// 与 embedded-host 传给服务端的 configPath 是同一个文件。
 function configPath(): string {
-  return join(embeddedDataDir(), 'opencode.json');
+  return join(laneDataDir(), 'lane.json');
 }
 
 function identityPath(): string {
-  return join(embeddedDataDir(), IDENTITY_FILE);
+  return join(laneDataDir(), IDENTITY_FILE);
 }
 
 /**
- * app 级 opencode 配置（自定义模型、身份指令）：存在应用数据目录，跨项目生效，
- * 不写进用户的项目目录。服务端监听这个文件，改完自动热加载。
+ * app 级 lane 配置（自定义模型、身份指令）：存在应用数据目录，跨项目生效，
+ * 不写进用户的项目目录。服务端每次请求重新读配置，改完自动生效。
  */
 export function registerConfigIpc() {
   ipcMain.handle('config:read', async () => {

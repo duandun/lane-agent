@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import type { LaneMessage } from '@lane/lane-protocol';
+import {
+  blocksFromUIMessages,
+  formsFromUIMessages,
+  stepsFromUIMessages,
+  toSessionMessageInfo,
+} from '@core/lib/laneBlocks';
+
+const user = (): LaneMessage => ({
+  id: 'u1',
+  role: 'user',
+  metadata: { created: 1, skills: [{ id: 'demo', name: '演示' }] },
+  parts: [{ type: 'text', text: '你好' }],
+});
+
+const assistant = (): LaneMessage => ({
+  id: 'a1',
+  role: 'assistant',
+  metadata: {
+    created: 2,
+    model: { providerID: 'p', id: 'm' },
+    agent: 'build',
+    steps: [
+      {
+        index: 0,
+        started: 10,
+        ended: 20,
+        firstToken: 12,
+        finish: 'stop',
+        tokens: { input: 3, output: 4, total: 7 },
+        cost: 0.1,
+      },
+    ],
+  },
+  parts: [
+    { type: 'reasoning', text: '想' },
+    { type: 'text', text: '答' },
+    {
+      type: 'tool-write',
+      toolCallId: 'c1',
+      state: 'output-available',
+      input: { path: 'a.txt' },
+      output: { path: 'a.txt' },
+    } as any,
+  ],
+});
+
+describe('blocksFromUIMessages', () => {
+  it('投影 user/assistant 并保留技能标记', () => {
+    const blocks = blocksFromUIMessages([user(), assistant()]);
+    expect(blocks[0]).toMatchObject({ kind: 'user', text: '你好', skills: [{ id: 'demo' }] });
+    expect(blocks.map((block) => block.kind)).toEqual(['user', 'reasoning', 'text', 'tool']);
+    expect(blocks[3]).toMatchObject({ kind: 'tool', name: 'write', status: 'ok' });
+  });
+
+  it('question 与 compression 不生成气泡/表单在待回答时出现', () => {
+    const question: LaneMessage = {
+      id: 'q1',
+      role: 'assistant',
+      metadata: { created: 3 },
+      parts: [
+        {
+          type: 'tool-question',
+          toolCallId: 'f1',
+          state: 'input-available',
+          input: { questions: [{ question: '选？', options: [{ label: 'A' }] }] },
+        } as any,
+      ],
+    };
+    expect(blocksFromUIMessages([question])).toEqual([]);
+    const forms = formsFromUIMessages([question]);
+    expect(forms[0]).toMatchObject({ id: 'f1', fields: [{ key: 'q0', type: 'string' }] });
+
+    const answered: LaneMessage = {
+      ...question,
+      parts: [
+        {
+          type: 'tool-question',
+          toolCallId: 'f1',
+          state: 'output-available',
+          input: question.parts[0],
+          output: { answers: [['A']] },
+        } as any,
+      ],
+    };
+    expect(formsFromUIMessages([answered])).toEqual([]);
+
+    const compaction: LaneMessage = {
+      id: 'c1',
+      role: 'system',
+      metadata: { created: 4, kind: 'compaction', compaction: { reason: 'auto', before: 1, after: 1 } },
+      parts: [{ type: 'text', text: '摘要' }],
+    };
+    expect(blocksFromUIMessages([compaction])).toEqual([]);
+  });
+});
+
+describe('stepsFromUIMessages / toSessionMessageInfo', () => {
+  it('step 汇总与轨迹适配使用 metadata', () => {
+    const steps = stepsFromUIMessages([assistant()]);
+    expect(steps.a1).toMatchObject({
+      messageID: 'a1',
+      agent: 'build',
+      model: 'p/m',
+      started: 10,
+      firstToken: 12,
+      ended: 20,
+      finish: 'stop',
+      tokens: { input: 3, output: 4, total: 7 },
+      cost: 0.1,
+    });
+
+    const info = toSessionMessageInfo(assistant());
+    expect(info).toMatchObject({
+      type: 'assistant',
+      time: { created: 2, completed: 20 },
+      agent: 'build',
+      model: { providerID: 'p', id: 'm' },
+    });
+    expect(info.content?.map((part) => part.type)).toEqual(['reasoning', 'text', 'tool']);
+  });
+});

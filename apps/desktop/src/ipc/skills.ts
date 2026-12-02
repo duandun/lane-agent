@@ -1,4 +1,4 @@
-import { access, lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ipcMain } from 'electron';
@@ -19,7 +19,19 @@ type SaveResult =
   | { ok: false; reason: 'invalid' | 'managed' | 'exists' | 'symlink'; message?: string };
 
 function skillsRoot(): string {
-  return join(homedir(), '.config', 'opencode', 'skills');
+  return join(homedir(), '.agents', 'skills');
+}
+
+/** skills CLI 管理的技能登记在 .skill-lock.json，不能被保存覆盖。 */
+async function lockedSkills(root: string): Promise<Set<string>> {
+  try {
+    const parsed = JSON.parse(await readFile(join(root, '.skill-lock.json'), 'utf8')) as {
+      skills?: Record<string, unknown>;
+    };
+    return new Set(Object.keys(parsed.skills ?? {}));
+  } catch {
+    return new Set();
+  }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -66,6 +78,9 @@ export function registerSkillsIpc() {
 
     const root = skillsRoot();
     await mkdir(root, { recursive: true });
+    if ((await lockedSkills(root)).has(name)) {
+      return { ok: false, reason: 'managed', message: '该 skill 由 skills CLI 管理，不能覆盖' };
+    }
     // resolveWithin 需要 realpath 后的基址（调用方 fs.ts 也是先 rootPath）。
     const base = await realpath(root);
 
