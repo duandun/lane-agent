@@ -196,7 +196,8 @@ describe('runChat step 元数据', () => {
           Array.isArray(chunk.messageMetadata?.steps)
       )
     ).toBe(true);
-    expect(prompt).toContain(SYSTEM);
+    // prompt 是 JSON.stringify 后的字符串，SYSTEM 里的引号会被转义。
+    expect(prompt).toContain(JSON.stringify(SYSTEM).slice(1, -1));
     // DeepSeek 的 json_object 模式要求 prompt 里出现 json，否则 400。
     expect(SYSTEM.toLowerCase()).toContain('json');
     expect(prompt).toContain('身份指令');
