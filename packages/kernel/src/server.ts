@@ -6,7 +6,7 @@ import { createUIMessageStreamResponse, generateText, safeValidateUIMessages } f
 import type { LanguageModel } from 'ai';
 import type { LaneErrorBody, LaneFormAnswer, LaneMessage, SessionInfo } from '@lane/lane-protocol';
 import { LaneFormAnswerSchema } from '@lane/lane-protocol';
-import { INTERNAL_FAILURE, runChat, UPSTREAM_FAILURE, type ChatRun } from './agent';
+import { INTERNAL_FAILURE, outputBudget, runChat, UPSTREAM_FAILURE, type ChatRun } from './agent';
 import { listAgents, resolveAgent } from './agents';
 import { requireToken } from './auth';
 import { loadLaneConfig, readInstructions } from './config';
@@ -306,6 +306,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         model,
         prompt,
         ...(system ? { system } : {}),
+        maxOutputTokens: outputBudget(entry.info.limit),
         abortSignal: AbortSignal.timeout(60_000),
       });
       res.json({ text: result.text });
@@ -490,7 +491,14 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       const summarize =
         opts.summarize ??
         (async ({ model: languageModel, prompt, signal }) =>
-          (await generateText({ model: languageModel, prompt, abortSignal: signal })).text);
+          (
+            await generateText({
+              model: languageModel,
+              prompt,
+              maxOutputTokens: outputBudget(entry.info.limit),
+              abortSignal: signal,
+            })
+          ).text);
       const compact = async (
         messages: LaneMessage[],
         reason: 'auto' | 'overflow'

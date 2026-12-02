@@ -63,7 +63,7 @@ const toolCall = (toolName: string, input: unknown, id = 'c1') => ({
 const jsonReply = (message: string, id = 't1') => ({
   type: 'text-delta',
   id,
-  delta: JSON.stringify({ message, filesChanged: [], nextSteps: [] }),
+  delta: message,
 });
 
 const chat = async (baseUrl: string, token: string, sessionId: string, messages: unknown[]) => {

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import {
   APICallError,
   convertToModelMessages,
-  Output,
   pruneMessages,
   RetryError,
   stepCountIs,
@@ -33,12 +32,7 @@ import { makeQuestionTool, type AskForm } from './forms';
 import { makeFileTools, type KernelTool } from './tools';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
-export const SYSTEM =
-  '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。' +
-  '最终回复必须是一个 JSON 对象，可用字段：message（给用户看的正文）、' +
-  'filesChanged（改动过的文件路径数组）、nextSteps（可选的后续步骤数组）。' +
-  '示例：{"message":"已修改","filesChanged":["src/a.ts"],"nextSteps":[]}。' +
-  '不要用 Markdown 代码块包裹 JSON。';
+export const SYSTEM = '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。';
 
 // 失败体只回传脱敏文案，绝不带原始错误文本或堆栈。
 export const UPSTREAM_FAILURE: LaneErrorBody = {
@@ -62,6 +56,11 @@ function classifyFailure(error: unknown): LaneErrorBody {
   }
   if (RetryError.isInstance(error)) return classifyFailure(error.lastError);
   return INTERNAL_FAILURE;
+}
+
+/** 输出上限：部分 OpenAI 兼容网关不传 max_tokens 时只给 1–2 个 token，必须显式设置。 */
+export function outputBudget(limit: LaneModelInfo['limit']): number {
+  return Math.max(1024, Math.min(limit.output || 8192, 8192));
 }
 
 /** 最终回复的结构化对象：正文 + 改动文件 + 后续步骤。 */
@@ -98,81 +97,35 @@ function approvalConfig(tools: Record<string, KernelTool>): Record<string, 'user
   return approval;
 }
 
-/** 结构化输出下 result.stream 的 text part 是 JSON 片段，过滤后改从 partialOutputStream.message 做后缀差分。 */
+/** 透传模型流，并在每步第一个 text/reasoning delta 时记录 firstToken。 */
 function mergeTextStream(
   result: {
     stream: AsyncIterable<TextStreamPart<ToolSet>> & ReadableStream<TextStreamPart<ToolSet>>;
-    partialOutputStream: AsyncIterable<{ message?: unknown }>;
-    output: PromiseLike<AgentOutputType | undefined>;
   },
   onDelta: (step: number) => void,
   onStreamError: (error: unknown) => void
 ): ReadableStream<TextStreamPart<ToolSet>> {
-  const textId = randomUUID();
-  let text = '';
-  let started = false;
   let step = -1;
-  let sawFirstToken = false;
-  const publish = (
-    controller: ReadableStreamDefaultController<TextStreamPart<ToolSet>>,
-    msg: string
-  ): void => {
-    if (!started && msg.length > 0) {
-      started = true;
-      controller.enqueue({ type: 'text-start', id: textId });
-    }
-    if (msg.length > text.length) {
-      controller.enqueue({ type: 'text-delta', id: textId, text: msg.slice(text.length) });
-      text = msg;
-    }
-  };
-
+  let sawToken = false;
   return new ReadableStream<TextStreamPart<ToolSet>>({
     async start(controller) {
-      const partialLoop = (async () => {
-        try {
-          for await (const partial of result.partialOutputStream) {
-            publish(controller, typeof partial?.message === 'string' ? partial.message : '');
-          }
-          const out = await Promise.resolve(result.output).catch(() => undefined);
-          if (out) publish(controller, out.message);
-          if (started) controller.enqueue({ type: 'text-end', id: textId });
-        } catch {
-          // partialOutputStream 出错随 result.stream 的 error/finish 一起收尾
-        }
-      })();
-
       try {
         for await (const part of result.stream) {
           if (part.type === 'error') onStreamError(part.error);
           if (part.type === 'start-step') {
             step += 1;
-            sawFirstToken = false;
+            sawToken = false;
           }
-          if (part.type === 'text-delta' || part.type === 'reasoning-delta') {
-            if (!sawFirstToken) {
-              sawFirstToken = true;
-              onDelta(step);
-            }
+          if ((part.type === 'text-delta' || part.type === 'reasoning-delta') && !sawToken) {
+            sawToken = true;
+            onDelta(step);
           }
-          if (
-            part.type === 'text-start' ||
-            part.type === 'text-delta' ||
-            part.type === 'text-end'
-          ) {
-            continue; // JSON 片段，不发
-          }
-          if (part.type === 'finish') await partialLoop; // text-end 必须先于 finish
           controller.enqueue(part);
         }
-      } catch (err) {
-        controller.error(err);
-        return;
-      }
-      try {
         controller.close();
-      } catch {
-        // 已关闭
+      } catch (error) {
+        onStreamError(error);
+        controller.error(error);
       }
     },
   });
@@ -247,7 +200,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     tools,
     stopWhen: stepCountIs(8),
     maxRetries: 0,
-    output: Output.object({ schema: AgentOutput }),
+    maxOutputTokens: outputBudget(input.modelInfo.limit),
     toolApproval: approvalConfig(fileTools),
     prepareStep: ({ messages }) => {
       if (JSON.stringify(messages).length / 2 <= budget) return undefined;
@@ -318,9 +271,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     },
     onError: () => '模型调用失败',
     onEnd: async ({ messages, responseMessage, outcome, isAborted, isCancelled }) => {
-      const output = await Promise.resolve(result.output).catch(() => undefined);
       const next: LaneMessageMetadata = metadata();
-      if (output) next.output = output;
       if (outcome.status === 'failed') next.error = classifyFailure(outcome.error);
       responseMessage.metadata = { ...(responseMessage.metadata ?? next), ...next };
       resolveMessages(
