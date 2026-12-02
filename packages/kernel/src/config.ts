@@ -36,6 +36,8 @@ export type LaneConfig = {
   instructions?: string[];
   model?: string;
   default_agent?: string;
+  /** Exa 搜索的 API key；不配时官方 DeepSeek 模型走 DeepSeek Search API，其余走 Exa 免注册层。 */
+  exaApiKey?: string;
 };
 
 export type LoadedConfig = { config: LaneConfig; instructionPaths: string[] };
@@ -108,6 +110,7 @@ export function loadLaneConfig(input: { globalPath: string; location: string }):
     config.providers = mergeProviders(config.providers, layer.config.providers);
     config.agents = mergeAgents(config.agents, layer.config.agents);
     if (layer.config.model !== undefined) config.model = layer.config.model;
+    if (layer.config.exaApiKey !== undefined) config.exaApiKey = layer.config.exaApiKey;
     if (layer.config.default_agent !== undefined) {
       config.default_agent = layer.config.default_agent;
     }

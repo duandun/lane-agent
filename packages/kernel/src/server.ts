@@ -6,7 +6,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { createUIMessageStreamResponse, safeValidateUIMessages } from 'ai';
 import type { LaneErrorBody, LaneFormAnswer, LaneMessage, SessionInfo } from '@lane/lane-protocol';
 import { LaneFormAnswerSchema } from '@lane/lane-protocol';
-import { generateTextFor, startChat, type Summarizer } from './agent';
+import { generateTextFor, startChat, streamGenerateFor, type Summarizer } from './agent';
 import { listAgents } from './agents';
 import { requireToken } from './auth';
 import { loadLaneConfig } from './config';
@@ -270,12 +270,43 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       }
       const agentID =
         typeof req.body?.agent === 'string' && req.body.agent ? req.body.agent : undefined;
+      const skill = typeof req.body?.skill === 'string' ? req.body.skill : undefined;
+
+      // 流式生成给 useCompletion 用；非流式保持原 JSON 返回。
+      if (req.body?.stream === true) {
+        const abort = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) abort.abort();
+        });
+        const streamed = await streamGenerateFor({
+          config,
+          modelRef: req.body?.model,
+          agentID,
+          prompt,
+          system: req.body?.system,
+          skill,
+          modelFactory: opts.modelFactory,
+          abortSignal: abort.signal,
+        });
+        if (!streamed.ok) {
+          const { status, code, message, retryable } = streamed.failure;
+          return fail(res, status, code, message, retryable);
+        }
+        const response = createUIMessageStreamResponse({ stream: streamed.stream });
+        for (const [k, v] of response.headers) res.setHeader(k, v);
+        res.status(response.status);
+        if (response.body) Readable.fromWeb(response.body as any).pipe(res);
+        else res.end();
+        return;
+      }
+
       const result = await generateTextFor({
         config,
         modelRef: req.body?.model,
         agentID,
         prompt,
         system: req.body?.system,
+        skill,
         modelFactory: opts.modelFactory,
       });
       if (!result.ok) {

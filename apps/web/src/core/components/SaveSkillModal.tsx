@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App as AntdApp, Button, Flex, Input, Modal, Spin, Typography } from 'antd';
+import { Alert, App as AntdApp, Button, Flex, Input, Modal, Typography } from 'antd';
 import { styled } from 'styled-components';
 import { appBridge, type SaveSkillResult } from '../lib/bridge';
 import type { Block } from '../lib/blocks';
-import type { Client } from '../lib/client';
+import type { Conn } from '../lib/client';
 import { errorText } from '../lib/error';
-import { draftSkill, parseSkill, skillPrompt } from '../lib/skillDraft';
+import { useLaneCompletion } from '../hooks/useLaneChat';
+import { draftSkill, parseSkill, streamedSkillName, transcript } from '../lib/skillDraft';
 import type { SavedModel } from '../lib/store';
 import Field from './Field';
 
@@ -41,7 +42,7 @@ const GradientButton = styled(Button)`
 export default function SaveSkillModal({
   open,
   blocks,
-  client,
+  conn,
   location,
   model,
   onClose,
@@ -49,7 +50,7 @@ export default function SaveSkillModal({
 }: {
   open: boolean;
   blocks: Block[];
-  client?: Client;
+  conn?: Conn;
   location?: string;
   model?: SavedModel | null;
   onClose: () => void;
@@ -62,18 +63,66 @@ export default function SaveSkillModal({
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [rewriting, setRewriting] = useState(false);
   // 打开时快照 blocks，流式输出继续追加也不能覆盖用户已经改过的草稿。
   const blocksRef = useRef(blocks);
   const binRef = useRef<string | undefined>(undefined);
   const touchedRef = useRef(false);
-  const rewriteAbort = useRef<AbortController | null>(null);
 
-  // 弹窗关闭（或组件卸载）时打断还在跑的 AI 重写。
+  // 流式重写：流式文本直接写进 SKILL.md 栏目，结束后再解析成表单字段。
+  const {
+    completion: preview,
+    complete,
+    stop,
+    isLoading: rewriting,
+    setCompletion,
+  } = useLaneCompletion({
+    baseUrl: conn?.baseUrl,
+    token: conn?.token,
+    location,
+    getRequest: () => ({
+      ...(model ? { model: { providerID: model.providerID, id: model.id } } : {}),
+      skill: 'create-skill',
+    }),
+    onFinish: (_prompt, text) => applyRewrite(text),
+    onError: (cause) => {
+      setCompletion('');
+      setError(errorText(cause));
+    },
+  });
+
+  function applyRewrite(text: string) {
+    const parsed = parseSkill(text);
+    if (!parsed) {
+      // 解析失败也把原文留在 SKILL.md 栏目里，用户可以继续手动改。
+      setBody(text.trim());
+      setCompletion('');
+      setError('模型返回的内容不是 SKILL.md，已放进 SKILL.md 栏目，请手动修改');
+      return;
+    }
+    if (parsed.name) setName(parsed.name);
+    if (parsed.description) setDescription(parsed.description);
+    setBody(parsed.body);
+    setWarnings([]);
+    setError(null);
+    touchedRef.current = true;
+    setCompletion('');
+    message.success('已用 AI 重写草稿');
+  }
+
+  // 流式输出里一旦出现 name:，名称栏就实时跟着变。
   useEffect(() => {
-    if (!open) rewriteAbort.current?.abort();
-  }, [open]);
-  useEffect(() => () => rewriteAbort.current?.abort(), []);
+    if (!rewriting) return;
+    const streamed = streamedSkillName(preview);
+    if (streamed) setName(streamed);
+  }, [preview, rewriting]);
+
+  // 弹窗关闭（或组件卸载）时打断还在跑的 AI 重写，并清掉流式预览。
+  useEffect(() => {
+    if (open) return;
+    stop();
+    setCompletion('');
+  }, [open, stop, setCompletion]);
+  useEffect(() => () => stop(), [stop]);
 
   useEffect(() => {
     blocksRef.current = blocks;
@@ -83,6 +132,7 @@ export default function SaveSkillModal({
     if (!open) return;
     let cancelled = false;
     touchedRef.current = false;
+    setCompletion('');
     const base = draftSkill(blocksRef.current);
     setName(base.name);
     setDescription(base.description);
@@ -110,37 +160,11 @@ export default function SaveSkillModal({
   }, [open]);
 
   // 让当前模型看完整对话重写草稿；失败时保留手动可编辑的规则草稿。
-  async function rewrite() {
-    if (!client) return;
-    rewriteAbort.current?.abort();
-    const controller = new AbortController();
-    rewriteAbort.current = controller;
-    setRewriting(true);
+  function rewrite() {
+    if (!conn) return;
+    stop();
     setError(null);
-    try {
-      const base = draftSkill(blocksRef.current, { bin: binRef.current });
-      const result = await client.generate.text({
-        location,
-        prompt: skillPrompt(blocksRef.current, { bin: binRef.current, draft: base }),
-        model: model ? { providerID: model.providerID, id: model.id } : undefined,
-      });
-      const parsed = parseSkill(result.text);
-      if (!parsed) throw new Error('模型返回的内容不是 SKILL.md，请重试或手动编辑');
-      if (parsed.name) setName(parsed.name);
-      if (parsed.description) setDescription(parsed.description);
-      setBody(parsed.body);
-      setWarnings([]);
-      touchedRef.current = true;
-      message.success('已用 AI 重写草稿');
-    } catch (cause) {
-      // 弹窗关闭导致的打断不算错误。
-      if (!controller.signal.aborted) setError(errorText(cause));
-    } finally {
-      if (rewriteAbort.current === controller) {
-        rewriteAbort.current = null;
-        setRewriting(false);
-      }
-    }
+    complete(transcript(blocksRef.current));
   }
 
   async function save(overwrite = false) {
@@ -195,61 +219,68 @@ export default function SaveSkillModal({
       onOk={() => void save()}
       mask={{ closable: false }}
     >
-      <Spin spinning={rewriting}>
-        <Flex vertical gap={12}>
-          <Flex justify="space-between" align="center" gap={12}>
-            <Typography.Text type="secondary" className="text-xs!">
-              把本轮操作写成可复用的 skill；保存后刷新技能列表即可使用。
-            </Typography.Text>
-            <GradientButton
-              size="small"
-              type="primary"
-              loading={rewriting}
-              disabled={!client}
-              onClick={() => rewrite()}
-            >
-              用 AI 重写
-            </GradientButton>
-          </Flex>
+      <Flex vertical gap={12}>
+        <Flex justify="space-between" align="center" gap={12}>
+          <Typography.Text type="secondary" className="text-xs!">
+            把本轮操作写成可复用的 skill；保存后刷新技能列表即可使用。
+          </Typography.Text>
+          <GradientButton
+            size="small"
+            type="primary"
+            loading={rewriting}
+            disabled={!conn}
+            onClick={() => rewrite()}
+          >
+            用 AI 重写
+          </GradientButton>
+        </Flex>
 
-          {warnings.length > 0 && (
-            <Alert
-              type="warning"
-              showIcon
-              title="草稿里有需要确认的地方"
-              description={
-                <ul className="m-0 pl-4">
-                  {warnings.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              }
-            />
-          )}
-          {error && <Alert type="error" showIcon title={error} />}
+        {warnings.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            title="草稿里有需要确认的地方"
+            description={
+              <ul className="m-0 pl-4">
+                {warnings.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            }
+          />
+        )}
+        {error && <Alert type="error" showIcon title={error} />}
 
-          <Field label="名称（kebab-case）">
+        <Field label="名称（kebab-case）">
+          <div className={rewriting ? 'rainbow-border' : undefined}>
             <Input
               value={name}
+              readOnly={rewriting}
               onChange={(event) => {
                 touchedRef.current = true;
                 setName(event.target.value);
               }}
             />
-          </Field>
-          <Field label="描述（决定 agent 何时加载它）">
+          </div>
+        </Field>
+        <Field label="描述（决定 agent 何时加载它）">
+          <div className={rewriting ? 'rainbow-border' : undefined}>
             <Input.TextArea
               value={description}
+              readOnly={rewriting}
               onChange={(event) => {
                 touchedRef.current = true;
                 setDescription(event.target.value);
               }}
               autoSize={{ minRows: 2, maxRows: 4 }}
             />
-          </Field>
-          <Field label="SKILL.md 正文">
+          </div>
+        </Field>
+        <Field label="SKILL.md">
+          <div className={rewriting ? 'rainbow-border' : undefined}>
             <Input.TextArea
-              value={body}
+              value={rewriting ? preview : body}
+              readOnly={rewriting}
               onChange={(event) => {
                 touchedRef.current = true;
                 setBody(event.target.value);
@@ -257,9 +288,9 @@ export default function SaveSkillModal({
               rows={16}
               className="font-mono text-xs!"
             />
-          </Field>
-        </Flex>
-      </Spin>
+          </div>
+        </Field>
+      </Flex>
     </Modal>
   );
 }

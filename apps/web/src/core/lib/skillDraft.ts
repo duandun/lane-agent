@@ -299,7 +299,7 @@ export function draftSkill(
 const PROMPT_LIMIT = 24_000;
 
 /** 喂给模型的对话片段：当前轮次的用户、助手、思考和所有工具命令。 */
-function transcript(blocks: Block[]): string {
+export function transcript(blocks: Block[]): string {
   const lines: string[] = [];
   for (const block of lastTurn(blocks)) {
     if (block.kind === 'user') lines.push(`用户：${clip(block.text.trim(), 1500)}`);
@@ -316,31 +316,13 @@ function transcript(blocks: Block[]): string {
   return clip(lines.filter(Boolean).join('\n'), PROMPT_LIMIT);
 }
 
-/** 让当前模型按 music-play 的写法重写草稿。 */
-export function skillPrompt(
-  blocks: Block[],
-  opts: { bin?: string; draft?: SkillDraft } = {}
-): string {
-  const bin = opts.bin ?? 'agent-desktop';
-  const draft = opts.draft ?? draftSkill(blocks, { bin });
-  return [
-    '把下面这一轮的操作整理成一个可复用的 SKILL.md。',
-    '',
-    '要求：',
-    `- agent-desktop 命令统一用绝对路径 \`${bin}\`，元素用 \`find --app/--role/--name\` 定位，ref 写 \`<ref>\` 占位；其他命令保留原文。`,
-    '- 只输出文件内容：YAML frontmatter（name 用 kebab-case，description 一句话写清做什么和触发词）加正文；不要用代码块包住整个文件，不要解释。',
-    '- 正文按顺序写：# 标题、使用场景、## 执行循环、## 已验证的完整序列、## 输入参数、## 反模式。',
-    '- 从对话和失败输出里提炼真实踩过的坑写进「反模式」；没发生过的不要编造，不确定的地方标「待确认」。',
-    '- 中文书写，命令和界面元素名保持原文。',
-    '',
-    '<对话记录>',
-    transcript(blocks),
-    '</对话记录>',
-    '',
-    '<参考草稿>',
-    draft.body,
-    '</参考草稿>',
-  ].join('\n');
+/** 流式生成时从半成品 frontmatter 里取 name，供表单实时回填。 */
+export function streamedSkillName(text: string): string | undefined {
+  const value = /(?:^|\n)name:\s*([^\n]+)/
+    .exec(text)?.[1]
+    ?.trim()
+    .replace(/^["']|["']$/g, '');
+  return value || undefined;
 }
 
 /** 解析模型返回的 SKILL.md；没有 frontmatter 或正文时返回 null。 */
@@ -349,20 +331,22 @@ export function parseSkill(
 ): { name?: string; description?: string; body: string } | null {
   const content = text
     .trim()
-    .replace(/^```(?:markdown|md)?\s*\n/, '')
+    .replace(/^```(?:markdown|md|yaml)?\s*\n/, '')
     .replace(/\n```$/, '')
     .trim();
   const lines = content.split('\n');
-  if (lines[0]?.trim() !== '---') return null;
-  const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
+  // 模型可能先寒暄一句，frontmatter 不一定在第一行。
+  const start = lines.findIndex((line) => line.trim() === '---');
+  if (start < 0) return null;
+  const end = lines.findIndex((line, index) => index > start && line.trim() === '---');
   if (end < 0) return null;
-  const body = lines
-    .slice(end + 1)
-    .join('\n')
-    .trim();
+  const bodyLines = lines.slice(end + 1);
+  // frontmatter 被 ```yaml 包住时，正文前会多一行收尾 fence。
+  if (bodyLines[0]?.trim() === '```') bodyLines.shift();
+  const body = bodyLines.join('\n').trim();
   if (!body) return null;
   const field = (key: string): string | undefined => {
-    const line = lines.slice(1, end).find((item) => item.startsWith(`${key}:`));
+    const line = lines.slice(start + 1, end).find((item) => item.startsWith(`${key}:`));
     if (!line) return undefined;
     const value = line.slice(key.length + 1).trim();
     // 多行块（| / >）不是单值，留给原描述，避免把符号本身写进 skill。

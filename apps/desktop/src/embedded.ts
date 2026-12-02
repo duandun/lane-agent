@@ -22,7 +22,11 @@ export async function startEmbeddedService(
   if (starting) return starting;
 
   starting = (async () => {
-    const proc = utilityProcess.fork(HOST, [], { stdio: 'pipe' });
+    const dev = process.argv.includes('--dev');
+    const proc = utilityProcess.fork(HOST, [], {
+      stdio: 'pipe',
+      ...(dev ? { execArgv: ['--inspect=9230'] } : {}),
+    });
     child = proc;
     proc.stdout?.on('data', (chunk) => console.log('[embedded]', String(chunk).trim()));
     proc.stderr?.on('data', (chunk) => console.error('[embedded]', String(chunk).trim()));
@@ -40,18 +44,21 @@ export async function startEmbeddedService(
       }, 30_000);
       const settle = () => clearTimeout(timer);
 
-      proc.on('message', (message: { type?: string; url?: string; token?: string; message?: string }) => {
-        if (message?.type === 'ready' && message.url && message.token) {
-          settle();
-          resolve({ url: message.url, token: message.token });
-          return;
+      proc.on(
+        'message',
+        (message: { type?: string; url?: string; token?: string; message?: string }) => {
+          if (message?.type === 'ready' && message.url && message.token) {
+            settle();
+            resolve({ url: message.url, token: message.token });
+            return;
+          }
+          if (message?.type === 'error') {
+            settle();
+            proc.kill();
+            reject(new Error(message.message ?? '内嵌 Lane 服务启动失败'));
+          }
         }
-        if (message?.type === 'error') {
-          settle();
-          proc.kill();
-          reject(new Error(message.message ?? '内嵌 Lane 服务启动失败'));
-        }
-      });
+      );
       proc.once('exit', (code) => {
         settle();
         reject(new Error(`内嵌 Lane 服务启动失败（code ${code}）`));
