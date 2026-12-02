@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import { createUIMessageStreamResponse, generateText, safeValidateUIMessages } from 'ai';
+import { createUIMessageStreamResponse, safeValidateUIMessages } from 'ai';
 import type { LaneErrorBody, LaneFormAnswer, LaneMessage, SessionInfo } from '@lane/lane-protocol';
 import { LaneFormAnswerSchema } from '@lane/lane-protocol';
 import { generateTextFor, startChat, type Summarizer } from './agent';

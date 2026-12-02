@@ -445,9 +445,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 }
               />
             </Dropdown>
-            <Button type="text" icon={<LogoutOutlined />} onClick={onDisconnect}>
-              断开
-            </Button>
+            {!appBridge && (
+              <Button type="text" icon={<LogoutOutlined />} onClick={onDisconnect}>
+                断开
+              </Button>
+            )}
           </Flex>
         </header>
 

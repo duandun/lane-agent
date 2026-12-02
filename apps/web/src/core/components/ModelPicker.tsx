@@ -15,10 +15,10 @@ import CustomModelModal from './CustomModelModal';
 const CUSTOM_ADD_VALUE = '__custom_add__';
 
 const REASONING_ITEMS = [
-  { key: 'auto' as const, label: '默认推理' },
-  { key: 'low' as const, label: '低推理' },
-  { key: 'medium' as const, label: '中推理' },
-  { key: 'high' as const, label: '高推理' },
+  { key: 'auto' as const, label: 'default' },
+  { key: 'low' as const, label: 'low' },
+  { key: 'medium' as const, label: 'medium' },
+  { key: 'high' as const, label: 'high' },
 ];
 
 type ModelOption = {
@@ -221,13 +221,11 @@ export default function ModelPicker({
           },
         }}
       >
-        <Button size="small" type="text" className="w-[170px]! justify-between max-sm:w-[118px]!">
-          <span className="min-w-0 truncate">
-            {model
-              ? (modelOptions.find((option) => option.value === `${model.providerID}/${model.id}`)
-                  ?.label ?? model.id)
-              : '选择模型'}
-          </span>
+        <Button size="small" type="text">
+          {model
+            ? (modelOptions.find((option) => option.value === `${model.providerID}/${model.id}`)
+                ?.label ?? model.id)
+            : '选择模型'}
           <DownOutlined className="text-[10px]!" />
         </Button>
       </Dropdown>
