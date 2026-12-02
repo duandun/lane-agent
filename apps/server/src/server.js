@@ -57,8 +57,9 @@ function issuePhoneCode() {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const code = String(randomInt(100000, 1000000));
     if (!phoneCodes.has(code)) {
-      phoneCodes.set(code, now + PHONE_CODE_TTL_MS);
-      return code;
+      const expiresAt = now + PHONE_CODE_TTL_MS;
+      phoneCodes.set(code, expiresAt);
+      return { code, expiresAt };
     }
   }
   throw new Error('no free phone code');
@@ -95,7 +96,7 @@ app.post('/api/agent/pair', async (req, res) => {
     return res.status(429).json({ error: '请求过于频繁，请稍后再试' });
   }
   try {
-    const code = issuePhoneCode();
+    const { code, expiresAt } = issuePhoneCode();
     // 桌面端可带局域网候选和一次性 token，让手机优先直连；没有就走中继。
     const lan = Array.isArray(req.body?.lan)
       ? req.body.lan.filter((item) => typeof item === 'string' && /^https?:\/\//.test(item)).slice(0, 5)
@@ -106,7 +107,7 @@ app.post('/api/agent/pair', async (req, res) => {
       url += `&lan=${encodeURIComponent(lan.join(','))}&token=${encodeURIComponent(token)}`;
     }
     const qr = await QRCode.toDataURL(url, { width: 360, margin: 1, errorCorrectionLevel: 'M' });
-    res.json({ code, url, qr });
+    res.json({ code, url, qr, expiresAt });
   } catch (error) {
     console.error('pair failed', error);
     res.status(500).json({ error: '生成连接码失败' });

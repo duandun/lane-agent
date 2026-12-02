@@ -52,7 +52,7 @@ describe('catalog', () => {
         p: provider({
           models: {
             'gpt-4.1': {},
-            custom: { name: '自定义', limit: { context: 1000, output: 100 } },
+            custom: { name: '自定义', limit: { context: 1000, output: 100 }, reasoningEffort: 'high' },
             unknown: {},
           },
         }),
@@ -61,7 +61,7 @@ describe('catalog', () => {
     const byId = new Map(catalog(config).map((entry) => [entry.info.id, entry]));
     expect(byId.get('gpt-4.1')?.info.limit.context).toBe(1_000_000);
     expect(byId.get('custom')).toMatchObject({
-      info: { name: '自定义', limit: { context: 1000, output: 100 } },
+      info: { name: '自定义', limit: { context: 1000, output: 100 }, reasoningEffort: 'high' },
     });
     expect(byId.get('unknown')?.info).toMatchObject({
       name: 'unknown',

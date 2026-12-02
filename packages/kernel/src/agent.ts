@@ -148,6 +148,10 @@ export type RunChatInput = {
   messages: LaneMessage[];
   /** SYSTEM 之后的指令正文，按顺序拼进 instructions。 */
   instructions: string[];
+  /** 配置来源路径，写进 instructions 方便模型知道当前配置在哪。 */
+  configPaths?: string[];
+  /** 技能目录，写进 instructions 方便模型知道技能在哪。 */
+  skillsRoot?: string;
   agentID?: string;
   context?: string[];
   compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
@@ -194,6 +198,19 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     model: input.model,
     instructions: [
       SYSTEM,
+      `当前推理强度：${
+        input.modelInfo.reasoningEffort === 'high'
+          ? '高'
+          : input.modelInfo.reasoningEffort === 'medium'
+            ? '中'
+            : input.modelInfo.reasoningEffort === 'low'
+              ? '低'
+              : '默认'
+      }。`,
+      ...(input.configPaths?.length
+        ? [`配置文件路径：\n${input.configPaths.map((path) => `- ${path}`).join('\n')}`]
+        : []),
+      ...(input.skillsRoot ? [`技能目录：${input.skillsRoot}`] : []),
       ...(summary ? [`## 之前的对话摘要\n${summary}`] : []),
       ...input.instructions,
     ].join('\n\n'),
@@ -218,6 +235,9 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   const result = await agent.stream({
     messages: history,
     abortSignal: input.abortSignal,
+    ...(input.modelInfo.reasoningEffort
+      ? { providerOptions: { openaiCompatible: { reasoningEffort: input.modelInfo.reasoningEffort } } }
+      : {}),
     onStepStart: ({ stepNumber }) => {
       steps[stepNumber] = {
         index: stepNumber,

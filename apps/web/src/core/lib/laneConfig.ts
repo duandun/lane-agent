@@ -91,6 +91,25 @@ export async function saveModelConfig(client: Client, location: string, config: 
   await saveLaneConfig(client, location, config);
 }
 
+/** 修改模型级推理强度；auto 表示删除字段，交给模型默认值。 */
+export function withModelReasoningEffort(
+  config: LaneConfig,
+  providerID: string,
+  modelID: string,
+  effort: 'auto' | 'low' | 'medium' | 'high'
+): void {
+  const providers = { ...((config.providers as Record<string, ProviderConfig> | undefined) ?? {}) };
+  const provider = providers[providerID];
+  if (!provider) return;
+  const models = { ...provider.models };
+  const model = { ...((models[modelID] ?? {}) as Record<string, unknown>) };
+  if (effort === 'auto') delete model.reasoningEffort;
+  else model.reasoningEffort = effort;
+  models[modelID] = model;
+  providers[providerID] = { ...provider, models };
+  config.providers = providers;
+}
+
 /** lane.json 里的 agent 配置，只声明用到的字段。 */
 export type AgentConfig = {
   model?: string | { providerID: string; model: string; variant?: string };
