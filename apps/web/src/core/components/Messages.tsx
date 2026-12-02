@@ -104,7 +104,7 @@ const ROLES = {
       />
     ),
   },
-  system: { placement: 'start' as const },
+  system: { placement: 'start' as const, variant: 'outlined' as const },
 };
 
 const SUGGESTIONS: PromptsItemType[] = [

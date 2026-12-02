@@ -10,9 +10,10 @@ export type LaneMessageMetadata = {
   context?: string[];
   skills?: Array<{ id: string; name: string }>;
   compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
+  stoppedByLimit?: boolean;
   output?: unknown;
   error?: LaneErrorBody;
-  kind?: 'compaction';
+  kind?: 'compaction' | 'notice';
 };
 
 /** 线上与持久化的统一消息类型，采用 AI SDK 的 UIMessage。 */

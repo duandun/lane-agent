@@ -93,6 +93,16 @@ describe('blocksFromUIMessages', () => {
       parts: [{ type: 'text', text: '摘要' }],
     };
     expect(blocksFromUIMessages([compaction])).toEqual([]);
+
+    const notice: LaneMessage = {
+      id: 'n1',
+      role: 'system',
+      metadata: { created: 5, kind: 'notice' },
+      parts: [{ type: 'text', text: '已达到单轮 8 步上限' }],
+    };
+    expect(blocksFromUIMessages([notice])).toEqual([
+      expect.objectContaining({ kind: 'notice', text: '已达到单轮 8 步上限' }),
+    ]);
   });
 });
 

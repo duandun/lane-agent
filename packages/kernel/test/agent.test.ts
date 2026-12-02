@@ -141,6 +141,57 @@ describe('runChat 普通文本回复', () => {
   });
 });
 
+describe('runChat 轮次上限', () => {
+  it('达到 step 上限时追加 system 提示并标记 stoppedByLimit', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-limit-'));
+    await writeFile(join(root, 'a.txt'), 'hi');
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () =>
+        ({
+          stream: new ReadableStream({
+            start(c) {
+              calls += 1;
+              c.enqueue({
+                type: 'tool-call',
+                toolCallId: `c${calls}`,
+                toolName: 'read',
+                input: JSON.stringify({ path: 'a.txt' }),
+              });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+                usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+              });
+              c.close();
+            },
+          }),
+        }) as any,
+    });
+    const run = await runChat({
+      sessionID: 's1',
+      model: model as unknown as LanguageModel,
+      modelRef: { providerID: 'p', id: 'm' },
+      modelInfo: {
+        id: 'm', name: 'M', provider: 'p', capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 }, cost: { input: 0, output: 0 },
+      },
+      root,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
+      instructions: [],
+    });
+    for await (const _chunk of run.stream) {}
+    const messages = await run.messages;
+    const assistant = messages!.find((m) => m.role === 'assistant')!;
+    const notice = messages!.at(-1)!;
+    expect(assistant.metadata?.stoppedByLimit).toBe(true);
+    expect(notice.role).toBe('system');
+    expect((notice.parts[0] as { text: string }).text).toContain('步上限');
+  });
+});
+
 describe('runChat step 元数据', () => {
   const usage = () => ({ inputTokens: { total: 2 }, outputTokens: { total: 3 } });
   const json = (message: string, id = 't1') => ({
