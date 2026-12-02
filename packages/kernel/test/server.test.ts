@@ -128,11 +128,10 @@ const finish = () => ({
   finishReason: { unified: 'stop', raw: 'stop' },
   usage: usage(),
 });
-// 结构化输出下模型的最终回复必须是符合 AgentOutput 的 JSON 文本。
 const jsonReply = (message: string, id = 't1') => ({
   type: 'text-delta',
   id,
-  delta: JSON.stringify({ message, filesChanged: [], nextSteps: [] }),
+  delta: message,
 });
 
 async function createSession(baseUrl: string, token: string): Promise<{ id: string }> {
@@ -462,8 +461,8 @@ describe('/v1/chat 增量文本', () => {
     const { baseUrl, token } = await start(
       mockModel([
         [
-          { type: 'text-delta', id: 't1', delta: '{"message":"你' },
-          { type: 'text-delta', id: 't1', delta: '好","filesChanged":[],"nextSteps":[]}' },
+          { type: 'text-delta', id: 't1', delta: '你' },
+          { type: 'text-delta', id: 't1', delta: '好' },
         ],
       ])
     );
@@ -479,7 +478,7 @@ describe('/v1/chat 增量文本', () => {
     expect(res.body).not.toContain('{"message"');
   });
 
-  it('消息可重建且符合 uiMessageSchema，metadata.output 落库', async () => {
+  it('消息可重建且符合 uiMessageSchema', async () => {
     const { baseUrl, token } = await start(mockModel([[jsonReply('你好')]]));
     const session = await createSession(baseUrl, token);
     const res = await chat(baseUrl, token, session.id, [userMsg('hi')]);
@@ -492,7 +491,6 @@ describe('/v1/chat 增量文本', () => {
     expect(list.some((m) => m.role === 'user')).toBe(true);
     const assistant = list.find((m) => m.role === 'assistant');
     expect(assistant.parts.some((p: any) => p.type === 'text' && p.text === '你好')).toBe(true);
-    expect((assistant.metadata?.output as any)?.message).toBe('你好');
     for (const m of list) expect(uiMessageSchema.safeParse(m).success).toBe(true);
   });
 });
@@ -666,7 +664,9 @@ describe('聊天历史与上下文', () => {
         return {
           stream: new ReadableStream({
             start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
               c.enqueue(jsonReply('好'));
+              c.enqueue({ type: 'text-end', id: 't1' });
               c.enqueue({
                 type: 'finish',
                 finishReason: { unified: 'stop', raw: 'stop' },

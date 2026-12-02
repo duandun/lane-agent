@@ -97,6 +97,50 @@ describe('buildAgentTools', () => {
   });
 });
 
+describe('runChat 普通文本回复', () => {
+  it('模型返回普通文本时不强制 JSON 结构化输出', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-plain-'));
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () =>
+        ({
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
+              c.enqueue({ type: 'text-delta', id: 't1', delta: '你好' });
+              c.enqueue({ type: 'text-end', id: 't1' });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: { inputTokens: { total: 1 }, outputTokens: { total: 2 } },
+              });
+              c.close();
+            },
+          }),
+        }) as any,
+    });
+    const run = await runChat({
+      sessionID: 's1',
+      model: model as unknown as LanguageModel,
+      modelRef: { providerID: 'p', id: 'm' },
+      modelInfo: {
+        id: 'm', name: 'M', provider: 'p', capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 }, cost: { input: 0, output: 0 },
+      },
+      root,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '你好' }] }],
+      instructions: [],
+    });
+    for await (const _chunk of run.stream) {}
+    const messages = await run.messages;
+    const assistant = messages!.find((m) => m.role === 'assistant')!;
+    const text = assistant.parts.find((p) => p.type === 'text') as { text: string };
+    expect(text.text).toBe('你好');
+    expect(assistant.metadata?.output).toBeUndefined();
+  });
+});
+
 describe('runChat step 元数据', () => {
   const usage = () => ({ inputTokens: { total: 2 }, outputTokens: { total: 3 } });
   const json = (message: string, id = 't1') => ({
@@ -109,12 +153,14 @@ describe('runChat step 元数据', () => {
     const root = await mkdtemp(join(tmpdir(), 'lane-steps-'));
     await writeFile(join(root, 'a.txt'), 'hello');
     let prompt = '';
+    let maxOut: number | undefined;
     let call = 0;
     const model = new MockLanguageModelV4({
       provider: 'test',
       modelId: 'm',
       doStream: async (params) => {
         prompt = JSON.stringify(params.prompt);
+        maxOut = params.maxOutputTokens;
         const step = call++;
         return {
           stream: new ReadableStream({
@@ -196,12 +242,10 @@ describe('runChat step 元数据', () => {
           Array.isArray(chunk.messageMetadata?.steps)
       )
     ).toBe(true);
-    // prompt 是 JSON.stringify 后的字符串，SYSTEM 里的引号会被转义。
-    expect(prompt).toContain(JSON.stringify(SYSTEM).slice(1, -1));
-    // DeepSeek 的 json_object 模式要求 prompt 里出现 json，否则 400。
-    expect(SYSTEM.toLowerCase()).toContain('json');
+    expect(prompt).toContain('你是 Lane，运行在用户本地工作区的编程助手');
     expect(prompt).toContain('身份指令');
     expect(prompt).toContain('角色指令');
     expect(prompt).toContain('技能正文');
+    expect(maxOut).toBeGreaterThan(0);
   });
 });
