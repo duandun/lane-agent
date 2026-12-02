@@ -129,7 +129,13 @@ export default function AgentPicker({
   }
 
   /** 未选择角色时显示为空，实际由服务端 default_agent 兜底。 */
-  const selectedAgent = agentID ?? '';
+  const selectedAgent = agentID ?? agentOptions[0]?.id ?? '';
+
+  // 没选过角色时默认选中服务端返回的第一个可用角色。
+  useEffect(() => {
+    if (agentID || !agentOptions[0]) return;
+    onSwitch(agentOptions[0].id);
+  }, [agentID, agentOptions, onSwitch]);
 
   function renderOption(option: {
     value?: unknown;

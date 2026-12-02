@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { APICallError } from 'ai';
 import { createLaneServer, issueToken } from '../src/server';
+import { MAX_STEPS } from '../src/agent';
 import { uiMessageSchema } from '@lane/lane-protocol';
 
 async function start(
@@ -17,11 +18,7 @@ async function start(
     modelID?: string;
     factory?: (entry: any) => unknown;
     limit?: { context: number; output: number };
-    summarize?: (input: {
-      model: any;
-      prompt: string;
-      signal?: AbortSignal;
-    }) => Promise<string>;
+    summarize?: (input: { model: any; prompt: string; signal?: AbortSignal }) => Promise<string>;
     cors?: string[];
   } = {}
 ) {
@@ -536,9 +533,12 @@ describe('location 与目录路由', () => {
     const target = await mkdtemp(join(tmpdir(), 'lane-target-'));
     await symlink(target, join(root, 'link'), 'dir');
     const resolved = await (
-      await fetch(`${baseUrl}/v1/locations/resolve?path=${encodeURIComponent(join(root, 'link'))}`, {
-        headers: auth(token),
-      })
+      await fetch(
+        `${baseUrl}/v1/locations/resolve?path=${encodeURIComponent(join(root, 'link'))}`,
+        {
+          headers: auth(token),
+        }
+      )
     ).json();
     expect(resolved.location).toContain('lane-target-');
   });
@@ -604,9 +604,7 @@ describe('聊天历史与上下文', () => {
   };
 
   it('分页窗口只带部分历史时，未发送的 assistant 仍保留', async () => {
-    const { baseUrl, token } = await start(
-      mockModel([[jsonReply('一')], [jsonReply('二')]])
-    );
+    const { baseUrl, token } = await start(mockModel([[jsonReply('一')], [jsonReply('二')]]));
     const session = await createSession(baseUrl, token);
     await chat(baseUrl, token, session.id, [userMsg('u1')]);
     const first = await waitForMessages(baseUrl, token, session.id, (msgs) =>
@@ -629,9 +627,7 @@ describe('聊天历史与上下文', () => {
   });
 
   it('truncateAfter 删除旧回答，未知 id 返回 400', async () => {
-    const { baseUrl, token } = await start(
-      mockModel([[jsonReply('一')], [jsonReply('二')]])
-    );
+    const { baseUrl, token } = await start(mockModel([[jsonReply('一')], [jsonReply('二')]]));
     const session = await createSession(baseUrl, token);
     await chat(baseUrl, token, session.id, [userMsg('u1')]);
     const first = await waitForMessages(baseUrl, token, session.id, (msgs) =>
@@ -721,7 +717,9 @@ describe('聊天历史与上下文', () => {
   });
 
   const questions = {
-    questions: [{ question: '选哪个？', header: '方案', options: [{ label: 'A' }, { label: 'B' }] }],
+    questions: [
+      { question: '选哪个？', header: '方案', options: [{ label: 'A' }, { label: 'B' }] },
+    ],
   };
 
   async function openQuestion(baseUrl: string, token: string, sessionID: string) {
@@ -886,9 +884,13 @@ describe('聊天历史与上下文', () => {
     });
   });
 
-  it('workspace 权限模式自动放行 write，bash 仍需审批', async () => {
+  it('workspace 权限模式自动放行 write/edit，bash 仍需审批', async () => {
     const { baseUrl, token, root } = await start(
-      mockModel([[toolCall('write', { path: 'perm.txt', content: 'ok' })], [jsonReply('好')]])
+      mockModel([
+        [toolCall('write', { path: 'perm.txt', content: 'ok' })],
+        [toolCall('edit', { path: 'perm.txt', oldString: 'ok', newString: 'done' })],
+        [jsonReply('好')],
+      ])
     );
     const session = await createSession(baseUrl, token);
     const res = await chatBody(baseUrl, token, {
@@ -898,7 +900,7 @@ describe('聊天历史与上下文', () => {
     });
     expect(res.status).toBe(200);
     expect(res.text).not.toContain('tool-approval-request');
-    await expect(readFile(join(root, 'perm.txt'), 'utf8')).resolves.toBe('ok');
+    await expect(readFile(join(root, 'perm.txt'), 'utf8')).resolves.toBe('done');
 
     const bash = await start(mockModel([[toolCall('bash', { command: 'echo hi' })]]));
     const bashSession = await createSession(bash.baseUrl, bash.token);
@@ -923,6 +925,35 @@ describe('聊天历史与上下文', () => {
     expect(res.status).toBe(200);
     expect(res.text).not.toContain('tool-approval-request');
     expect(res.text).toContain('full-ok');
+  });
+
+  it('轮次上限产生的 system notice 不会让下一轮 500', async () => {
+    const steps = [
+      ...Array.from({ length: MAX_STEPS }, (_, i) => [
+        toolCall('read', { path: 'x.txt' }, `c${i}`),
+      ]),
+      [jsonReply('好')],
+    ];
+    const { baseUrl, token, root } = await start(mockModel(steps));
+    await writeFile(join(root, 'x.txt'), 'x');
+    const session = await createSession(baseUrl, token);
+    const first = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+    });
+    expect(first.status).toBe(200);
+    const list = await waitForMessages(
+      baseUrl,
+      token,
+      session.id,
+      (msgs) => msgs.some((m) => m.role === 'system' && m.metadata?.kind === 'notice'),
+      10_000
+    );
+    const second = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [...list, { id: 'u2', role: 'user', parts: [{ type: 'text', text: '继续' }] }],
+    });
+    expect(second.status).toBe(200);
   });
 
   it('modelFactory 收到 modelID 对应的 upstreamID', async () => {

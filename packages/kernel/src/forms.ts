@@ -60,7 +60,7 @@ export function makeQuestionTool(sessionID: string, ask: AskForm): KernelTool {
   return {
     name: 'question',
     description:
-      '向用户提结构化问题，用于澄清需求、收集偏好或在实现方向之间做选择。每题可带选项；用户也能输入自定义答案。推荐选项放在第一位并在标签末尾加「（推荐）」。',
+      'Ask the user structured questions to clarify requirements, collect preferences, or choose between implementation directions. Each question may have options; the user can also type a custom answer. Put the recommended option first and append “（推荐）” to its label.',
     schema: QuestionInput,
     requiresPermission: false,
     async execute(raw, ctx) {

@@ -5,28 +5,47 @@ import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModel } from 'ai';
 import { makeFileTools, type KernelTool } from '../src/tools';
-import { buildAgentTools, runChat, SYSTEM } from '../src/agent';
+import { buildAgentTools, MAX_STEPS, runChat, SYSTEM } from '../src/agent';
 
 describe('makeFileTools', () => {
-  it('read/write/grep/glob 拒绝越界路径与绝对路径', async () => {
+  it('read/write/edit/grep/glob 拒绝越界路径与绝对路径', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lane-'));
     const outside = join(tmpdir(), 'outside-' + Date.now());
     const tools = makeFileTools(root);
     await expect(tools.read.execute({ path: join('..', 'x') })).rejects.toThrow(/越界/);
     await expect(tools.write.execute({ path: outside, content: 'a' })).rejects.toThrow(/越界/);
+    await expect(
+      tools.edit.execute({ path: outside, oldString: 'a', newString: 'b' })
+    ).rejects.toThrow(/越界/);
     await expect(tools.grep.execute({ pattern: 'x', path: join('..', 'x') })).rejects.toThrow(
       /越界/
     );
     await expect(tools.glob.execute({ pattern: join('..', '*') })).rejects.toThrow(/越界/);
   });
 
-  it('read 免审批，write/bash 需审批', () => {
+  it('read/grep/glob 免审批，write/edit/bash 需审批', () => {
     const tools = makeFileTools('/tmp/w');
     expect(tools.read.requiresPermission).toBe(false);
     expect(tools.grep.requiresPermission).toBe(false);
     expect(tools.glob.requiresPermission).toBe(false);
     expect(tools.write.requiresPermission).toBe(true);
+    expect(tools.edit.requiresPermission).toBe(true);
     expect(tools.bash.requiresPermission).toBe(true);
+  });
+
+  it('edit 替换唯一文本，缺失或重复时报错', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-'));
+    const tools = makeFileTools(root);
+    await tools.write.execute({ path: 'a.txt', content: 'hello world\nfoo' });
+    await tools.edit.execute({ path: 'a.txt', oldString: 'world', newString: 'Lane' });
+    expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('hello Lane\nfoo');
+    await expect(
+      tools.edit.execute({ path: 'a.txt', oldString: 'nope', newString: 'x' })
+    ).rejects.toThrow(/未找到/);
+    await tools.write.execute({ path: 'b.txt', content: 'a a' });
+    await expect(
+      tools.edit.execute({ path: 'b.txt', oldString: 'a', newString: 'b' })
+    ).rejects.toThrow(/多次/);
   });
 
   // Windows 无权限时 fs.symlink 会失败，跳过（macOS/Linux 正常）。
@@ -74,6 +93,7 @@ describe('buildAgentTools', () => {
     const tools = buildAgentTools(makeFileTools('/tmp/w'));
     expect(tools.read).toBeDefined();
     expect(tools.write).toBeDefined();
+    expect(tools.edit).toBeDefined();
     // 审批由 agent 的 toolApproval 配置，工具本身不再带权限闭包。
     expect((tools.write as { execute: unknown }).execute).toBeTypeOf('function');
   });
@@ -125,19 +145,77 @@ describe('runChat 普通文本回复', () => {
       model: model as unknown as LanguageModel,
       modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
-        id: 'm', name: 'M', provider: 'p', capabilities: { input: ['text'] },
-        limit: { context: 200_000, output: 50_000 }, cost: { input: 0, output: 0 },
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 0, output: 0 },
       },
       root,
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '你好' }] }],
       instructions: [],
     });
-    for await (const _chunk of run.stream) {}
+    for await (const _chunk of run.stream) {
+    }
     const messages = await run.messages;
     const assistant = messages!.find((m) => m.role === 'assistant')!;
     const text = assistant.parts.find((p) => p.type === 'text') as { text: string };
     expect(text.text).toBe('你好');
     expect(assistant.metadata?.output).toBeUndefined();
+  });
+});
+
+describe('runChat system 提示', () => {
+  it('历史里的 system notice 不会作为模型 system 消息发送', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-notice-'));
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () =>
+        ({
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
+              c.enqueue({ type: 'text-delta', id: 't1', delta: '好' });
+              c.enqueue({ type: 'text-end', id: 't1' });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+              });
+              c.close();
+            },
+          }),
+        }) as any,
+    });
+    const run = await runChat({
+      sessionID: 's1',
+      model: model as unknown as LanguageModel,
+      modelRef: { providerID: 'p', id: 'm' },
+      modelInfo: {
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 0, output: 0 },
+      },
+      root,
+      messages: [
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: '继续' }] },
+        {
+          id: 'n1',
+          role: 'system',
+          metadata: { created: 1, kind: 'notice' },
+          parts: [{ type: 'text', text: '已达到单轮上限' }],
+        },
+      ],
+      instructions: [],
+    });
+    for await (const _chunk of run.stream) {
+    }
+    await expect(run.messages).resolves.toBeDefined();
   });
 });
 
@@ -175,20 +253,25 @@ describe('runChat 轮次上限', () => {
       model: model as unknown as LanguageModel,
       modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
-        id: 'm', name: 'M', provider: 'p', capabilities: { input: ['text'] },
-        limit: { context: 200_000, output: 50_000 }, cost: { input: 0, output: 0 },
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 0, output: 0 },
       },
       root,
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: [],
     });
-    for await (const _chunk of run.stream) {}
+    for await (const _chunk of run.stream) {
+    }
     const messages = await run.messages;
     const assistant = messages!.find((m) => m.role === 'assistant')!;
     const notice = messages!.at(-1)!;
     expect(assistant.metadata?.stoppedByLimit).toBe(true);
     expect(notice.role).toBe('system');
-    expect((notice.parts[0] as { text: string }).text).toContain('步上限');
+    expect((notice.parts[0] as { text: string }).text).toContain('上限');
   });
 });
 
@@ -298,15 +381,18 @@ describe('runChat step 元数据', () => {
           Array.isArray(chunk.messageMetadata?.steps)
       )
     ).toBe(true);
-    expect(prompt).toContain('你是 Lane，运行在用户本地工作区的编程助手');
+    expect(prompt).toContain(
+      "You are Lane, a coding assistant running in the user's local workspace"
+    );
     expect(prompt).toContain('身份指令');
     expect(prompt).toContain('角色指令');
     expect(prompt).toContain('技能正文');
     expect(maxOut).toBeGreaterThan(0);
     expect(reasoning).toBe('high');
-    expect(prompt).toContain('当前推理强度：高');
+    expect(prompt).toContain('Reasoning effort: high');
     expect(prompt).toContain('/data/lane.json');
     expect(prompt).toContain('/work/.lane/lane.json');
-    expect(prompt).toContain('技能目录：/data/skills');
+    expect(prompt).toContain('Skills directory: /data/skills');
+    expect(prompt).toContain('Workspace root:');
   });
 });

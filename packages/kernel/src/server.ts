@@ -4,13 +4,12 @@ import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { createUIMessageStreamResponse, generateText, safeValidateUIMessages } from 'ai';
-import type { LanguageModel } from 'ai';
 import type { LaneErrorBody, LaneFormAnswer, LaneMessage, SessionInfo } from '@lane/lane-protocol';
 import { LaneFormAnswerSchema } from '@lane/lane-protocol';
-import { INTERNAL_FAILURE, outputBudget, runChat, UPSTREAM_FAILURE, type ChatRun } from './agent';
-import { listAgents, resolveAgent } from './agents';
+import { generateTextFor, startChat, type Summarizer } from './agent';
+import { listAgents } from './agents';
 import { requireToken } from './auth';
-import { loadLaneConfig, readInstructions } from './config';
+import { loadLaneConfig } from './config';
 import {
   createSession,
   deleteSession,
@@ -27,26 +26,13 @@ import {
   type Database,
   type StoredSession,
 } from './db';
-import { compactHistory, estimateTokens, isContextOverflow, shouldCompact } from './compaction';
 import type { AskForm } from './forms';
 import { LocationError, resolveLocation } from './locations';
-import {
-  catalog,
-  createLanguageModel,
-  defaultModelRef,
-  selectModel,
-  type ModelFactory,
-} from './models';
-import { listSkills, resolveSkills, SkillNotFoundError } from './skills';
+import { catalog, type ModelFactory } from './models';
+import { listSkills } from './skills';
 import { resolveWithin } from './tools';
 
 export { issueToken } from './auth';
-
-export type Summarizer = (input: {
-  model: LanguageModel;
-  prompt: string;
-  signal?: AbortSignal;
-}) => Promise<string>;
 
 export type LaneServerOptions = {
   token: string;
@@ -284,30 +270,18 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       }
       const agentID =
         typeof req.body?.agent === 'string' && req.body.agent ? req.body.agent : undefined;
-      const agent = resolveAgent(config, agentID);
-      if (agentID && !agent) return fail(res, 400, 'invalid-request', '角色不存在');
-      const entries = catalog(config);
-      const ref =
-        (req.body?.model as { providerID: string; id: string } | undefined) ??
-        agent?.model ??
-        defaultModelRef(config, agent);
-      const entry = selectModel(entries, ref);
-      if (!entry) {
-        return ref
-          ? fail(res, 400, 'invalid-request', '模型不存在')
-          : fail(res, 500, 'internal', '没有可用模型');
-      }
-      const model = (opts.modelFactory ?? createLanguageModel)(entry);
-      const system = [req.body?.system, agent?.system]
-        .filter((value): value is string => typeof value === 'string' && value.length > 0)
-        .join('\n\n');
-      const result = await generateText({
-        model,
+      const result = await generateTextFor({
+        config,
+        modelRef: req.body?.model,
+        agentID,
         prompt,
-        ...(system ? { system } : {}),
-        maxOutputTokens: outputBudget(entry.info.limit),
-        abortSignal: AbortSignal.timeout(60_000),
+        system: req.body?.system,
+        modelFactory: opts.modelFactory,
       });
+      if (!result.ok) {
+        const { status, code, message, retryable } = result.failure;
+        return fail(res, status, code, message, retryable);
+      }
       res.json({ text: result.text });
     })
   );
@@ -421,35 +395,9 @@ export function createLaneServer(opts: LaneServerOptions): Express {
             ? 'read-only'
             : undefined;
       if (!permissionMode) return fail(res, 400, 'invalid-request', 'permissionMode 不合法');
-      const agent = resolveAgent(config, agentID);
-      if (agentID && !agent) {
-        return fail(res, 400, 'invalid-request', '角色不存在');
-      }
-      const entries = catalog(config);
-      const ref =
-        (body.model as { providerID: string; id: string } | undefined) ??
-        agent?.model ??
-        defaultModelRef(config, agent);
-      const entry = selectModel(entries, ref);
-      if (!entry) {
-        return ref
-          ? fail(res, 400, 'invalid-request', '模型不存在')
-          : fail(res, 500, 'internal', '没有可用模型');
-      }
-      const model = (opts.modelFactory ?? createLanguageModel)(entry);
-
       const skillIDs = Array.isArray(body.skills)
         ? body.skills.filter((id: unknown): id is string => typeof id === 'string')
         : [];
-      let skills: Array<{ id: string; name: string; text: string }>;
-      try {
-        skills = await resolveSkills(skillIDs, skillsRoot);
-      } catch (error) {
-        if (error instanceof SkillNotFoundError) {
-          return fail(res, 400, 'invalid-request', error.message);
-        }
-        throw error;
-      }
 
       try {
         mergeMessages(db, sessionID, validated.data, {
@@ -472,140 +420,45 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           updateSessionTitle(db, sessionID, text.text.slice(0, 30));
         }
       }
-      const identity = await readInstructions(loaded.instructionPaths);
-      const instructions = [
-        ...identity,
-        ...(agent?.system ? [agent.system] : []),
-        ...skills.map((skill) => `## 技能：${skill.name}\n${skill.text}`),
-      ];
-      const context = [
-        'system',
-        ...identity.map((_text, index) => `identity:${index + 1}`),
-        ...(agentID ? [`agent:${agentID}`] : []),
-        ...(entry.info.reasoningEffort ? [`reasoning:${entry.info.reasoningEffort}`] : []),
-        ...skills.map((skill) => `skill:${skill.id}`),
-      ];
 
       const abort = new AbortController();
       state.abort = abort;
       state.running = true;
-
       const finish = (): void => {
         state.running = false;
         state.abort = undefined;
       };
 
-      const summarize =
-        opts.summarize ??
-        (async ({ model: languageModel, prompt, signal }) =>
-          (
-            await generateText({
-              model: languageModel,
-              prompt,
-              maxOutputTokens: outputBudget(entry.info.limit),
-              abortSignal: signal,
-            })
-          ).text);
-      const compact = async (
-        messages: LaneMessage[],
-        reason: 'auto' | 'overflow'
-      ): Promise<{ messages: LaneMessage[]; before: number; after: number }> => {
-        const result = await compactHistory({
-          messages,
-          instructions,
-          reason,
-          summarize: (prompt, signal) => summarize({ model, prompt, signal }),
-          signal: abort.signal,
-        });
-        replaceMessages(db, sessionID, result.messages);
-        return result;
-      };
-
-      let runHistory = history as LaneMessage[];
-      let compactionInfo:
-        { reason: 'auto' | 'overflow'; before: number; after: number } | undefined;
-      if (shouldCompact(estimateTokens(runHistory, instructions), entry.info.limit)) {
-        const result = await compact(runHistory, 'auto');
-        runHistory = result.messages;
-        compactionInfo = { reason: 'auto', before: result.before, after: result.after };
-      }
-
-      let lastError: unknown;
-      const startRun = (
-        messages: LaneMessage[],
-        compaction?: { reason: 'auto' | 'overflow'; before: number; after: number }
-      ): Promise<ChatRun> =>
-        runChat({
+      let started;
+      try {
+        started = await startChat({
           sessionID,
-          model,
-          modelRef: { providerID: entry.info.provider, id: entry.info.id },
-          modelInfo: entry.info,
-          root: location,
-          messages,
-          instructions,
+          config,
+          location,
+          messages: history as LaneMessage[],
+          modelRef: body.model as { providerID: string; id: string } | undefined,
+          agentID,
+          skillIDs,
+          permissionMode,
+          instructionPaths: loaded.instructionPaths,
           configPaths: [opts.configPath, join(location, '.lane', 'lane.json')],
           skillsRoot,
-          agentID,
-          permissionMode,
-          context,
-          ...(compaction ? { compaction } : {}),
+          modelFactory: opts.modelFactory,
+          summarize: opts.summarize,
           askForm,
-          onError: (error) => {
-            lastError = error;
-          },
           abortSignal: abort.signal,
+          persistHistory: (messages) => replaceMessages(db, sessionID, messages),
         });
-
-      let run: ChatRun;
-      try {
-        run = await startRun(runHistory, compactionInfo);
-        const reader = run.stream.getReader();
-        const buffered: unknown[] = [];
-        let overflow = false;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffered.push(value);
-          const type = (value as { type?: string }).type;
-          if (type === 'error' && isContextOverflow(lastError)) {
-            overflow = true;
-            break;
-          }
-          // start / start-step 之后才可能有正文或工具；先缓冲到第一个有效 chunk。
-          if (type !== 'start' && type !== 'start-step') break;
-        }
-        if (overflow) {
-          // 上游判定超长：取消首轮、压缩后重跑一次。
-          await reader.cancel();
-          const result = await compact(runHistory, 'overflow');
-          runHistory = result.messages;
-          compactionInfo = { reason: 'overflow', before: result.before, after: result.after };
-          lastError = undefined;
-          run = await startRun(runHistory, compactionInfo);
-        } else {
-          const prefixed = new ReadableStream({
-            async start(controller) {
-              for (const chunk of buffered) controller.enqueue(chunk);
-              try {
-                for (;;) {
-                  const { done, value } = await reader.read();
-                  if (done) break;
-                  controller.enqueue(value);
-                }
-                controller.close();
-              } catch (error) {
-                controller.error(error);
-              }
-            },
-          });
-          run = { ...run, stream: prefixed as typeof run.stream };
-        }
       } catch {
-        // 同步阶段（转换/建流）失败：中断归内部，其余归上游；不回传原始错误。
         finish();
-        const failure = abort.signal.aborted ? INTERNAL_FAILURE : UPSTREAM_FAILURE;
-        return fail(res, 500, failure.code, failure.message, failure.retryable);
+        return fail(res, 500, 'internal', '运行失败');
       }
+      if (!started.ok) {
+        finish();
+        const { status, code, message, retryable } = started.failure;
+        return fail(res, status, code, message, retryable);
+      }
+      const run = started.run;
 
       // 折叠完成（含失败但未中断时带 metadata.error 的 assistant）后按 id 合并写回；
       // 中断/取消时 msgs 为 undefined，保留已落库的客户端历史。

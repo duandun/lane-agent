@@ -34,7 +34,10 @@ export function listAgents(config: LaneConfig): AgentInfo[] {
 
 /** 解析角色；未指定时用 default_agent，未知或不可用返回 undefined。 */
 export function resolveAgent(config: LaneConfig, id?: string): ResolvedAgent | undefined {
-  const target = id ?? config.default_agent;
+  let target = id ?? config.default_agent;
+  if (!target && id === undefined) {
+    target = Object.entries(config.agents ?? {}).find(([, agent]) => available(agent))?.[0];
+  }
   if (!target) return undefined;
   const agent = config.agents?.[target];
   if (!agent || !available(agent)) return undefined;

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   APICallError,
   convertToModelMessages,
+  generateText,
   pruneMessages,
   RetryError,
   stepCountIs,
@@ -27,13 +28,38 @@ import type {
   LaneStep,
   ModelRef,
 } from '@lane/lane-protocol';
-import { stripCompaction } from './compaction';
+import { resolveAgent } from './agents';
+import {
+  compactHistory,
+  estimateTokens,
+  isContextOverflow,
+  shouldCompact,
+  stripCompaction,
+} from './compaction';
+import { readInstructions, type LaneConfig } from './config';
 import { makeQuestionTool, type AskForm } from './forms';
+import {
+  catalog,
+  createLanguageModel,
+  defaultModelRef,
+  selectModel,
+  type ModelFactory,
+} from './models';
+import { resolveSkills, SkillNotFoundError } from './skills';
 import { makeFileTools, type KernelTool } from './tools';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
-export const SYSTEM =
-  '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。';
+export const SYSTEM = `You are Lane, a coding assistant running in the user's local workspace. Help the user inspect code, run commands, and modify files.
+
+Rules:
+- Read the relevant code before modifying files; confirm the path and complete content before writing.
+- Prefer grep / glob for searching file contents or listing files by pattern; do not reimplement them with bash.
+- Use edit for targeted changes to existing files; use write only for new files or full rewrites.
+- Use bash for build, test, and version-control commands; commands run in the workspace root.
+- Use the question tool when you need the user to choose an option or provide more information.
+- Never fabricate file contents, command output, or results; rely on actual tool results.
+- Answer in Simplified Chinese unless the user asks for another language. Be concise and lead with the conclusion; show clear file paths when working with files.
+- Only make the changes the current task requires; do not touch unrelated code.`;
 
 // 失败体只回传脱敏文案，绝不带原始错误文本或堆栈。
 export const UPSTREAM_FAILURE: LaneErrorBody = {
@@ -60,7 +86,7 @@ function classifyFailure(error: unknown): LaneErrorBody {
 }
 
 /** 单轮最多模型 step 数；达到后停止并给用户一条 system 提示。 */
-const MAX_STEPS = 24;
+export const MAX_STEPS = 24;
 
 /** 输出上限：部分 OpenAI 兼容网关不传 max_tokens 时只给 1–2 个 token，必须显式设置。 */
 export function outputBudget(limit: LaneModelInfo['limit']): number {
@@ -105,7 +131,7 @@ function approvalConfig(
   const approval: Record<string, 'user-approval'> = {};
   for (const [name, t] of Object.entries(tools)) {
     if (!t.requiresPermission || mode === 'full') continue;
-    if (mode === 'workspace' && name === 'write') continue;
+    if (mode === 'workspace' && (name === 'write' || name === 'edit')) continue;
     approval[name] = 'user-approval';
   }
   return approval;
@@ -208,25 +234,22 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
       Math.max(16_000, Math.floor(input.modelInfo.limit.context * 0.15))
   );
 
-  const { messages: plainMessages, summary } = stripCompaction(input.messages);
+  const { messages: compacted, summary } = stripCompaction(input.messages);
+  // system notice 只是给用户的提示，history 里存在但不能作为模型 system 消息发送。
+  const plainMessages = compacted.filter(
+    (message) => !(message.role === 'system' && message.metadata?.kind === 'notice')
+  );
   const agent = new ToolLoopAgent({
     model: input.model,
     instructions: [
       SYSTEM,
-      `当前推理强度：${
-        input.modelInfo.reasoningEffort === 'high'
-          ? '高'
-          : input.modelInfo.reasoningEffort === 'medium'
-            ? '中'
-            : input.modelInfo.reasoningEffort === 'low'
-              ? '低'
-              : '默认'
-      }。`,
+      `Reasoning effort: ${input.modelInfo.reasoningEffort ?? 'default'}.`,
       ...(input.configPaths?.length
-        ? [`配置文件路径：\n${input.configPaths.map((path) => `- ${path}`).join('\n')}`]
+        ? [`Config files:\n${input.configPaths.map((path) => `- ${path}`).join('\n')}`]
         : []),
-      ...(input.skillsRoot ? [`技能目录：${input.skillsRoot}`] : []),
-      ...(summary ? [`## 之前的对话摘要\n${summary}`] : []),
+      ...(input.skillsRoot ? [`Skills directory: ${input.skillsRoot}`] : []),
+      `Workspace root: ${input.root}`,
+      ...(summary ? [`## Previous conversation summary\n${summary}`] : []),
       ...input.instructions,
     ].join('\n\n'),
     tools,
@@ -345,4 +368,243 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   });
 
   return { stream, messages: messagesPromise };
+}
+
+export type Summarizer = (input: {
+  model: LanguageModel;
+  prompt: string;
+  signal?: AbortSignal;
+}) => Promise<string>;
+
+export type StartChatInput = {
+  sessionID: string;
+  config: LaneConfig;
+  location: string;
+  messages: LaneMessage[];
+  modelRef?: ModelRef;
+  agentID?: string;
+  skillIDs: string[];
+  permissionMode?: PermissionMode;
+  instructionPaths: string[];
+  configPaths: string[];
+  skillsRoot: string;
+  modelFactory?: ModelFactory;
+  summarize?: Summarizer;
+  askForm?: AskForm;
+  abortSignal: AbortSignal;
+  /** 压缩后把新历史写回存储。 */
+  persistHistory: (messages: LaneMessage[]) => void;
+};
+
+export type ChatSetupFailure = {
+  status: number;
+  code: LaneErrorBody['code'];
+  message: string;
+  retryable: boolean;
+};
+
+export type StartChatResult =
+  { ok: true; run: ChatRun; history: LaneMessage[] } | { ok: false; failure: ChatSetupFailure };
+
+const failure = (
+  status: number,
+  code: LaneErrorBody['code'],
+  message: string,
+  retryable = false
+): StartChatResult => ({ ok: false, failure: { status, code, message, retryable } });
+
+/** 解析角色/模型/技能、组装 instructions，并处理压缩与上游超长重试。 */
+export async function startChat(input: StartChatInput): Promise<StartChatResult> {
+  const agent = resolveAgent(input.config, input.agentID);
+  if (input.agentID && !agent) {
+    return failure(400, 'invalid-request', '角色不存在');
+  }
+
+  const ref = input.modelRef ?? agent?.model ?? defaultModelRef(input.config, agent);
+  const entry = selectModel(catalog(input.config), ref);
+  if (!entry) {
+    return ref
+      ? failure(400, 'invalid-request', '模型不存在')
+      : failure(500, 'internal', '没有可用模型');
+  }
+  const info = entry.info;
+  const model = (input.modelFactory ?? createLanguageModel)(entry);
+
+  let skills: Array<{ id: string; name: string; text: string }>;
+  try {
+    skills = await resolveSkills(input.skillIDs, input.skillsRoot);
+  } catch (error) {
+    if (error instanceof SkillNotFoundError) {
+      return failure(400, 'invalid-request', error.message);
+    }
+    throw error;
+  }
+
+  const identity = await readInstructions(input.instructionPaths);
+  const instructions = [
+    ...identity,
+    ...(agent?.system ? [agent.system] : []),
+    ...skills.map((skill) => `## Skill: ${skill.name}\n${skill.text}`),
+  ];
+  const context = [
+    'system',
+    ...identity.map((_text, index) => `identity:${index + 1}`),
+    ...(input.agentID ? [`agent:${input.agentID}`] : []),
+    ...(entry.info.reasoningEffort ? [`reasoning:${entry.info.reasoningEffort}`] : []),
+    ...skills.map((skill) => `skill:${skill.id}`),
+  ];
+
+  const summarize =
+    input.summarize ??
+    (async ({ model: languageModel, prompt, signal }) =>
+      (
+        await generateText({
+          model: languageModel,
+          prompt,
+          maxOutputTokens: outputBudget(entry.info.limit),
+          abortSignal: signal,
+        })
+      ).text);
+  const compact = async (
+    messages: LaneMessage[],
+    reason: 'auto' | 'overflow'
+  ): Promise<{ messages: LaneMessage[]; before: number; after: number }> => {
+    const result = await compactHistory({
+      messages,
+      instructions,
+      reason,
+      summarize: (prompt, signal) => summarize({ model, prompt, signal }),
+      signal: input.abortSignal,
+    });
+    input.persistHistory(result.messages);
+    return result;
+  };
+
+  let history = input.messages;
+  let compactionInfo: { reason: 'auto' | 'overflow'; before: number; after: number } | undefined;
+  if (shouldCompact(estimateTokens(history, instructions), entry.info.limit)) {
+    const result = await compact(history, 'auto');
+    history = result.messages;
+    compactionInfo = { reason: 'auto', before: result.before, after: result.after };
+  }
+
+  let lastError: unknown;
+  function startRun(
+    messages: LaneMessage[],
+    compaction?: { reason: 'auto' | 'overflow'; before: number; after: number }
+  ): Promise<ChatRun> {
+    return runChat({
+      sessionID: input.sessionID,
+      model,
+      modelRef: { providerID: info.provider, id: info.id },
+      modelInfo: info,
+      root: input.location,
+      messages,
+      instructions,
+      configPaths: input.configPaths,
+      skillsRoot: input.skillsRoot,
+      agentID: input.agentID,
+      permissionMode: input.permissionMode,
+      context,
+      ...(compaction ? { compaction } : {}),
+      askForm: input.askForm,
+      onError: (error) => {
+        lastError = error;
+      },
+      abortSignal: input.abortSignal,
+    });
+  }
+
+  let run: ChatRun;
+  try {
+    run = await startRun(history, compactionInfo);
+    const reader = run.stream.getReader();
+    const buffered: unknown[] = [];
+    let overflow = false;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffered.push(value);
+      const type = (value as { type?: string }).type;
+      if (type === 'error' && isContextOverflow(lastError)) {
+        overflow = true;
+        break;
+      }
+      if (type !== 'start' && type !== 'start-step') break;
+    }
+    if (overflow) {
+      await reader.cancel();
+      const result = await compact(history, 'overflow');
+      history = result.messages;
+      compactionInfo = { reason: 'overflow', before: result.before, after: result.after };
+      lastError = undefined;
+      run = await startRun(history, compactionInfo);
+    } else {
+      const prefixed = new ReadableStream({
+        async start(controller) {
+          for (const chunk of buffered) controller.enqueue(chunk);
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              controller.enqueue(value);
+            }
+            controller.close();
+          } catch (error) {
+            controller.error(error);
+          }
+        },
+      });
+      run = { ...run, stream: prefixed as typeof run.stream };
+    }
+  } catch {
+    const failed = input.abortSignal.aborted ? INTERNAL_FAILURE : UPSTREAM_FAILURE;
+    return failure(500, failed.code, failed.message, failed.retryable);
+  }
+
+  return { ok: true, run, history };
+}
+
+export type GenerateInput = {
+  config: LaneConfig;
+  modelRef?: ModelRef;
+  agentID?: string;
+  prompt: string;
+  system?: string;
+  modelFactory?: ModelFactory;
+};
+
+/** 非流式文本生成（存技能弹窗用），模型/角色解析与聊天共享同一套规则。 */
+export async function generateTextFor(
+  input: GenerateInput
+): Promise<{ ok: true; text: string } | { ok: false; failure: ChatSetupFailure }> {
+  const agent = resolveAgent(input.config, input.agentID);
+  if (input.agentID && !agent) {
+    return {
+      ok: false,
+      failure: { status: 400, code: 'invalid-request', message: '角色不存在', retryable: false },
+    };
+  }
+  const ref = input.modelRef ?? agent?.model ?? defaultModelRef(input.config, agent);
+  const entry = selectModel(catalog(input.config), ref);
+  if (!entry) {
+    return {
+      ok: false,
+      failure: ref
+        ? { status: 400, code: 'invalid-request', message: '模型不存在', retryable: false }
+        : { status: 500, code: 'internal', message: '没有可用模型', retryable: false },
+    };
+  }
+  const model = (input.modelFactory ?? createLanguageModel)(entry);
+  const system = [input.system, agent?.system]
+    .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    .join('\n\n');
+  const result = await generateText({
+    model,
+    prompt: input.prompt,
+    ...(system ? { system } : {}),
+    maxOutputTokens: outputBudget(entry.info.limit),
+    abortSignal: AbortSignal.timeout(60_000),
+  });
+  return { ok: true, text: result.text };
 }
