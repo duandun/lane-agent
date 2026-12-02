@@ -563,6 +563,15 @@ describe('location 与目录路由', () => {
     expect(skills.data).toEqual([{ id: 'demo', name: 'demo', description: '演示' }]);
   });
 
+  it('较大的聊天历史不会被默认 100kb 限制拒绝', async () => {
+    const { baseUrl, token } = await start(mockModel([[jsonReply('好')]]));
+    const session = await createSession(baseUrl, token);
+    const res = await chat(baseUrl, token, session.id, [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'x'.repeat(200_000) }] },
+    ]);
+    expect(res.status).toBe(200);
+  });
+
   it('未知 model 返回 400 invalid-request', async () => {
     const { baseUrl, token } = await start(mockModel([[jsonReply('好')]]));
     const session = await createSession(baseUrl, token);
@@ -875,6 +884,45 @@ describe('聊天历史与上下文', () => {
     expect(list.find((m) => m.metadata?.kind === 'compaction')?.metadata.compaction).toMatchObject({
       reason: 'overflow',
     });
+  });
+
+  it('workspace 权限模式自动放行 write，bash 仍需审批', async () => {
+    const { baseUrl, token, root } = await start(
+      mockModel([[toolCall('write', { path: 'perm.txt', content: 'ok' })], [jsonReply('好')]])
+    );
+    const session = await createSession(baseUrl, token);
+    const res = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      permissionMode: 'workspace',
+    });
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('tool-approval-request');
+    await expect(readFile(join(root, 'perm.txt'), 'utf8')).resolves.toBe('ok');
+
+    const bash = await start(mockModel([[toolCall('bash', { command: 'echo hi' })]]));
+    const bashSession = await createSession(bash.baseUrl, bash.token);
+    const bashRes = await chatBody(bash.baseUrl, bash.token, {
+      sessionID: bashSession.id,
+      messages: [userMsg('u1')],
+      permissionMode: 'workspace',
+    });
+    expect(bashRes.text).toContain('tool-approval-request');
+  });
+
+  it('full 权限模式所有工具都不需要审批', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([[toolCall('bash', { command: 'echo full-ok' })], [jsonReply('好')]])
+    );
+    const session = await createSession(baseUrl, token);
+    const res = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      permissionMode: 'full',
+    });
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('tool-approval-request');
+    expect(res.text).toContain('full-ok');
   });
 
   it('modelFactory 收到 modelID 对应的 upstreamID', async () => {

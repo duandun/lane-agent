@@ -27,15 +27,16 @@ import {
   type Database,
   type StoredSession,
 } from './db';
-import {
-  compactHistory,
-  estimateTokens,
-  isContextOverflow,
-  shouldCompact,
-} from './compaction';
+import { compactHistory, estimateTokens, isContextOverflow, shouldCompact } from './compaction';
 import type { AskForm } from './forms';
 import { LocationError, resolveLocation } from './locations';
-import { catalog, createLanguageModel, defaultModelRef, selectModel, type ModelFactory } from './models';
+import {
+  catalog,
+  createLanguageModel,
+  defaultModelRef,
+  selectModel,
+  type ModelFactory,
+} from './models';
 import { listSkills, resolveSkills, SkillNotFoundError } from './skills';
 import { resolveWithin } from './tools';
 
@@ -86,10 +87,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
   const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents', 'skills');
   const running = new Map<string, Running>();
   /** 挂起的表单：toolCallId → 等待中的 Promise。 */
-  const forms = new Map<
-    string,
-    { sessionID: string; resolve: (answer: LaneFormAnswer) => void }
-  >();
+  const forms = new Map<string, { sessionID: string; resolve: (answer: LaneFormAnswer) => void }>();
   const settledForms = new Map<string, string>();
 
   const cancelSessionForms = (sessionID: string): void => {
@@ -178,7 +176,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     next();
   });
 
-  app.use('/v1', requireToken(opts.token), express.json({ type: () => true }));
+  app.use('/v1', requireToken(opts.token), express.json({ type: () => true, limit: '40mb' }));
 
   app.get('/v1/health', (_req, res) => {
     res.json({
@@ -284,9 +282,8 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       if (Buffer.byteLength(prompt, 'utf8') > 64 * 1024) {
         return fail(res, 400, 'invalid-request', 'prompt 超过 64KB');
       }
-      const agentID = typeof req.body?.agent === 'string' && req.body.agent
-        ? req.body.agent
-        : undefined;
+      const agentID =
+        typeof req.body?.agent === 'string' && req.body.agent ? req.body.agent : undefined;
       const agent = resolveAgent(config, agentID);
       if (agentID && !agent) return fail(res, 400, 'invalid-request', '角色不存在');
       const entries = catalog(config);
@@ -417,6 +414,13 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       const loaded = loadLaneConfig({ globalPath: opts.configPath, location });
       const config = loaded.config;
       const agentID = typeof body.agent === 'string' && body.agent ? body.agent : undefined;
+      const permissionMode =
+        body.permissionMode === 'workspace' || body.permissionMode === 'full'
+          ? body.permissionMode
+          : body.permissionMode === 'read-only' || body.permissionMode === undefined
+            ? 'read-only'
+            : undefined;
+      if (!permissionMode) return fail(res, 400, 'invalid-request', 'permissionMode 不合法');
       const agent = resolveAgent(config, agentID);
       if (agentID && !agent) {
         return fail(res, 400, 'invalid-request', '角色不存在');
@@ -519,8 +523,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
 
       let runHistory = history as LaneMessage[];
       let compactionInfo:
-        | { reason: 'auto' | 'overflow'; before: number; after: number }
-        | undefined;
+        { reason: 'auto' | 'overflow'; before: number; after: number } | undefined;
       if (shouldCompact(estimateTokens(runHistory, instructions), entry.info.limit)) {
         const result = await compact(runHistory, 'auto');
         runHistory = result.messages;
@@ -543,6 +546,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           configPaths: [opts.configPath, join(location, '.lane', 'lane.json')],
           skillsRoot,
           agentID,
+          permissionMode,
           context,
           ...(compaction ? { compaction } : {}),
           askForm,

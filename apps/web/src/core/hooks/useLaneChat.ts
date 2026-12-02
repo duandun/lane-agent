@@ -12,6 +12,7 @@ export type LaneChatRequest = {
   agent?: string;
   skills?: string[];
   truncateAfter?: string;
+  permissionMode?: 'read-only' | 'workspace' | 'full';
 };
 
 export type LaneChatOptions = {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getToolName, isDynamicToolUIPart, isToolUIPart, type UIMessage } from 'ai';
-import type { LaneMessage, SessionInfo } from '@lane/lane-protocol';
+import type { LaneMessage } from '@lane/lane-protocol';
 import type { Client, Conn } from '../lib/client';
 import { useAppStore } from '../lib/store';
 import { bootAction, displayModel } from '../lib/sessionBootstrap';
@@ -33,6 +33,7 @@ export function useLaneSession({
   const [bootError, setBootError] = useState<string | null>(null);
   const [agentID, setAgentID] = useState<string | null>(null);
   const selectedModel = useAppStore((state) => state.model);
+  const permissionMode = useAppStore((state) => state.permissionMode);
   const setModel = useAppStore((state) => state.setModel);
 
   const pending = useRef<Pick<LaneChatRequest, 'skills' | 'truncateAfter'>>({});
@@ -45,6 +46,7 @@ export function useLaneSession({
       ...(agentID ? { agent: agentID } : {}),
       ...(pending.current.skills ? { skills: pending.current.skills } : {}),
       ...(pending.current.truncateAfter ? { truncateAfter: pending.current.truncateAfter } : {}),
+      permissionMode,
     }),
   });
 
@@ -58,12 +60,13 @@ export function useLaneSession({
     chat.setMessages(page.data as UIMessage[]);
   }
 
+  const store = useAppStore.getState();
+
   useEffect(() => {
     let cancelled = false;
     setBootError(null);
-    void (async () => {
+    async function bootstrap() {
       try {
-        const store = useAppStore.getState();
         const action = bootAction(store.pending);
         if (store.pending) store.setPending(null);
         if (action.kind === 'open') {
@@ -91,13 +94,12 @@ export function useLaneSession({
           setBootError(cause instanceof Error ? cause.message : String(cause));
         }
       }
-    })();
+    }
+    void bootstrap();
     return () => {
       cancelled = true;
     };
   }, [client, location]);
-
-
 
   async function selectSession(id: string) {
     if (busy) return;
@@ -164,7 +166,10 @@ export function useLaneSession({
   const queue: ApprovalRequest[] = messages.flatMap((message) => {
     if (message.role !== 'assistant') return [];
     return message.parts.flatMap((part) => {
-      if ((!isToolUIPart(part) && !isDynamicToolUIPart(part)) || part.state !== 'approval-requested') {
+      if (
+        (!isToolUIPart(part) && !isDynamicToolUIPart(part)) ||
+        part.state !== 'approval-requested'
+      ) {
         return [];
       }
       return [
