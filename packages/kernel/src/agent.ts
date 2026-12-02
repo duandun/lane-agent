@@ -7,6 +7,7 @@ import {
   RetryError,
   stepCountIs,
   StreamProviderError,
+  streamText,
   tool as sdkTool,
   toUIMessageStream,
   ToolLoopAgent,
@@ -29,6 +30,7 @@ import type {
   ModelRef,
 } from '@lane/lane-protocol';
 import { resolveAgent } from './agents';
+import { builtinSkillText } from './builtinSkills';
 import {
   compactHistory,
   estimateTokens,
@@ -47,6 +49,7 @@ import {
 } from './models';
 import { resolveSkills, SkillNotFoundError } from './skills';
 import { makeFileTools, type KernelTool } from './tools';
+import { isDeepSeekBaseURL, makeWebSearchTool } from './websearch';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
 export const SYSTEM = `You are Lane, a coding assistant running in the user's local workspace. Help the user inspect code, run commands, and modify files.
@@ -54,6 +57,7 @@ export const SYSTEM = `You are Lane, a coding assistant running in the user's lo
 Rules:
 - Read the relevant code before modifying files; confirm the path and complete content before writing.
 - Prefer grep / glob for searching file contents or listing files by pattern; do not reimplement them with bash.
+- Use web_search when the answer depends on current information from the web; cite the URLs it returns.
 - Use edit for targeted changes to existing files; use write only for new files or full rewrites.
 - Use bash for build, test, and version-control commands; commands run in the workspace root.
 - Use the question tool when you need the user to choose an option or provide more information.
@@ -192,6 +196,10 @@ export type RunChatInput = {
   configPaths?: string[];
   /** 技能目录，写进 instructions 方便模型知道技能在哪。 */
   skillsRoot?: string;
+  /** Exa API key；不传时读 EXA_API_KEY，再没有就走免注册免费层。 */
+  webSearchKey?: string;
+  /** 官方 DeepSeek provider 的 key；有值时用 DeepSeek 独立 Search API。 */
+  deepseekSearchKey?: string;
   agentID?: string;
   permissionMode?: PermissionMode;
   context?: string[];
@@ -213,7 +221,13 @@ function finishText(reason: unknown): string | undefined {
 /** /v1/chat 的唯一运行入口：装配模型/工具/审批，跑 agent 并返回 UI stream 与折叠后的 assistant。 */
 export async function runChat(input: RunChatInput): Promise<ChatRun> {
   const fileTools = makeFileTools(input.root);
-  const kernelTools: Record<string, KernelTool> = { ...fileTools };
+  const kernelTools: Record<string, KernelTool> = {
+    ...fileTools,
+    web_search: makeWebSearchTool({
+      apiKey: input.webSearchKey,
+      deepseekApiKey: input.deepseekSearchKey,
+    }),
+  };
   if (input.askForm) {
     kernelTools.question = makeQuestionTool(input.sessionID, input.askForm);
   }
@@ -428,6 +442,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       : failure(500, 'internal', '没有可用模型');
   }
   const info = entry.info;
+  const deepseekSearchKey = isDeepSeekBaseURL(entry.baseURL) ? entry.apiKey : undefined;
   const model = (input.modelFactory ?? createLanguageModel)(entry);
 
   let skills: Array<{ id: string; name: string; text: string }>;
@@ -503,6 +518,8 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       instructions,
       configPaths: input.configPaths,
       skillsRoot: input.skillsRoot,
+      webSearchKey: input.config.exaApiKey,
+      deepseekSearchKey,
       agentID: input.agentID,
       permissionMode: input.permissionMode,
       context,
@@ -571,18 +588,34 @@ export type GenerateInput = {
   agentID?: string;
   prompt: string;
   system?: string;
+  /** 内置技能 id（如 create-skill），正文拼进 system。 */
+  skill?: string;
   modelFactory?: ModelFactory;
 };
 
-/** 非流式文本生成（存技能弹窗用），模型/角色解析与聊天共享同一套规则。 */
-export async function generateTextFor(
+/** 解析角色/模型/system；非流式生成和流式生成共用。 */
+function resolveGenerate(
   input: GenerateInput
-): Promise<{ ok: true; text: string } | { ok: false; failure: ChatSetupFailure }> {
+):
+  | { ok: true; model: LanguageModel; limit: LaneModelInfo['limit']; system?: string }
+  | { ok: false; failure: ChatSetupFailure } {
   const agent = resolveAgent(input.config, input.agentID);
   if (input.agentID && !agent) {
     return {
       ok: false,
       failure: { status: 400, code: 'invalid-request', message: '角色不存在', retryable: false },
+    };
+  }
+  const builtin = input.skill ? builtinSkillText(input.skill) : undefined;
+  if (input.skill && !builtin) {
+    return {
+      ok: false,
+      failure: {
+        status: 400,
+        code: 'invalid-request',
+        message: '内置技能不存在',
+        retryable: false,
+      },
     };
   }
   const ref = input.modelRef ?? agent?.model ?? defaultModelRef(input.config, agent);
@@ -596,15 +629,53 @@ export async function generateTextFor(
     };
   }
   const model = (input.modelFactory ?? createLanguageModel)(entry);
-  const system = [input.system, agent?.system]
+  const system = [input.system, agent?.system, builtin]
     .filter((value): value is string => typeof value === 'string' && value.length > 0)
     .join('\n\n');
-  const result = await generateText({
+  return {
+    ok: true,
     model,
-    prompt: input.prompt,
+    limit: entry.info.limit,
     ...(system ? { system } : {}),
-    maxOutputTokens: outputBudget(entry.info.limit),
+  };
+}
+
+export async function generateTextFor(
+  input: GenerateInput
+): Promise<{ ok: true; text: string } | { ok: false; failure: ChatSetupFailure }> {
+  const setup = resolveGenerate(input);
+  if (!setup.ok) return setup;
+  const result = await generateText({
+    model: setup.model,
+    prompt: input.prompt,
+    ...(setup.system ? { system: setup.system } : {}),
+    maxOutputTokens: outputBudget(setup.limit),
     abortSignal: AbortSignal.timeout(60_000),
   });
   return { ok: true, text: result.text };
+}
+
+/** 流式文本生成（存技能弹窗的 AI 重写），返回 UI message stream。 */
+export async function streamGenerateFor(
+  input: GenerateInput & { abortSignal?: AbortSignal }
+): Promise<
+  | { ok: true; stream: ReadableStream<InferUIMessageChunk<UIMessage>> }
+  | { ok: false; failure: ChatSetupFailure }
+> {
+  const setup = resolveGenerate(input);
+  if (!setup.ok) return setup;
+  const result = streamText({
+    model: setup.model,
+    prompt: input.prompt,
+    ...(setup.system ? { system: setup.system } : {}),
+    maxOutputTokens: outputBudget(setup.limit),
+    ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
+  });
+  return {
+    ok: true,
+    stream: toUIMessageStream({
+      stream: result.stream,
+      onError: () => '模型调用失败',
+    }),
+  };
 }

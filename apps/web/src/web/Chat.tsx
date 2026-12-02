@@ -600,7 +600,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
         <SaveSkillModal
           open={saveSkillOpen}
           blocks={blocks}
-          client={client}
+          conn={conn}
           location={conn.directory}
           model={model}
           onClose={() => setSaveSkillOpen(false)}

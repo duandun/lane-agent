@@ -1064,6 +1064,60 @@ describe('文件、生成与 CORS', () => {
     expect(huge.status).toBe(400);
   });
 
+  it('/v1/generate stream=true 返回 UI message stream', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[textDelta('流式'), finish()]]));
+    const res = await fetch(`${baseUrl}/v1/generate?location=${encodeURIComponent(root)}`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+      body: JSON.stringify({ prompt: '写一句', stream: true }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    expect(await res.text()).toContain('"delta":"流式"');
+  });
+
+  it('/v1/generate skill 注入 system，未知技能 400', async () => {
+    let prompt = '';
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async (params) => {
+        prompt = JSON.stringify(params.prompt);
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
+              c.enqueue({ type: 'text-delta', id: 't1', delta: '好' });
+              c.enqueue({ type: 'text-end', id: 't1' });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: usage(),
+              });
+              c.close();
+            },
+          }),
+        } as any;
+      },
+    });
+    const { baseUrl, token, root } = await start(model);
+    const ok = await fetch(`${baseUrl}/v1/generate?location=${encodeURIComponent(root)}`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+      body: JSON.stringify({ prompt: '写一句', stream: true, skill: 'create-skill' }),
+    });
+    expect(ok.status).toBe(200);
+    await ok.text();
+    expect(prompt).toContain('Create Skill');
+
+    const bad = await fetch(`${baseUrl}/v1/generate?location=${encodeURIComponent(root)}`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+      body: JSON.stringify({ prompt: 'x', skill: 'missing' }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
   it('CORS 只回放允许的 Origin，OPTIONS 204', async () => {
     const { baseUrl } = await start(mockModel([[jsonReply('好')]]), 60_000, {
       cors: ['http://localhost:5173'],

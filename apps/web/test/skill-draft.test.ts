@@ -5,7 +5,8 @@ import {
   hasTurnOperation,
   isSkillLoaded,
   parseSkill,
-  skillPrompt,
+  streamedSkillName,
+  transcript,
 } from '@core/lib/skillDraft';
 
 const snapshot = JSON.stringify({
@@ -211,26 +212,50 @@ describe('parseSkill', () => {
     expect(parsed?.body.startsWith('# 打开音乐并播放歌曲')).toBe(true);
   });
 
+  it('容忍前导说明和 yaml 包裹的 frontmatter', () => {
+    const parsed = parseSkill(
+      [
+        '这是生成的技能：',
+        '```yaml',
+        '---',
+        'name: demo',
+        'description: 演示',
+        '---',
+        '```',
+        '# Demo',
+        '正文',
+      ].join('\n')
+    );
+    expect(parsed?.name).toBe('demo');
+    expect(parsed?.body.startsWith('# Demo')).toBe(true);
+  });
+
   it('不是 SKILL.md 时返回 null', () => {
     expect(parseSkill('没有 frontmatter 的一段话')).toBeNull();
     expect(parseSkill('---\nname: x\n---\n')).toBeNull();
   });
 });
 
-describe('skillPrompt', () => {
-  it('带当前轮次的所有命令、失败原因和参考草稿', () => {
-    const prompt = skillPrompt(blocks, { bin: '/opt/bin/agent-desktop' });
-    expect(prompt).toContain('命令：agent-desktop click @s1:e1');
-    expect(prompt).toContain('（失败）输出：boom');
-    expect(prompt).toContain('命令：ls -la');
-    expect(prompt).toContain('/opt/bin/agent-desktop');
-    expect(prompt).toContain('<参考草稿>');
+describe('streamedSkillName', () => {
+  it('从流式半成品里取 name', () => {
+    expect(streamedSkillName('---\nname: music-pl')).toBe('music-pl');
+    expect(streamedSkillName('---\nname: "music-play"\ndescription: x')).toBe('music-play');
+    expect(streamedSkillName('---\ndescription: x')).toBeUndefined();
+  });
+});
+
+describe('transcript', () => {
+  it('带当前轮次的所有命令和失败原因', () => {
+    const text = transcript(blocks);
+    expect(text).toContain('命令：agent-desktop click @s1:e1');
+    expect(text).toContain('（失败）输出：boom');
+    expect(text).toContain('命令：ls -la');
   });
 
   it('只看当前轮次', () => {
-    const turnPrompt = skillPrompt(multiTurn, { bin: '/opt/bin/agent-desktop' });
-    expect(turnPrompt).toContain('命令：npm test');
-    expect(turnPrompt).not.toContain('@s1:e1');
-    expect(turnPrompt).not.toContain('把报告导出');
+    const text = transcript(multiTurn);
+    expect(text).toContain('命令：npm test');
+    expect(text).not.toContain('@s1:e1');
+    expect(text).not.toContain('把报告导出');
   });
 });

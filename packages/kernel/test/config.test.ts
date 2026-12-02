@@ -38,12 +38,14 @@ describe('loadLaneConfig', () => {
         instructions: ['project.md'],
         model: 'p/project',
         default_agent: 'a1',
+        exaApiKey: 'exa-key',
       })
     );
 
     const loaded = loadLaneConfig({ globalPath, location });
     expect(loaded.config.model).toBe('p/project');
     expect(loaded.config.default_agent).toBe('a1');
+    expect(loaded.config.exaApiKey).toBe('exa-key');
     expect(Object.keys(loaded.config.providers?.p.models ?? {})).toEqual(['m1', 'm2', 'm3']);
     expect(loaded.config.providers?.p.models?.m2.name).toBe('新二');
     expect(loaded.config.agents?.a1.system).toBe('新角色');
@@ -57,10 +59,7 @@ describe('loadLaneConfig', () => {
   it('非法 JSON 层被忽略，另一层仍生效', async () => {
     const { location, globalPath } = await setup();
     await writeFile(globalPath, '{ not json');
-    await writeFile(
-      join(location, '.lane', 'lane.json'),
-      JSON.stringify({ model: 'p/project' })
-    );
+    await writeFile(join(location, '.lane', 'lane.json'), JSON.stringify({ model: 'p/project' }));
     expect(loadLaneConfig({ globalPath, location }).config.model).toBe('p/project');
   });
 
