@@ -8,6 +8,7 @@ export type ModelConfig = {
   capabilities?: { input?: Array<'text' | 'image'> };
   limit?: { context?: number; output?: number };
   cost?: { input?: number; output?: number };
+  reasoningEffort?: 'low' | 'medium' | 'high';
 };
 
 export type ProviderConfig = {

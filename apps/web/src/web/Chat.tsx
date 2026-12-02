@@ -16,22 +16,19 @@ import {
 } from 'antd';
 import { Sender } from '@ant-design/x';
 import {
-  DeleteOutlined,
   DesktopOutlined,
-  EditOutlined,
   FileAddOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuOutlined,
   MenuUnfoldOutlined,
   MoonOutlined,
-  PlusOutlined,
   SunOutlined,
 } from '@ant-design/icons';
-import type { ModelRef, SessionInfo, SkillInfo } from '@lane/lane-protocol';
+import type { SessionInfo, SkillInfo } from '@lane/lane-protocol';
 import type { PhoneForm } from '@lane/protocol';
 import AgentPicker from '@core/components/AgentPicker';
-import CustomModelModal from '@core/components/CustomModelModal';
+import ModelPicker from '@core/components/ModelPicker';
 import Companion, { type CompanionState } from '@core/components/companion';
 import Messages from '@core/components/Messages';
 import PermissionModal from '@core/components/PermissionModal';
@@ -47,22 +44,12 @@ import { useWorkspaces } from '@core/hooks/useWorkspaces';
 import { appBridge } from '@core/lib/bridge';
 import { makeClient, type Conn } from '@core/lib/client';
 import { errorText } from '@core/lib/error';
-import { deleteProviderModel } from '@core/lib/laneConfig';
 import { hasTurnOperation, isSkillLoaded } from '@core/lib/skillDraft';
 import { stopLanAgent } from '@core/lib/socket';
-import { useAppStore, type CustomModel } from '@core/lib/store';
+import { useAppStore } from '@core/lib/store';
 import type { Workspace } from '@core/lib/workspaces';
 
 type ChatStatus = 'connecting' | 'online' | 'offline';
-
-type ModelOption = {
-  value: string;
-  label: string;
-  providerID: string;
-  modelID: string;
-};
-
-const CUSTOM_ADD_VALUE = '__custom_add__';
 
 const THEME_ITEMS = [
   { key: 'auto', label: '跟随系统', icon: <DesktopOutlined /> },
@@ -167,14 +154,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   // 已发送内容的最近 10 条，最新在前；上箭头依次回填。
   const historyRef = useRef<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
-  const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
-  const [modelsReady, setModelsReady] = useState(false);
-  const [customOpen, setCustomOpen] = useState(false);
+  const [agentModelOptions, setAgentModelOptions] = useState<{ value: string; label: string }[]>(
+    []
+  );
   const [saveSkillOpen, setSaveSkillOpen] = useState(false);
   const [view, setView] = useState<'chat' | 'trajectory'>('chat');
-  const [editingModel, setEditingModel] = useState<CustomModel | null>(null);
-  const customModels = useAppStore((state) => state.customModels);
-  const removeCustomModel = useAppStore((state) => state.removeCustomModel);
   const { message } = AntdApp.useApp();
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [selectedSkill, setSelectedSkill] = useState<SkillInfo | null>(null);
@@ -212,146 +196,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     }
   }
 
-  // 当前工作区可用的模型；内核每次请求重新读配置，保存后重新拉一次即可。
-  async function loadModels() {
-    try {
-      const page = await client.model.list(
-        conn.directory ? { location: conn.directory } : {}
-      );
-      const options = page.data.map((item) => ({
-        value: `${item.provider}/${item.id}`,
-        label: item.name ?? item.id,
-        providerID: item.provider,
-        modelID: item.id,
-      }));
-      setModelOptions(options);
-    } catch {
-      // 模型列表属于可选 UI；失败时使用服务端默认模型。
-    }
-  }
-
-  useEffect(() => {
-    void loadModels();
-  }, [client, conn.directory]);
-
-  const modelSelectOptions = [
-    ...modelOptions,
-    {
-      value: CUSTOM_ADD_VALUE,
-      label: '添加自定义模型',
-      providerID: '',
-      modelID: '',
-      className: 'model-add-option',
-    },
-  ];
-
-  const currentCustomModel =
-    customModels.find(
-      (item) => item.providerID === model?.providerID && item.modelID === model?.id
-    ) ?? null;
-
-  async function deleteCustomModel(custom: CustomModel) {
-    if (currentCustomModel === custom) return;
-    try {
-      await deleteProviderModel(client, conn.directory, custom.providerID, custom.modelID);
-      removeCustomModel(custom);
-      message.success('自定义模型已删除');
-      // 等删掉的模型从目录里消失，避免 reload 期间拿到旧列表留在下拉里。
-      await loadModels();
-    } catch (cause) {
-      message.error(errorText(cause));
-    }
-  }
-
-  /** 模型下拉的卡片式布局：状态点、名称、自定义标记、Provider。 */
-  function renderModelOption(option: {
-    value?: unknown;
-    label?: ReactNode;
-    data?: ModelOption;
-  }): ReactNode {
-    if (String(option.value) === CUSTOM_ADD_VALUE) {
-      return (
-        <span className="flex w-full items-center justify-center gap-1.5 text-[13px] text-(--muted)">
-          <PlusOutlined className="text-[11px]" />
-          添加自定义模型
-        </span>
-      );
-    }
-
-    // 自定义字段挂在 option.data 上，FlattenOptionData 不会把它们展开到顶层。
-    const { providerID = '', modelID = '' } = option.data ?? {};
-    const label = option.data?.label ?? option.label;
-    const selected = !!model && `${providerID}/${modelID}` === `${model.providerID}/${model.id}`;
-    const custom = customModels.find(
-      (item) => item.providerID === providerID && item.modelID === modelID
-    );
-
-    return (
-      <div className="group flex w-full min-w-0 items-center gap-2.5">
-        <span
-          className={`h-2 w-2 shrink-0 rounded-full ${selected ? 'bg-(--ok)' : 'bg-(--line)'}`}
-        />
-        <span className="min-w-0 truncate text-[13px] text-(--text)">{label}</span>
-        {custom && (
-          <span className="shrink-0 rounded-full border border-(--accent)/30 bg-(--accent)/10 px-1.5 py-px text-[11px] leading-4 text-(--accent)">
-            自定义
-          </span>
-        )}
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          {/* 自定义模型悬停时用编辑/删除按钮替换 provider ID。 */}
-          <span
-            className={`font-mono text-[11px] text-(--muted) ${selected ? 'hidden' : ''} ${
-              custom ? 'group-hover:hidden' : ''
-            }`}
-          >
-            {providerID}
-          </span>
-          {custom && (
-            <span
-              className="hidden items-center group-hover:flex"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <Button
-                size="small"
-                type="text"
-                title="编辑"
-                icon={<EditOutlined />}
-                onClick={() => {
-                  setEditingModel(custom);
-                  setCustomOpen(true);
-                }}
-              />
-              <Button
-                size="small"
-                type="text"
-                danger
-                title={selected ? '当前模型不能删除' : '删除'}
-                disabled={selected}
-                icon={<DeleteOutlined />}
-                onClick={() => void deleteCustomModel(custom)}
-              />
-            </span>
-          )}
-        </span>
-      </div>
-    );
-  }
-
-  function pickModel(value: string) {
-    const slash = value.indexOf('/');
-    if (slash < 0) return;
-    const ref = { providerID: value.slice(0, slash), id: value.slice(slash + 1) };
-    setModel(ref);
-  }
-
   // 桌面端才提供 skill 选择；Web 端直接跳过。会话创建前 skill 列表可能为空，所以等 sessionID。
   async function refreshSkills(): Promise<SkillInfo[]> {
     if (!sessionID) return [];
     try {
-      const result = await client.skill.list(
-        conn.directory ? { location: conn.directory } : {}
-      );
+      const result = await client.skill.list(conn.directory ? { location: conn.directory } : {});
       setSkills(result.data);
       return result.data;
     } catch {
@@ -512,32 +361,8 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
               client={client}
               location={conn.directory}
               agentID={agentID}
-              modelOptions={modelOptions.map((item) => ({ value: item.value, label: item.label }))}
+              modelOptions={agentModelOptions}
               onSwitch={setAgent}
-            />
-            <Select
-              className="w-[200px]! max-sm:w-[130px]!"
-              style={{ maxHeight: 'none' }}
-              placeholder="选择模型"
-              value={model ? `${model.providerID}/${model.id}` : undefined}
-              options={modelSelectOptions}
-              optionRender={renderModelOption}
-              classNames={{ popup: { root: 'model-picker' } }}
-              onChange={(value) => {
-                if (value === CUSTOM_ADD_VALUE) {
-                  setEditingModel(null);
-                  setCustomOpen(true);
-                  return;
-                }
-                pickModel(value);
-              }}
-              popupMatchSelectWidth={false}
-              showSearch={{
-                filterOption: (input, option) =>
-                  `${option?.label ?? ''} ${option?.providerID ?? ''}`
-                    .toLowerCase()
-                    .includes(input.toLowerCase()),
-              }}
             />
             <Typography.Text type="secondary" className="text-xs!">
               {meta.label}
@@ -716,10 +541,15 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                         />
                       )}
                     </Flex>
-                    <Flex align="center" gap={8}>
-                      <Typography.Text type="secondary" className="text-xs!">
+                    <Flex align="center" gap={6}>
+                      <Typography.Text type="secondary" className="text-xs! max-sm:hidden!">
                         Enter 发送 · Shift+Enter 换行
                       </Typography.Text>
+                      <ModelPicker
+                        client={client}
+                        location={conn.directory}
+                        onOptionsChange={setAgentModelOptions}
+                      />
                     </Flex>
                   </Flex>
                 }
@@ -734,23 +564,6 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
           request={queue[0]}
           count={queue.length}
           onReply={(decision) => void reply(decision)}
-        />
-
-        <CustomModelModal
-          open={customOpen}
-          client={client}
-          directory={conn.directory}
-          current={model}
-          editing={editingModel}
-          onClose={() => {
-            setCustomOpen(false);
-            setEditingModel(null);
-          }}
-          onSaved={async (saved) => {
-            // 等新模型真的出现在目录里再切换，reload 期间列表会短暂为空或还是旧的。
-            await loadModels();
-            setModel({ providerID: saved.providerID, id: saved.modelID });
-          }}
         />
 
         <SaveSkillModal

@@ -8,7 +8,13 @@ export type PhonePairing = {
   code: string;
   url: string;
   qr: string;
+  expiresAt: number;
 };
+
+/** 配对码是否还在有效期内。 */
+export function pairingActive(pair: PhonePairing | null, now = Date.now()): boolean {
+  return !!pair && pair.expiresAt > now;
+}
 
 /**
  * 同步给手机的对话快照：保留 user / assistant / system / 文件改动，
@@ -55,5 +61,8 @@ export async function requestPhonePairing(hints?: {
   }
   sessionStorage.setItem(PHONE_CODE_KEY, data.code);
   joinPhoneRoom(data.code);
-  return { code: data.code, url: data.url ?? '', qr: data.qr };
+  // 旧版中继不返回 expiresAt，按服务端同样的 2 小时 TTL 兜底。
+  const expiresAt =
+    typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 2 * 60 * 60 * 1000;
+  return { code: data.code, url: data.url ?? '', qr: data.qr, expiresAt };
 }

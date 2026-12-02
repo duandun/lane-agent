@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { createUIMessageStreamResponse, generateText, safeValidateUIMessages } from 'ai';
@@ -82,6 +83,7 @@ function toInfo(s: StoredSession): SessionInfo {
 export function createLaneServer(opts: LaneServerOptions): Express {
   const app = express();
   const db: Database = openDatabase(opts.databasePath);
+  const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents', 'skills');
   const running = new Map<string, Running>();
   /** 挂起的表单：toolCallId → 等待中的 Promise。 */
   const forms = new Map<
@@ -205,7 +207,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     '/v1/skills',
     route(async (req, res) => {
       await locationOf(req.query.location);
-      res.json({ data: listSkills(opts.skillsRoot).map((entry) => entry.info) });
+      res.json({ data: listSkills(skillsRoot).map((entry) => entry.info) });
     })
   );
 
@@ -437,7 +439,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         : [];
       let skills: Array<{ id: string; name: string; text: string }>;
       try {
-        skills = await resolveSkills(skillIDs, opts.skillsRoot);
+        skills = await resolveSkills(skillIDs, skillsRoot);
       } catch (error) {
         if (error instanceof SkillNotFoundError) {
           return fail(res, 400, 'invalid-request', error.message);
@@ -476,6 +478,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         'system',
         ...identity.map((_text, index) => `identity:${index + 1}`),
         ...(agentID ? [`agent:${agentID}`] : []),
+        ...(entry.info.reasoningEffort ? [`reasoning:${entry.info.reasoningEffort}`] : []),
         ...skills.map((skill) => `skill:${skill.id}`),
       ];
 
@@ -537,6 +540,8 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           root: location,
           messages,
           instructions,
+          configPaths: [opts.configPath, join(location, '.lane', 'lane.json')],
+          skillsRoot,
           agentID,
           context,
           ...(compaction ? { compaction } : {}),

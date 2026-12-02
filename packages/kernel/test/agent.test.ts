@@ -154,6 +154,7 @@ describe('runChat step 元数据', () => {
     await writeFile(join(root, 'a.txt'), 'hello');
     let prompt = '';
     let maxOut: number | undefined;
+    let reasoning: unknown;
     let call = 0;
     const model = new MockLanguageModelV4({
       provider: 'test',
@@ -161,6 +162,7 @@ describe('runChat step 元数据', () => {
       doStream: async (params) => {
         prompt = JSON.stringify(params.prompt);
         maxOut = params.maxOutputTokens;
+        reasoning = (params.providerOptions as any)?.openaiCompatible?.reasoningEffort;
         const step = call++;
         return {
           stream: new ReadableStream({
@@ -205,12 +207,15 @@ describe('runChat step 元数据', () => {
         capabilities: { input: ['text'] },
         limit: { context: 200_000, output: 50_000 },
         cost: { input: 1, output: 2 },
+        reasoningEffort: 'high',
       },
       root,
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: ['身份指令', '角色指令', '技能正文'],
       agentID: 'build',
       context: ['system', 'identity', 'agent:build', 'skill:demo'],
+      configPaths: ['/data/lane.json', '/work/.lane/lane.json'],
+      skillsRoot: '/data/skills',
     });
 
     const chunks: any[] = [];
@@ -247,5 +252,10 @@ describe('runChat step 元数据', () => {
     expect(prompt).toContain('角色指令');
     expect(prompt).toContain('技能正文');
     expect(maxOut).toBeGreaterThan(0);
+    expect(reasoning).toBe('high');
+    expect(prompt).toContain('当前推理强度：高');
+    expect(prompt).toContain('/data/lane.json');
+    expect(prompt).toContain('/work/.lane/lane.json');
+    expect(prompt).toContain('技能目录：/data/skills');
   });
 });

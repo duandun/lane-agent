@@ -4,6 +4,7 @@ import {
   LANE_IDENTITY_PATH,
   configuredModelValues,
   seedLaneIdentity,
+  withModelReasoningEffort,
 } from '@core/lib/laneConfig';
 
 /** 内存文件系统，记录调用顺序，模拟 LaneClient 的 file 接口。 */
@@ -40,6 +41,16 @@ describe('configuredModelValues', () => {
         },
       })
     ).toEqual(['custom-a/one', 'custom-a/two', 'custom-b/three']);
+  });
+});
+
+describe('withModelReasoningEffort', () => {
+  it('写入/清除模型级 reasoningEffort，保留其它模型字段', () => {
+    const config = { providers: { p: { models: { m: { name: 'M' } } } } };
+    withModelReasoningEffort(config, 'p', 'm', 'high');
+    expect(config.providers.p.models.m).toEqual({ name: 'M', reasoningEffort: 'high' });
+    withModelReasoningEffort(config, 'p', 'm', 'auto');
+    expect(config.providers.p.models.m).toEqual({ name: 'M' });
   });
 });
 

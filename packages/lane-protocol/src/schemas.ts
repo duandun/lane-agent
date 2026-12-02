@@ -41,6 +41,7 @@ export const LaneModelInfoSchema = z.object({
   capabilities: z.object({ input: z.array(z.enum(['text', 'image'])) }),
   limit: z.object({ context: z.number(), output: z.number() }),
   cost: z.object({ input: z.number(), output: z.number() }),
+  reasoningEffort: z.enum(['low', 'medium', 'high']).optional(),
 });
 export type LaneModelInfo = z.infer<typeof LaneModelInfoSchema>;
 

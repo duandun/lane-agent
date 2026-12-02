@@ -77,10 +77,12 @@ export default function CustomModelModal({
       // 留空时沿用之前保存的 Key。
       const key = apiKey.trim() || '';
       // 编辑时改了模型 ID，就把旧模型从配置里挪走，避免留下失效条目。
+      const previous = editing && editing.modelID !== mid ? models[editing.modelID] : models[mid];
       if (editing && editing.modelID !== mid) delete models[editing.modelID];
       // 兼容不支持 developer role 的 OpenAI 兼容接口，统一按模型参数关掉。
       // 截图会以 base64 内联重发，文本模型声明支持图片会撑爆请求体，所以默认只给文本。
       models[mid] = {
+        ...((previous as Record<string, unknown> | undefined) ?? {}),
         name: mid,
         settings: { supportsDeveloperRole: false },
         capabilities: { input: vision ? ['text', 'image'] : ['text'] },

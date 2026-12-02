@@ -92,6 +92,7 @@ function infoOf(providerID: string, modelID: string, config: ModelConfig): LaneM
       input: config.cost?.input ?? fallback?.cost.input ?? 0,
       output: config.cost?.output ?? fallback?.cost.output ?? 0,
     },
+    ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
   };
 }
 
