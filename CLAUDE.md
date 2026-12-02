@@ -66,13 +66,13 @@ npx tsc --noEmit -p apps/mobile/tsconfig.json
   - `agent.ts` — `ToolLoopAgent`、`SYSTEM`、工具组装、权限模式、step 汇总、压缩触发、失败分类。
   - `tools.ts` — read/write/edit/bash/grep/glob；`resolveWithin` 用词法校验 + realpath 防越界。
   - `db.ts` — `node:sqlite`；session/message 表，消息按 `UIMessage` JSON 存，cursor 分页。
-  - `config.ts` / `models.ts` / `agents.ts` / `skills.ts` / `compaction.ts` / `forms.ts` / `websearch.ts` / `auth.ts` / `locations.ts`。
+  - `config.ts` / `models.ts` / `agents.ts` / `skills.ts` / `compaction.ts` / `forms.ts` / `websearch.ts` / `builtinSkills.ts` / `auth.ts` / `locations.ts`。`builtin-skills/*.md` 放内置技能正文（如 create-skill），构建时整目录复制到 bundle 旁，由 `builtinSkills.ts` 按 id 读取。
   - `embedded-host.ts` — 同时是可执行宿主（监听 `process.parentPort`）和 `main.ts` 的启动器；`main.ts` 是手动 CLI。
 - `apps/web/src/web/` — 渲染进程入口与页面：`App`（连接态切换）、`Connect`、`Chat`。
 - `apps/web/src/core/` — 渲染侧共用代码：`components/`、`hooks/`（`useLaneSession`、`useLaneChat`、`useWorkspaces`、`useTrajectory`、`usePhoneSync`、`useThemeMode`、`useAttachments`）、`lib/`（`laneClient`、`laneConfig`、`laneBlocks`、`sessionBootstrap`、`workspaces`、`store`、`socket`/`phone`、`bridge`、`blocks`、`trajectory`）、`styles.css`。
 - `apps/desktop/src/` — Electron 主进程（独立 tsconfig，NodeNext，`rootDir: src`）：`main.ts` 静态服务 + 窗口；`embedded.ts` 起内核 utilityProcess；`service.ts` 决定 `<userData>/lane` 数据目录和 CORS；`ipc/` 暴露 Node 能力；`phoneLan.ts` 局域网手机端点；`skill.ts` 安装 agent-desktop。
-- `apps/mobile/` — 手机页 `src/routes/phone.tsx` 与监控页，`vite.config.ts` 把 `/api`、`/socket.io` 代理到 6060。
-- `apps/server/src/server.js` — Express 5 + Socket.IO；事件名与限额在 `packages/protocol` 和这里各保留一份。
+- `apps/mobile/` — 手机页 `src/routes/phone.tsx`、监控页 `src/routes/index.tsx`；`src/lib/phoneSession.ts` 是模块级连接单例（切路由不重连、保持 LAN/中继/presence socket 和消息状态）；手机页固定一屏，只有消息区滚动，监控表格固定列宽后横向滚动；`vite.config.ts` 把 `/api`、`/socket.io` 代理到 6060。
+- `apps/server/src/server.js` — Express 5 + Socket.IO；事件名与限额在 `packages/protocol` 和这里各保留一份；`phone join` 支持 `presence: true`（只记在线状态、不进房间），供局域网直连设备出现在监控页。
 
 Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷入）用写死端口的本地 HTTP 服务（`http://localhost:5173`）提供给窗口，而不是 `file://`——内核 CORS 按 Origin 放行，固定 origin 才能一次配好。dev 下直接加载 Vite。`apps/desktop` 的 `build` 会先清空 `dist-electron`，再用 `bun build packages/kernel/src/embedded-host.ts --target node --outfile dist-electron/lane-host.mjs` 打包内核，最后 `tsc`。
 
@@ -87,13 +87,14 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - 模型：`/v1/models?location=` 从合并后的 `lane.json` providers 构建；每个请求重新读配置、建模型，没有 reload。模型元数据优先级：模型配置 → 静态表 → 保守默认（text only、200k context、cost 0）。
 - 角色：`/v1/agents?location=` 读 `lane.json` 的 `agents`（过滤 `mode: subagent` / `hidden`）；`/v1/chat` 的 `agent` 随请求发送。instructions 顺序：`SYSTEM` → 配置 `instructions` 文件 → 角色 `system` → 选中技能正文。
 - 技能：只读 `~/.agents/skills/*/SKILL.md`；选中技能的正文注入本轮 instructions，不做模型可调技能工具。
+- 存为技能：弹窗把当前轮次 `transcript` 发给 `POST /v1/generate`（`stream: true` + `skill: 'create-skill'`），`useCompletion` 流式回填名称并展示全文，结束后 `parseSkill` 写回 name/description/body；`skill` 从 `builtin-skills/<id>.md` 读取并拼进 system，未知 id 返回 400。非流式 `/v1/generate` 仍返回 `{ text }`。
 - 工作区：id = `realpath(location)`。左栏 `useWorkspaces` 维护本地 `knownWorkspaces`，展开/切换用 `session.list({ location })` 懒加载；添加目录先调 `GET /v1/locations/resolve` 归一化。跨工作区点会话会把 `conn.directory` 换成会话的 `location`，并通过 store 的 `pending` 告诉 `useLaneSession` 打开哪一条（或新建）。
 - 轨迹：assistant `metadata.steps`（耗时、tokens、cost、finish、firstToken）随流写回；`useTrajectory` 用 `session.messages` 独立分页，`laneBlocks.toSessionMessageInfo` 做适配；上下文面板只显示标签（`metadata.context`），不存指令全文。
 - 压缩：发送前按字符估算 tokens，超过 `context - max(16k, 15%)` 自动摘要；保留最近 6 条，摘要写成 `role: system` + `metadata.kind: 'compaction'`。上游超长错误再压缩重试一次；摘要失败退化为机械截断。
 - 自定义模型：桌面端写 `<userData>/lane/lane.json`（`config:read` / `config:write`），浏览器版写项目 `.lane/lane.json`（`/v1/files`）。自定义角色则始终写项目 `.lane/lane.json`。自定义模型统一 `package: 'openai-compatible'`，API Key 明文写 `settings.apiKey`。
 - 身份指令：每次打开项目都 `seedLaneIdentity` 兜底——桌面端写 `<userData>/lane/lane-identity.md` 并把绝对路径追加进 app 级 `lane.json` 的 `instructions`；浏览器版写项目 `.lane/lane-identity.md` + 项目配置。文件已存在不覆盖。
-- 手机同步：`packages/protocol` 定义事件名、`PhoneMessage` 和限额；web 端 `core/lib/socket.ts` / `phone.ts` 发送，mobile 端 `routes/phone.tsx` 接收，server 只做房间转发与校验。手机提交的表单答案回传后，由桌面端调内核的 `forms/:id/reply`。
-- 手机直连：桌面配对时由 `apps/desktop/src/phoneLan.ts` 起一个局域网 Socket.IO 端点（token 鉴权、只转发同一连接码）；二维码里带 `lan` 候选和 `token`，手机端先探测直连、失败或断线回退中继。浏览器版没有 `appBridge`，只走中继。
+- 手机同步：`packages/protocol` 定义事件名、`PhoneMessage` 和限额；web 端 `core/lib/socket.ts` / `phone.ts` 发送，mobile 端 `lib/phoneSession.ts` 接收并常驻连接，server 只做房间转发与校验。手机提交的表单答案回传后，由桌面端调内核的 `forms/:id/reply`。局域网直连的手机额外用 `presence: true` 的中继连接上报在线状态，监控页 `/api/connections` 才能看到全部设备。
+- 手机直连：桌面配对时由 `apps/desktop/src/phoneLan.ts` 起一个局域网 Socket.IO 端点（token 鉴权、只转发同一连接码）；二维码里带 `lan` 候选和 `token`，手机端先探测直连、失败或断线回退中继。浏览器版没有 `appBridge`，只走中继。连接生命周期挂在 `phoneSession`，在手机/监控页之间切换不会重新握手。
 - 配对码：中继在内存里保存 2 小时并返回 `expiresAt`；桌面端 `core/lib/phone.ts` 用它判断二维码是否还有效。
 
 ### Node 能力（IPC）

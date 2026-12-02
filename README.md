@@ -42,12 +42,12 @@ Lane 内核（Electron utilityProcess 内嵌）
 - **会话历史**：SQLite 持久化，左侧按工作区（canonical 目录）分组，展开可切换、新建、重命名和删除会话；工作区可添加、重命名、在文件夹中展示；窄屏收进抽屉。
 - **模型与角色**：模型下拉显示状态点、模型名、provider ID、自定义标记和推理强度；自定义 OpenAI 兼容模型可以定义任意多个。角色从 `lane.json` 的 `agents` 读取，内置五个默认角色模板在首次连接目录时写入项目配置。
 - **权限模式**：输入框左侧可切「仅可查看 / 工作区内修改 / 完全权限」。审批是单次允许或拒绝，没有「总是允许」。
-- **技能**：输入框可挑选 skill 注入本轮；当前轮次的操作可提取成 `SKILL.md` 草稿，保存到 `~/.agents/skills`，刷新技能列表即可复用；「用 AI 重写」走内核的 `/v1/generate`。
+- **技能**：输入框可挑选 skill 注入本轮；当前轮次的操作可提取成 `SKILL.md` 草稿，保存到 `~/.agents/skills`。「用 AI 重写」走内核 `/v1/generate` 的流式接口，按内置 `create-skill` 规范生成：边流边回填名称，结束后解析回名称/描述/正文。
 - **文件改动卡片**：`edit` / `write` 工具会在对话里展开成 git 风格的 diff——文件名、`+N −N`、词级高亮的增删行；diff 用 jsdiff 计算。
 - **对话轨迹**：header 可切到「轨迹」，按轮次和步骤查看思考、工具与回复；轨迹带按输入/模型/工具分层，点色块可定位记录；支持搜索、折叠、详细模式（耗时、TTFT、token、成本）和完整输入输出检查器。上下文面板只显示标签，不存指令全文。
 - **上下文压缩**：接近模型上下文上限时自动摘要旧历史，保留最近 6 条；上游返回超长错误时压缩后重试一次。
-- **联网搜索**：内置 `web_search` 工具（Exa）。可配 `exaApiKey` 或 `EXA_API_KEY`，不配时走匿名免费层（有限流）。
-- **手机联动**：桌面端点「手机连接」生成 6 位连接码和二维码，手机扫码后可以收发消息，agent 的对话快照（含文件改动）实时同步到手机，也能回答 `question` 表单。手机和电脑在同一局域网时优先直连桌面端，否则自动回退服务器中继。
+- **联网搜索**：内置 `web_search`。配 `exaApiKey` / `EXA_API_KEY` 走 Exa；模型属于官方 `api.deepseek.com` provider 时改用 DeepSeek 独立 Search API（按次计费）；都没有时走 Exa 匿名免费层（有限流）。
+- **手机联动**：桌面端点「手机连接」生成 6 位连接码和二维码，手机扫码后可以收发消息、回答 `question` 表单，对话快照实时同步。同一局域网优先直连，否则回退中继；在手机页和监控页之间切换不会重新连接。监控页会列出中继连接，局域网直连设备通过 presence 上报后也会出现，表格固定列宽、可横向滚动查看全部列。
 - **智能伙伴**：可拖拽的小鹰 / 小猫，按 agent 状态（思考、说话、执行、等待、报错）播放不同动画，顶栏可切换。
 - **主题**：跟随系统 / 浅色 / 深色。
 - **持久化**：主题、伙伴、模型偏好、权限模式、自定义模型/角色、已知工作区和连接目录统一存在 zustand store 的 `lane.store` 里；桌面端的服务地址和 token 每次启动重新下发，不落盘。
@@ -241,9 +241,9 @@ bun run electron:package:win:portable  # 同上，出 Windows x64 免安装版
 
 ## 手机端与中继服务
 
-- `apps/server`：Express + Socket.IO，负责生成 6 位配对码、按连接码划分房间、转发消息、快照和表单答案；连接码在内存里保存 2 小时并返回 `expiresAt`，配对/广播有简单限流。
+- `apps/server`：Express + Socket.IO，负责生成 6 位配对码、按连接码划分房间、转发消息、快照和表单答案；连接码在内存里保存 2 小时并返回 `expiresAt`，配对/广播有简单限流。`phone join` 支持 `presence: true`：只记录在线状态、不进房间，让局域网直连设备也能出现在监控页。
 - `apps/desktop`：配对期间在 Electron 主进程里额外开一个只监听局域网的 Socket.IO 端点（一次性 token 鉴权），二维码里带上网卡候选地址；手机优先直连，超时或断线后回退中继。浏览器版没有这个能力，只走中继。
-- `apps/mobile`：扫码后打开的手机页面，先逐个尝试局域网候选，失败再连服务器；加入房间后接收 agent messages 快照，发消息统一走 socket 的 `chat message`，也能回答 `question` 表单。
+- `apps/mobile`：扫码后打开的手机页面，先逐个尝试局域网候选，失败再连服务器。连接状态放在 `src/lib/phoneSession.ts` 的模块级单例里，切到监控页再回来不会重新握手；手机页固定一屏，只有消息区滚动；监控页轮询 `/api/connections`，表格固定列宽、横向滚动。
 
 本地联调：
 
@@ -380,6 +380,9 @@ apps/
       phone-lan.check.ts     手机局域网端点检查
     dist/、dist-electron/  构建产物（不提交）
   mobile/              手机 Web（原 lane-serve/web，TanStack Start SPA）
+    src/lib/phoneSession.ts  常驻连接单例（LAN / 中继 / presence + 消息状态）
+    src/routes/phone.tsx     手机对话页（固定一屏）
+    src/routes/index.tsx     连接监控页（固定列宽表格）
   server/              中继服务（原 lane-serve/server，Express + Socket.IO）
   welcome/             产品官网（TanStack Start SSR + Nitro，Vercel 部署）
 packages/
@@ -391,7 +394,8 @@ packages/
       db.ts              node:sqlite 会话与消息存储
       config.ts          global + project lane.json 合并
       models.ts          模型目录与 OpenAI 兼容 provider
-      agents.ts / skills.ts / compaction.ts / forms.ts / websearch.ts
+      agents.ts / skills.ts / compaction.ts / forms.ts / websearch.ts / builtinSkills.ts
+      builtin-skills/    内置技能正文（create-skill 等，构建时复制到产物旁）
       auth.ts / locations.ts
       embedded-host.ts   utilityProcess 宿主 / 启动器
       main.ts            手动 CLI
