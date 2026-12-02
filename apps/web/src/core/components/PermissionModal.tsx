@@ -1,15 +1,17 @@
 import { Button, Modal, Space, Tag, Typography } from 'antd';
 import type { ApprovalRequest } from '../hooks/useLaneSession';
 
-/** 待处理工具授权请求的弹窗；AI SDK 审批是单次布尔，没有「总是允许」。 */
+/** 待处理工具授权请求的弹窗：单次允许/拒绝，也可切到完全权限让后续调用不再询问。 */
 export default function PermissionModal({
   request,
   count,
   onReply,
+  onFullPermission,
 }: {
   request?: ApprovalRequest;
   count: number;
   onReply: (decision: 'once' | 'reject') => void;
+  onFullPermission: () => void;
 }) {
   const input = request?.input ? JSON.stringify(request.input, null, 2) : '';
   return (
@@ -27,6 +29,9 @@ export default function PermissionModal({
       footer={[
         <Button key="reject" danger onClick={() => onReply('reject')}>
           拒绝
+        </Button>,
+        <Button key="full" onClick={onFullPermission} title="批准本次，并让后续工具调用不再询问">
+          切换完全权限
         </Button>,
         <Button key="once" type="primary" onClick={() => onReply('once')}>
           允许本次

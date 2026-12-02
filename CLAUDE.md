@@ -81,7 +81,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - `useLaneSession` 是聊天状态的唯一来源：内部 `useLaneChat`（`useChat` + `DefaultChatTransport`）向 `POST /v1/chat` 发完整 UIMessage 历史，REST 负责打开/分页/表单。消费的是 AI SDK UI message stream，没有自研 SSE 信封，也没有旧的 `session.execution.*` 事件。
 - `/v1/chat` 不整段替换历史：先按 id `mergeMessages(clientHistory)`，`truncateAfter` 用于重新生成（删除目标消息之后的回答）；随后从 DB 读完整历史作为本轮输入。结束时把 `run.messages` 按 id 写回；压缩会用 `replaceMessages` 丢掉更早的历史。自动标题取 DB 里第一条 user 文本的前 30 字。
 - 运行完成/失败/中断由 `useChat` 的 status 与 assistant `metadata.output/error` 表达。单轮 step 上限由角色的 `steps` 配置决定，默认不限制；配置后达到上限会写 `metadata.stoppedByLimit` 并追加一条 system notice，用户输入「继续」可接着处理。
-- 权限：AI SDK `toolApproval`。`permissionMode` 三档：`read-only`（write/edit/bash 审批）、`workspace`（write/edit 免审批，bash 仍审批）、`full`（全部免审批）。审批结果是单次布尔，只有允许/拒绝，没有「总是允许」；手机端不能审批。
+- 权限：AI SDK `toolApproval`。`permissionMode` 三档：`read-only`（write/edit/bash 审批）、`workspace`（write/edit 免审批，bash 仍审批）、`full`（全部免审批）。审批结果是单次布尔；弹窗在允许/拒绝之外提供「切换完全权限」，同时批准本次并让后续调用不再询问；手机端不能审批。
 - 表单：`question` 工具的 `execute` 在服务端内存注册表里挂起，客户端用 `POST /v1/sessions/:id/forms/:formID/reply` 回答或取消；服务重启后未回答的表单丢失。
 - 工具：read/grep/glob 只读；write/edit/bash 需审批；bash 在 workspace root 执行、10s 超时；`web_search` 优先用 `lane.json` 的 `exaApiKey` 或环境变量 `EXA_API_KEY` 走 Exa，模型属于官方 `api.deepseek.com` provider 时改用 DeepSeek 独立 Search API（`/v1/tools/search`，按次计费），都没有时才走 Exa 匿名免费层。
 - 模型：`/v1/models?location=` 从合并后的 `lane.json` providers 构建；每个请求重新读配置、建模型，没有 reload。模型元数据优先级：模型配置 → 静态表 → 保守默认（text only、200k context、cost 0）。
@@ -133,7 +133,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - 压缩只有自动阈值和上游超长重试；没有手动 `/compact`、后台预计算或按 token 精确保留窗口。
 - 技能只读 `~/.agents/skills`；旧 `~/.config/opencode/skills` 的自定义技能不会自动迁移，项目级技能目录不再读取。
 - 旧 `opencode.db` / `opencode.json` 不导入也不读取；`lane.db` 从空库开始，供应商和角色要在 `lane.json` 重新填。
-- 审批只有允许/拒绝，没有「总是允许」；手机端不能审批 write/bash。挂起审批和表单只存在内存，服务重启后丢失。
+- 审批默认单次允许/拒绝，权限弹窗可切到完全权限；手机端不能审批 write/bash。挂起审批和表单只存在内存，服务重启后丢失。
 - 附件 UI 在 M3 未接线（`AttachmentButton` / `useAttachments` 仍在，但 `Chat` 没有渲染）。
 - 没有 git 根归并：同一仓库的父子目录会显示为两个工作区；工作区重命名只存本地 localStorage，不跨设备同步。
 - 浏览器版必须手动启动内核并填 token；`packages/kernel/src/main.ts` 的 CORS 写死 `http://localhost:5173` / `http://127.0.0.1:5173`，部署到公网域名需要改 CORS 或用同源反向代理。

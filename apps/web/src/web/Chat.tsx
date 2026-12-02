@@ -595,6 +595,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
           request={queue[0]}
           count={queue.length}
           onReply={(decision) => void reply(decision)}
+          onFullPermission={() => {
+            setPermissionMode('full');
+            void reply('once');
+            message.success('已切换到完全权限，后续工具调用不再询问');
+          }}
         />
 
         <SaveSkillModal
