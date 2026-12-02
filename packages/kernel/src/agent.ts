@@ -35,7 +35,10 @@ import { makeFileTools, type KernelTool } from './tools';
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
 export const SYSTEM =
   '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。' +
-  '最终回复必须使用 JSON 结构（message/filesChanged/nextSteps）。';
+  '最终回复必须是一个 JSON 对象，可用字段：message（给用户看的正文）、' +
+  'filesChanged（改动过的文件路径数组）、nextSteps（可选的后续步骤数组）。' +
+  '示例：{"message":"已修改","filesChanged":["src/a.ts"],"nextSteps":[]}。' +
+  '不要用 Markdown 代码块包裹 JSON。';
 
 // 失败体只回传脱敏文案，绝不带原始错误文本或堆栈。
 export const UPSTREAM_FAILURE: LaneErrorBody = {
@@ -218,8 +221,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   }
   const tools = buildAgentTools(kernelTools);
   const steps: LaneStep[] = [];
-  const context =
-    input.context ?? ['system', ...(input.agentID ? [`agent:${input.agentID}`] : [])];
+  const context = input.context ?? ['system', ...(input.agentID ? [`agent:${input.agentID}`] : [])];
   const created = Date.now();
 
   const markFirstToken = (streamStep: number) => {
@@ -230,7 +232,8 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
 
   const budget = Math.max(
     0,
-    input.modelInfo.limit.context - Math.max(16_000, Math.floor(input.modelInfo.limit.context * 0.15))
+    input.modelInfo.limit.context -
+      Math.max(16_000, Math.floor(input.modelInfo.limit.context * 0.15))
   );
 
   const { messages: plainMessages, summary } = stripCompaction(input.messages);
