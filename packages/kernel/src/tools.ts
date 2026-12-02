@@ -124,6 +124,7 @@ const IGNORE = ['**/node_modules/**', '**/.git/**'];
 
 const readSchema = z.object({ path: z.string() });
 const writeSchema = z.object({ path: z.string(), content: z.string() });
+const editSchema = z.object({ path: z.string(), oldString: z.string(), newString: z.string() });
 const bashSchema = z.object({ command: z.string() });
 const grepSchema = z.object({ pattern: z.string(), path: z.string().optional() });
 const globSchema = z.object({ pattern: z.string() });
@@ -131,11 +132,11 @@ const globSchema = z.object({ pattern: z.string() });
 /** 工作区文件工具；read/grep/glob 只读免审批，write/bash 需审批。 */
 export function makeFileTools(
   root: string
-): Record<'read' | 'write' | 'bash' | 'grep' | 'glob', KernelTool> {
+): Record<'read' | 'write' | 'edit' | 'bash' | 'grep' | 'glob', KernelTool> {
   return {
     read: {
       name: 'read',
-      description: '读取工作区内某个文本文件的内容',
+      description: 'Read the content of a text file in the workspace',
       schema: readSchema,
       requiresPermission: false,
       async execute(input) {
@@ -146,7 +147,7 @@ export function makeFileTools(
     },
     write: {
       name: 'write',
-      description: '把内容写入工作区内的文件（覆盖）',
+      description: 'Write content to a file in the workspace (overwrites)',
       schema: writeSchema,
       requiresPermission: true,
       async execute(input) {
@@ -155,9 +156,35 @@ export function makeFileTools(
         return { path: p };
       },
     },
+    edit: {
+      name: 'edit',
+      description:
+        'Replace a unique, exact occurrence of oldString with newString in a workspace file',
+      schema: editSchema,
+      requiresPermission: true,
+      async execute(input) {
+        const { path: p, oldString, newString } = editSchema.parse(input);
+        if (!oldString) throw new Error('oldString 不能为空');
+        if (oldString === newString) throw new Error('oldString 与 newString 相同');
+        const file = await resolveWithin(root, p);
+        const content = await readFile(file, 'utf8');
+        const at = content.indexOf(oldString);
+        if (at === -1) throw new Error(`未找到要替换的文本：${p}`);
+        // 多处命中说明片段不够唯一，拒绝替换，让模型给更长的上下文。
+        if (content.indexOf(oldString, at + 1) !== -1) {
+          throw new Error(`要替换的文本在 ${p} 中出现多次，请提供更长的唯一片段`);
+        }
+        await writeFile(
+          file,
+          content.slice(0, at) + newString + content.slice(at + oldString.length),
+          'utf8'
+        );
+        return { path: p };
+      },
+    },
     bash: {
       name: 'bash',
-      description: '在工作区根目录执行 shell 命令',
+      description: 'Run a shell command in the workspace root',
       schema: bashSchema,
       requiresPermission: true,
       async execute(input) {
@@ -167,7 +194,8 @@ export function makeFileTools(
     },
     grep: {
       name: 'grep',
-      description: '按正则逐行搜索工作区文件，返回命中的文件、行号与文本',
+      description:
+        'Search workspace files line by line with a regex; returns matching files, line numbers, and text',
       schema: grepSchema,
       requiresPermission: false,
       async execute(input) {
@@ -200,7 +228,7 @@ export function makeFileTools(
     },
     glob: {
       name: 'glob',
-      description: '按 glob 模式列出工作区内的文件（正斜杠分隔）',
+      description: 'List workspace files matching a glob pattern (forward-slash separated)',
       schema: globSchema,
       requiresPermission: false,
       async execute(input) {

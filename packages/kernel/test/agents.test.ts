@@ -23,7 +23,11 @@ describe('listAgents', () => {
   });
 
   it('name 缺省用 id', () => {
-    expect(listAgents(config)[0]).toMatchObject({ id: 'build', name: 'build', description: '默认' });
+    expect(listAgents(config)[0]).toMatchObject({
+      id: 'build',
+      name: 'build',
+      description: '默认',
+    });
   });
 });
 
@@ -31,6 +35,11 @@ describe('resolveAgent', () => {
   it('解析字符串与对象形式的 model', () => {
     expect(resolveAgent(config, 'withModel')?.model).toEqual({ providerID: 'p', id: 'm' });
     expect(resolveAgent(config, 'objectModel')?.model).toEqual({ providerID: 'p', id: 'n' });
+  });
+
+  it('没有 default_agent 时默认第一个可用角色', () => {
+    const noDefault = { agents: { b: { system: 'B' }, a: { system: 'A' } } };
+    expect(resolveAgent(noDefault)?.info.id).toBe('b');
   });
 
   it('未指定 id 时用 default_agent，未知 id 返回 undefined', () => {

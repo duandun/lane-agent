@@ -40,14 +40,7 @@ describe('compactHistory', () => {
       role: 'system',
       metadata: { kind: 'compaction', compaction: { reason: 'auto' } },
     });
-    expect(result.messages.slice(1).map((m) => m.id)).toEqual([
-      'm4',
-      'm5',
-      'm6',
-      'm7',
-      'm8',
-      'm9',
-    ]);
+    expect(result.messages.slice(1).map((m) => m.id)).toEqual(['m4', 'm5', 'm6', 'm7', 'm8', 'm9']);
     expect(result.before).toBeTypeOf('number');
     expect(result.after).toBeTypeOf('number');
     expect((result.messages[0].parts[0] as { text: string }).text).toBe('摘要内容');
@@ -62,8 +55,54 @@ describe('compactHistory', () => {
         throw new Error('boom');
       },
     });
-    expect((result.messages[0].parts[0] as { text: string }).text).toContain('更早的 4 条');
+    expect((result.messages[0].parts[0] as { text: string }).text).toContain(
+      '4 earlier messages omitted'
+    );
     expect(result.messages).toHaveLength(7);
+  });
+
+  it('再次压缩时把旧摘要交给 summarize 合并', async () => {
+    const compacted: LaneMessage = {
+      id: 'c',
+      role: 'system',
+      metadata: { created: 1, kind: 'compaction' },
+      parts: [{ type: 'text', text: '旧摘要' }],
+    };
+    let prompt = '';
+    await compactHistory({
+      messages: [compacted, ...history],
+      instructions: [],
+      reason: 'auto',
+      summarize: async (input) => {
+        prompt = input;
+        return '新摘要';
+      },
+    });
+    expect(prompt).toContain('<previous-summary>\n旧摘要\n</previous-summary>');
+    expect(prompt).toContain('## Goal');
+  });
+
+  it('序列化时省略 reasoning', async () => {
+    const withReasoning: LaneMessage = {
+      id: 'r',
+      role: 'assistant',
+      parts: [
+        { type: 'reasoning', text: '内部推理' },
+        { type: 'text', text: '可见回答' },
+      ],
+    } as LaneMessage;
+    let prompt = '';
+    await compactHistory({
+      messages: [withReasoning, ...history],
+      instructions: [],
+      reason: 'auto',
+      summarize: async (input) => {
+        prompt = input;
+        return '摘要';
+      },
+    });
+    expect(prompt).toContain('可见回答');
+    expect(prompt).not.toContain('内部推理');
   });
 
   it('stripCompaction 去掉 system 消息并取回摘要', () => {

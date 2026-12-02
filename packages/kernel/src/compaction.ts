@@ -22,8 +22,7 @@ export function stripCompaction(messages: LaneMessage[]): {
   for (const message of messages) {
     if (message.metadata?.kind === 'compaction') {
       const text = message.parts.find((part) => part.type === 'text') as
-        | { text?: unknown }
-        | undefined;
+        { text?: unknown } | undefined;
       if (typeof text?.text === 'string') summary = text.text;
       continue;
     }
@@ -37,11 +36,16 @@ function serialize(messages: LaneMessage[]): string {
     .map((message) => {
       const text = message.parts
         .map((part) => {
-          if (part.type === 'text' || part.type === 'reasoning') {
+          // 省略 reasoning：回放的思考常不在真实上下文里，只会撑大压缩请求。
+          if (part.type === 'text') {
             return typeof part.text === 'string' ? part.text : '';
           }
           if (part.type.startsWith('tool-')) {
-            return JSON.stringify({ tool: part.type, input: (part as any).input, output: (part as any).output }).slice(0, 4000);
+            return JSON.stringify({
+              tool: part.type,
+              input: (part as any).input,
+              output: (part as any).output,
+            }).slice(0, 2000);
           }
           return '';
         })
@@ -52,11 +56,61 @@ function serialize(messages: LaneMessage[]): string {
     .join('\n\n');
 }
 
-const PROMPT = `把下面的对话压缩成中文摘要，供后续继续工作使用。
-保留：用户目标、已做决定、改动过的文件、未完成事项、关键错误与结论。
-不要编造，不要逐句复述，不超过 2000 字。
+const FORMAT = `## Goal
+[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
 
-对话：
+## Constraints & Preferences
+- [Any constraints, preferences, or requirements mentioned by the user]
+- [Or "(none)" if none were mentioned]
+
+## Progress
+### Done
+- [x] [Completed tasks/changes]
+
+### In Progress
+- [ ] [Current work]
+
+### Blocked
+- [Issues preventing progress, if any]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale]
+
+## Next Steps
+1. [Ordered list of what should happen next]
+
+## Critical Context
+- [Any data, examples, or references needed to continue]
+- [Or "(none)" if not applicable]
+
+Keep each section concise and the whole summary under 2000 words. Preserve exact file paths, function names, and error messages. Write the summary in the same language as the conversation.`;
+
+const PROMPT = `The conversation below is to be summarized. Create a structured context checkpoint summary that another LLM will use to continue the work.
+
+Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.
+
+Use this EXACT format:
+
+${FORMAT}
+
+Conversation:
+`;
+
+const UPDATE_PROMPT = `The conversation below contains NEW messages to incorporate into the existing summary provided in the <previous-summary> tags.
+
+Update the existing structured summary with new information. RULES:
+- PRESERVE all existing information from the previous summary
+- ADD new progress, decisions, and context from the new messages
+- UPDATE the Progress section: move items from "In Progress" to "Done" when completed
+- UPDATE "Next Steps" based on what was accomplished
+- PRESERVE exact file paths, function names, and error messages
+- If something is no longer relevant, you may remove it
+
+Use this EXACT format:
+
+${FORMAT}
+
+<previous-summary>
 `;
 
 export async function compactHistory(input: {
@@ -68,7 +122,7 @@ export async function compactHistory(input: {
   signal?: AbortSignal;
 }): Promise<{ messages: LaneMessage[]; before: number; after: number }> {
   const before = estimateTokens(input.messages, input.instructions);
-  const { messages } = stripCompaction(input.messages);
+  const { messages, summary: previous } = stripCompaction(input.messages);
   const keep = Math.max(1, input.keep ?? 6);
   if (messages.length <= keep) {
     // 没有更早的消息可摘要：保留原历史（包括已有压缩摘要）。
@@ -79,10 +133,13 @@ export async function compactHistory(input: {
 
   let summary: string;
   try {
-    summary = (await input.summarize(PROMPT + serialize(older), input.signal)).trim();
+    const prompt = previous
+      ? `${UPDATE_PROMPT}${previous}\n</previous-summary>\n\nConversation:\n`
+      : PROMPT;
+    summary = (await input.summarize(prompt + serialize(older), input.signal)).trim();
     if (!summary) throw new Error('摘要为空');
   } catch {
-    summary = `[更早的 ${older.length} 条消息已省略]`;
+    summary = `[${older.length} earlier messages omitted]`;
   }
 
   const compaction: LaneMessage = {
