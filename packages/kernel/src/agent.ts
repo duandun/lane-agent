@@ -3,6 +3,7 @@ import {
   APICallError,
   convertToModelMessages,
   Output,
+  pruneMessages,
   RetryError,
   stepCountIs,
   StreamProviderError,
@@ -10,14 +11,31 @@ import {
   toUIMessageStream,
   ToolLoopAgent,
 } from 'ai';
-import type { InferUIMessageChunk, LanguageModel, TextStreamPart, ToolSet, UIMessage } from 'ai';
+import type {
+  InferUIMessageChunk,
+  LanguageModel,
+  ModelMessage,
+  TextStreamPart,
+  ToolSet,
+  UIMessage,
+} from 'ai';
 import { z } from 'zod';
-import type { LaneErrorBody, LaneMessage } from '@lane/lane-protocol';
+import type {
+  LaneErrorBody,
+  LaneMessage,
+  LaneMessageMetadata,
+  LaneModelInfo,
+  LaneStep,
+  ModelRef,
+} from '@lane/lane-protocol';
+import { stripCompaction } from './compaction';
+import { makeQuestionTool, type AskForm } from './forms';
 import { makeFileTools, type KernelTool } from './tools';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
 export const SYSTEM =
-  '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。';
+  '你是 Lane，运行在用户本地工作区的编程助手。用中文回答，修改文件前先读取相关代码。' +
+  '最终回复必须使用 JSON 结构（message/filesChanged/nextSteps）。';
 
 // 失败体只回传脱敏文案，绝不带原始错误文本或堆栈。
 export const UPSTREAM_FAILURE: LaneErrorBody = {
@@ -58,7 +76,11 @@ export function buildAgentTools(tools: Record<string, KernelTool>): ToolSet {
     out[name] = sdkTool({
       description: t.description,
       inputSchema: t.schema,
-      execute: t.execute,
+      execute: (input, options) =>
+        t.execute(input, {
+          toolCallId: options?.toolCallId,
+          abortSignal: options?.abortSignal,
+        }),
     });
   }
   return out;
@@ -74,14 +96,20 @@ function approvalConfig(tools: Record<string, KernelTool>): Record<string, 'user
 }
 
 /** 结构化输出下 result.stream 的 text part 是 JSON 片段，过滤后改从 partialOutputStream.message 做后缀差分。 */
-function mergeTextStream(result: {
-  stream: AsyncIterable<TextStreamPart<ToolSet>> & ReadableStream<TextStreamPart<ToolSet>>;
-  partialOutputStream: AsyncIterable<{ message?: unknown }>;
-  output: PromiseLike<AgentOutputType | undefined>;
-}): ReadableStream<TextStreamPart<ToolSet>> {
+function mergeTextStream(
+  result: {
+    stream: AsyncIterable<TextStreamPart<ToolSet>> & ReadableStream<TextStreamPart<ToolSet>>;
+    partialOutputStream: AsyncIterable<{ message?: unknown }>;
+    output: PromiseLike<AgentOutputType | undefined>;
+  },
+  onDelta: (step: number) => void,
+  onStreamError: (error: unknown) => void
+): ReadableStream<TextStreamPart<ToolSet>> {
   const textId = randomUUID();
   let text = '';
   let started = false;
+  let step = -1;
+  let sawFirstToken = false;
   const publish = (
     controller: ReadableStreamDefaultController<TextStreamPart<ToolSet>>,
     msg: string
@@ -113,6 +141,17 @@ function mergeTextStream(result: {
 
       try {
         for await (const part of result.stream) {
+          if (part.type === 'error') onStreamError(part.error);
+          if (part.type === 'start-step') {
+            step += 1;
+            sawFirstToken = false;
+          }
+          if (part.type === 'text-delta' || part.type === 'reasoning-delta') {
+            if (!sawFirstToken) {
+              sawFirstToken = true;
+              onDelta(step);
+            }
+          }
           if (
             part.type === 'text-start' ||
             part.type === 'text-delta' ||
@@ -144,50 +183,146 @@ export type ChatRun = {
 };
 
 export type RunChatInput = {
+  sessionID: string;
   model: LanguageModel;
+  modelRef: ModelRef;
+  modelInfo: LaneModelInfo;
   root: string;
   /** 完整 UIMessage 历史（含本轮 user 消息）。 */
   messages: LaneMessage[];
+  /** SYSTEM 之后的指令正文，按顺序拼进 instructions。 */
+  instructions: string[];
+  agentID?: string;
+  context?: string[];
+  compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
+  askForm?: AskForm;
+  onError?: (error: unknown) => void;
   abortSignal?: AbortSignal;
 };
+
+function finishText(reason: unknown): string | undefined {
+  if (typeof reason === 'string') return reason;
+  if (reason && typeof reason === 'object' && 'unified' in reason) {
+    const unified = (reason as { unified?: unknown }).unified;
+    return typeof unified === 'string' ? unified : undefined;
+  }
+  return undefined;
+}
 
 /** /v1/chat 的唯一运行入口：装配模型/工具/审批，跑 agent 并返回 UI stream 与折叠后的 assistant。 */
 export async function runChat(input: RunChatInput): Promise<ChatRun> {
   const fileTools = makeFileTools(input.root);
-  const tools = buildAgentTools(fileTools);
+  const kernelTools: Record<string, KernelTool> = { ...fileTools };
+  if (input.askForm) {
+    kernelTools.question = makeQuestionTool(input.sessionID, input.askForm);
+  }
+  const tools = buildAgentTools(kernelTools);
+  const steps: LaneStep[] = [];
+  const context =
+    input.context ?? ['system', ...(input.agentID ? [`agent:${input.agentID}`] : [])];
+  const created = Date.now();
+
+  const markFirstToken = (streamStep: number) => {
+    const index = streamStep >= 0 ? streamStep : steps.length - 1;
+    const step = steps[index];
+    if (step && step.firstToken === undefined) step.firstToken = Date.now();
+  };
+
+  const budget = Math.max(
+    0,
+    input.modelInfo.limit.context - Math.max(16_000, Math.floor(input.modelInfo.limit.context * 0.15))
+  );
+
+  const { messages: plainMessages, summary } = stripCompaction(input.messages);
   const agent = new ToolLoopAgent({
     model: input.model,
-    instructions: SYSTEM,
+    instructions: [
+      SYSTEM,
+      ...(summary ? [`## 之前的对话摘要\n${summary}`] : []),
+      ...input.instructions,
+    ].join('\n\n'),
     tools,
     stopWhen: stepCountIs(8),
+    maxRetries: 0,
     output: Output.object({ schema: AgentOutput }),
     toolApproval: approvalConfig(fileTools),
+    prepareStep: ({ messages }) => {
+      if (JSON.stringify(messages).length / 2 <= budget) return undefined;
+      return {
+        messages: pruneMessages({
+          messages: messages as ModelMessage[],
+          reasoning: 'all',
+          toolCalls: 'before-last-3-messages',
+          emptyMessages: 'remove',
+        }),
+      };
+    },
   });
-  const history = await convertToModelMessages(input.messages);
-  const result = await agent.stream({ messages: history, abortSignal: input.abortSignal });
+  const history = await convertToModelMessages(plainMessages);
+  const result = await agent.stream({
+    messages: history,
+    abortSignal: input.abortSignal,
+    onStepStart: ({ stepNumber }) => {
+      steps[stepNumber] = {
+        index: stepNumber,
+        started: Date.now(),
+        tokens: { input: 0, output: 0, total: 0 },
+        cost: 0,
+      };
+    },
+    onStepFinish: (step) => {
+      const usage = step.usage;
+      const tokens = {
+        input: usage.inputTokens ?? 0,
+        output: usage.outputTokens ?? 0,
+        total: usage.totalTokens ?? 0,
+      };
+      steps[step.stepNumber] = {
+        ...(steps[step.stepNumber] ?? { index: step.stepNumber, started: Date.now() }),
+        ended: Date.now(),
+        finish: finishText(step.finishReason),
+        tokens,
+        cost:
+          (tokens.input / 1_000_000) * input.modelInfo.cost.input +
+          (tokens.output / 1_000_000) * input.modelInfo.cost.output,
+      };
+    },
+  });
 
   let resolveMessages!: (m: LaneMessage[] | undefined) => void;
   const messagesPromise = new Promise<LaneMessage[] | undefined>((resolve) => {
     resolveMessages = resolve;
   });
 
+  const metadata = (): LaneMessageMetadata => ({
+    created,
+    model: input.modelRef,
+    ...(input.agentID ? { agent: input.agentID } : {}),
+    context,
+    ...(input.compaction ? { compaction: input.compaction } : {}),
+    steps: steps.filter(Boolean),
+  });
+
   const stream = toUIMessageStream({
-    stream: mergeTextStream(result),
+    stream: mergeTextStream(result, markFirstToken, (error) => input.onError?.(error)),
     // originalMessages 让补发审批的续轮把工具调用补到既有 assistant 上，避免 tool-result 找不到归属。
     originalMessages: input.messages,
     generateMessageId: () => randomUUID(),
+    messageMetadata: ({ part }) => {
+      if (part.type === 'start') return metadata();
+      if (part.type === 'finish') return metadata();
+      return undefined;
+    },
+    onError: () => '模型调用失败',
     onEnd: async ({ messages, responseMessage, outcome, isAborted, isCancelled }) => {
       const output = await Promise.resolve(result.output).catch(() => undefined);
-      const metadata: Record<string, unknown> = {};
-      if (output) metadata.output = output;
-      if (outcome.status === 'failed') metadata.error = classifyFailure(outcome.error);
-      if (Object.keys(metadata).length > 0) {
-        responseMessage.metadata = {
-          ...((responseMessage.metadata ?? {}) as Record<string, unknown>),
-          ...metadata,
-        };
-      }
-      resolveMessages(isAborted || isCancelled ? undefined : (messages as LaneMessage[]));
+      const next: LaneMessageMetadata = metadata();
+      if (output) next.output = output;
+      if (outcome.status === 'failed') next.error = classifyFailure(outcome.error);
+      responseMessage.metadata = { ...(responseMessage.metadata ?? next), ...next };
+      resolveMessages(
+        isAborted || isCancelled ? undefined : (messages as unknown as LaneMessage[])
+      );
     },
   });
 

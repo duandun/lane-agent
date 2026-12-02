@@ -3,19 +3,19 @@ import { App as AntdApp, Flex, Input, Modal, Select, Typography } from 'antd';
 import type { Client } from '../lib/client';
 import { useAppStore, type CustomAgent } from '../lib/store';
 import { errorText } from '../lib/error';
-import { saveAgentConfig } from '../lib/opencodeConfig';
+import { saveAgentConfig } from '../lib/laneConfig';
 import Field from './Field';
 
 const DEFAULT_MODEL = '__default__';
 
 /**
- * 自定义 agent 角色编辑弹窗：合并写入项目的 opencode.json 的 agents，
- * 保存后重载服务端配置。editing 会回填并锁定 Agent ID。
+ * 自定义 agent 角色编辑弹窗：合并写入项目的 .lane/lane.json 的 agents。
+ * editing 会回填并锁定 Agent ID。
  */
 export default function CustomAgentModal({
   open,
   client,
-  directory,
+  location,
   modelOptions,
   editing,
   onClose,
@@ -23,7 +23,7 @@ export default function CustomAgentModal({
 }: {
   open: boolean;
   client: Client;
-  directory: string;
+  location: string;
   modelOptions: { value: string; label: string }[];
   editing: CustomAgent | null;
   onClose: () => void;
@@ -64,7 +64,7 @@ export default function CustomAgentModal({
         system: system.trim(),
         model: model === DEFAULT_MODEL ? '' : model,
       };
-      await saveAgentConfig(client, directory, saved, editing?.id);
+      await saveAgentConfig(client, location, saved, editing?.id);
       saveCustomAgent(saved, editing?.id);
       message.success('角色已保存');
       onClose();
@@ -127,7 +127,7 @@ export default function CustomAgentModal({
           />
         </Field>
         <Typography.Text type="secondary" className="text-xs!">
-          保存会合并写入 {directory || 'server 默认目录'}/opencode.json 并重新加载配置；角色切换在
+          保存会合并写入 {location || 'server 默认目录'}/.lane/lane.json；角色切换在
           顶部角色下拉里进行。
         </Typography.Text>
       </Flex>

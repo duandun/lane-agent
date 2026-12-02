@@ -1,4 +1,34 @@
-import type { SessionMessageInfo, TokenUsageInfo } from '@opencode/client';
+/** 轨迹需要的 token 统计；Lane 目前只有 input/output/total。 */
+export type TokenUsage = {
+  input: number;
+  output: number;
+  total: number;
+  reasoning: number;
+  cache: { read: number; write: number };
+};
+
+/** 轨迹适配后的消息形状，替代旧运行时的 SessionMessageInfo。 */
+export type SessionMessageInfo = {
+  id: string;
+  type: string;
+  time: { created: number; completed?: number; firstToken?: number; streamed?: number };
+  text?: string;
+  files?: Array<{ name?: string; mime?: string; data?: string }>;
+  skills?: Array<{ id: string; name: string }>;
+  agent?: string;
+  model?: { providerID: string; id: string };
+  finish?: string;
+  tokens?: TokenUsage;
+  cost?: number;
+  content?: any[];
+  status?: string;
+  reason?: string;
+  summary?: string;
+  error?: unknown;
+  retry?: { attempt: number; error: unknown };
+  description?: string;
+  context?: string[];
+};
 
 /** block 的时间与归属信息，供轨迹视图使用；对话渲染不依赖它。 */
 export type BlockMeta = {
@@ -39,7 +69,7 @@ export type StepInfo = {
   streamed?: number;
   ended?: number;
   finish?: string;
-  tokens?: TokenUsageInfo;
+  tokens?: TokenUsage;
   cost?: number;
   error?: string;
   interrupted?: boolean;
@@ -103,11 +133,11 @@ export function blocksFromMessages(messages: SessionMessageInfo[]): Block[] {
 
   for (const message of messages) {
     if (message.type === 'user') {
-      if (message.text.trim() || message.files?.length) {
+      if ((message.text ?? '').trim() || message.files?.length) {
         blocks.push({
           id: `msg:${message.id}`,
           kind: 'user',
-          text: message.text,
+          text: message.text ?? '',
           skills: message.skills?.map(({ id, name }) => ({ id, name })),
           files: message.files?.map((file) => file.name ?? '附件'),
           meta: { at: message.time.created },
@@ -124,7 +154,7 @@ export function blocksFromMessages(messages: SessionMessageInfo[]): Block[] {
       end: message.time.completed ?? message.time.streamed,
     };
 
-    message.content.forEach((part, index) => {
+    (message.content ?? []).forEach((part, index) => {
       if (part.type === 'text') {
         if (!part.text.trim()) return;
         blocks.push({
@@ -174,7 +204,7 @@ export function stepsFromMessages(messages: SessionMessageInfo[]): Record<string
     steps[message.id] = {
       messageID: message.id,
       agent: message.agent,
-      model: `${message.model.providerID}/${message.model.id}`,
+      model: message.model ? `${message.model.providerID}/${message.model.id}` : undefined,
       started: message.time.created,
       firstToken: message.time.firstToken,
       streamed: message.time.streamed,

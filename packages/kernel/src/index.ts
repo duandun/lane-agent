@@ -12,5 +12,21 @@ export type { AgentOutputType, ChatRun, RunChatInput } from './agent';
 export { createLaneServer } from './server';
 export type { LaneServerOptions } from './server';
 export { issueToken, requireToken } from './auth';
-export { listModels } from './models';
-export type { LaneModelInfo } from './models';
+export { catalog, createLanguageModel, defaultModelRef, listModels, selectModel } from './models';
+export type { ModelEntry, ModelFactory } from './models';
+export type { LaneModelInfo } from '@lane/lane-protocol';
+export { loadLaneConfig, readInstructions } from './config';
+export type { LaneConfig, ProviderConfig, ModelConfig, AgentConfig, LoadedConfig } from './config';
+export { LocationError, resolveLocation } from './locations';
+export { startLaneHost } from './embedded-host';
+export type { LaneHost, LaneHostOptions } from './embedded-host';
+export { listAgents, resolveAgent } from './agents';
+export type { ResolvedAgent } from './agents';
+export {
+  listSkills,
+  parseSkillMarkdown,
+  readSkill,
+  resolveSkills,
+  SkillNotFoundError,
+} from './skills';
+export type { SkillEntry } from './skills';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -43,12 +43,28 @@ type Started = {
 };
 
 async function start(dbPath: string): Promise<Started> {
+  const root = dirname(dbPath);
+  const configPath = join(root, 'lane.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      providers: {
+        test: {
+          package: 'openai-compatible',
+          settings: { baseURL: 'http://test', apiKey: 'k' },
+          models: { m: { name: 'Mock' } },
+        },
+      },
+      model: 'test/m',
+    })
+  );
   const { token } = issueToken(60_000);
   const app = createLaneServer({
-    root: dirname(dbPath),
     token,
-    model: mockModel(),
     databasePath: dbPath,
+    configPath,
+    defaultLocation: root,
+    modelFactory: () => mockModel() as any,
   });
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
@@ -307,6 +323,25 @@ describe('分页与过滤', () => {
     expect(messages.status).toBe(400);
     expect(await messages.json()).toMatchObject({ code: 'invalid-request' });
     await s.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('重启后 assistant 的 step 元数据仍在', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lane-e2e-'));
+    const dbPath = join(dir, 'kernel.db');
+    const s1 = await start(dbPath);
+    const session = await createSessionHttp(s1.baseUrl, s1.token);
+    await chat(s1.baseUrl, s1.token, session.id, [userMsg('hi')]);
+    const list = await waitForAssistant(s1.baseUrl, s1.token, session.id);
+    const assistant = list.find((m) => m.role === 'assistant');
+    expect(assistant.metadata.steps.length).toBeGreaterThan(0);
+    await s1.close();
+
+    const s2 = await start(dbPath);
+    const again = await getMessages(s2.baseUrl, s2.token, session.id);
+    const restored = again.find((m) => m.role === 'assistant');
+    expect(restored.metadata.steps.length).toBeGreaterThan(0);
+    await s2.close();
     await rm(dir, { recursive: true, force: true });
   });
 

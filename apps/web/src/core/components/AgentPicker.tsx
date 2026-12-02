@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { App as AntdApp, Button, Select } from 'antd';
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
-import type { AgentInfo } from '@opencode/client';
+import type { AgentInfo } from '@lane/lane-protocol';
 import type { Client } from '../lib/client';
 import { DEFAULT_AGENTS, type DefaultAgent } from '../lib/defaultAgents';
 import { errorText } from '../lib/error';
@@ -10,7 +10,7 @@ import {
   saveAgentConfig,
   seedDefaultAgents,
   seedLaneIdentity,
-} from '../lib/opencodeConfig';
+} from '../lib/laneConfig';
 import { useAppStore, type CustomAgent } from '../lib/store';
 import CustomAgentModal from './CustomAgentModal';
 
@@ -29,13 +29,13 @@ type AgentOption = {
  */
 export default function AgentPicker({
   client,
-  directory,
+  location,
   agentID,
   modelOptions,
   onSwitch,
 }: {
   client: Client;
-  directory: string;
+  location: string;
   agentID: string | null;
   modelOptions: { value: string; label: string }[];
   onSwitch: (agentID: string) => void;
@@ -52,20 +52,19 @@ export default function AgentPicker({
 
   // 当前目录可用的 agent 角色；隐藏子代理，只留可选的主/通用角色。
   async function reloadAgents() {
-    const location = directory ? { directory } : undefined;
-    const list = await client.agent.list({ location });
-    setAgentOptions(list.data.filter((item) => !item.hidden && item.mode !== 'subagent'));
+    const list = await client.agent.list(location ? { location } : {});
+    setAgentOptions(list.data);
   }
 
-  // 首次连接项目目录时把默认角色写进 opencode.json，之后按自定义角色管理。
+  // 首次连接项目目录时把默认角色写进 .lane/lane.json，之后按自定义角色管理。
   useEffect(() => {
     let cancelled = false;
     async function init() {
-      if (!seededAgentDirs.includes(directory)) {
+      if (!seededAgentDirs.includes(location)) {
         try {
-          await seedDefaultAgents(client, directory, DEFAULT_AGENTS);
+          await seedDefaultAgents(client, location, DEFAULT_AGENTS);
           if (cancelled) return;
-          markAgentSeeded(directory);
+          markAgentSeeded(location);
           const known = useAppStore.getState().customAgents;
           DEFAULT_AGENTS.filter((agent) => !known.some((item) => item.id === agent.id)).forEach(
             (agent) => saveCustomAgent(agent)
@@ -75,7 +74,7 @@ export default function AgentPicker({
         }
       }
       // 身份指令独立于角色播种：每次打开都兜底，文件已存在时不覆盖。
-      await seedLaneIdentity(client, directory).catch(() => {
+      await seedLaneIdentity(client, location).catch(() => {
         // 写入失败不影响聊天，下次打开页面重试。
       });
       if (cancelled) return;
@@ -87,7 +86,7 @@ export default function AgentPicker({
     return () => {
       cancelled = true;
     };
-  }, [client, directory]);
+  }, [client, location]);
 
   const options: AgentOption[] = [
     ...agentOptions.map((item) => ({
@@ -107,7 +106,7 @@ export default function AgentPicker({
   /** 默认角色第一次选中时才写入项目配置，之后按自定义角色管理。 */
   async function materializeDefaultAgent(agent: DefaultAgent) {
     try {
-      await saveAgentConfig(client, directory, agent);
+      await saveAgentConfig(client, location, agent);
       saveCustomAgent(agent);
       message.success(`已选择角色「${agent.name}」`);
       await reloadAgents();
@@ -120,7 +119,7 @@ export default function AgentPicker({
   async function deleteCustom(custom: CustomAgent) {
     if (agentID === custom.id) return;
     try {
-      await deleteAgentConfig(client, directory, custom.id);
+      await deleteAgentConfig(client, location, custom.id);
       removeCustomAgent(custom.id);
       message.success('角色已删除');
       await reloadAgents();
@@ -129,8 +128,8 @@ export default function AgentPicker({
     }
   }
 
-  /** 服务端没返回当前角色时，opencode 实际用的是默认角色 build。 */
-  const selectedAgent = agentID ?? 'build';
+  /** 未选择角色时显示为空，实际由服务端 default_agent 兜底。 */
+  const selectedAgent = agentID ?? '';
 
   function renderOption(option: {
     value?: unknown;
@@ -232,7 +231,7 @@ export default function AgentPicker({
       <CustomAgentModal
         open={modalOpen}
         client={client}
-        directory={directory}
+        location={location}
         modelOptions={modelOptions}
         editing={editing}
         onClose={() => {

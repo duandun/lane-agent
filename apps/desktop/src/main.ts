@@ -28,7 +28,7 @@ const MIME: Record<string, string> = {
 };
 
 /**
- * 打包后为什么还要本地 HTTP 服务：opencode server 只放行 --cors 里写明的 Origin，
+ * 打包后为什么还要本地 HTTP 服务：Lane 内核只放行 cors 里写明的 Origin，
  * 而 file:// 的 Origin 是 null，会被拒。用固定的 localhost:5173 起个静态服务绕开，
  * 端口写死是为了让 Origin 稳定，CORS 只需配一次。
  */

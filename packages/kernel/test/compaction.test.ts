@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { APICallError } from 'ai';
+import type { LaneMessage } from '@lane/lane-protocol';
+import {
+  compactHistory,
+  estimateTokens,
+  isContextOverflow,
+  shouldCompact,
+  stripCompaction,
+} from '../src/compaction';
+
+const msg = (id: string, text: string): LaneMessage => ({
+  id,
+  role: 'user',
+  parts: [{ type: 'text', text }],
+});
+
+describe('estimate / shouldCompact', () => {
+  it('按字符估算并判断阈值', () => {
+    const messages = [msg('a', 'x'.repeat(100))];
+    const tokens = estimateTokens(messages, ['y'.repeat(100)]);
+    expect(tokens).toBe(Math.ceil((JSON.stringify(messages).length + 100) / 2));
+    expect(shouldCompact(100_000, { context: 1_000_000, output: 1 })).toBe(false);
+    expect(shouldCompact(100_000, { context: 100_000, output: 1 })).toBe(true);
+  });
+});
+
+describe('compactHistory', () => {
+  const history = Array.from({ length: 10 }, (_, i) => msg(`m${i}`, `第${i}条`));
+
+  it('保留最近 6 条并生成 compaction system 消息', async () => {
+    const result = await compactHistory({
+      messages: history,
+      instructions: ['指令'],
+      reason: 'auto',
+      summarize: async () => '摘要内容',
+    });
+    expect(result.messages).toHaveLength(7);
+    expect(result.messages[0]).toMatchObject({
+      role: 'system',
+      metadata: { kind: 'compaction', compaction: { reason: 'auto' } },
+    });
+    expect(result.messages.slice(1).map((m) => m.id)).toEqual([
+      'm4',
+      'm5',
+      'm6',
+      'm7',
+      'm8',
+      'm9',
+    ]);
+    expect(result.before).toBeTypeOf('number');
+    expect(result.after).toBeTypeOf('number');
+    expect((result.messages[0].parts[0] as { text: string }).text).toBe('摘要内容');
+  });
+
+  it('摘要失败退化为机械截断', async () => {
+    const result = await compactHistory({
+      messages: history,
+      instructions: [],
+      reason: 'overflow',
+      summarize: async () => {
+        throw new Error('boom');
+      },
+    });
+    expect((result.messages[0].parts[0] as { text: string }).text).toContain('更早的 4 条');
+    expect(result.messages).toHaveLength(7);
+  });
+
+  it('stripCompaction 去掉 system 消息并取回摘要', () => {
+    const compacted: LaneMessage = {
+      id: 'c',
+      role: 'system',
+      metadata: { created: 1, kind: 'compaction' },
+      parts: [{ type: 'text', text: '摘要' }],
+    };
+    expect(stripCompaction([compacted, ...history.slice(-2)])).toEqual({
+      messages: history.slice(-2),
+      summary: '摘要',
+    });
+  });
+});
+
+describe('isContextOverflow', () => {
+  it('只认 APICallError 且文案匹配', () => {
+    const api = new APICallError({
+      message: 'context length exceeded',
+      url: 'http://x',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: '',
+      isRetryable: false,
+    });
+    expect(isContextOverflow(api)).toBe(true);
+    expect(isContextOverflow(new Error('context length exceeded'))).toBe(false);
+    expect(
+      isContextOverflow(
+        new APICallError({
+          message: 'bad request',
+          url: 'http://x',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: '',
+          isRetryable: false,
+        })
+      )
+    ).toBe(false);
+  });
+});

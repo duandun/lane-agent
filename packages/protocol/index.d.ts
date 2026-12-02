@@ -32,7 +32,7 @@ type PhoneFormFieldBase = {
   when?: PhoneFormWhen[];
 };
 
-// 与 @opencode/client 的 FormField 结构保持一致，web 端可以直接把 FormInfo 发过来。
+// 与桌面端表单字段同形，web 端可以直接把表单发过来。
 export type PhoneFormField =
   | (PhoneFormFieldBase & {
       type: 'string';

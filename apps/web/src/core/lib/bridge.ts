@@ -21,8 +21,7 @@ export type ExecResult = {
 
 export type LocalService = {
   url: string;
-  username: string;
-  password: string;
+  token: string;
 };
 
 export type SkillInfo = {
@@ -69,8 +68,8 @@ export type AppBridge = {
     info: () => Promise<SkillInfo>;
     save: (input: SaveSkillInput) => Promise<SaveSkillResult>;
   };
-  /** app 数据目录里的 opencode 配置（自定义模型等），桌面端独有。 */
-  opencodeConfig: {
+  /** app 数据目录里的 lane 配置（自定义模型等），桌面端独有。 */
+  laneConfig: {
     read: () => Promise<string>;
     write: (content: string) => Promise<void>;
     /** 确保身份指令文件存在（已存在不覆盖），返回绝对路径。 */

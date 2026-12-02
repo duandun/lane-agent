@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -83,7 +83,27 @@ describe('端到端闭环', () => {
       [toolCall('write', { path: 'out.txt', content: 'done' })],
       [jsonReply('完成')],
     ]);
-    const app = createLaneServer({ root, token, model, databasePath: join(root, 'kernel.db') });
+    const configPath = join(root, 'lane.json');
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        providers: {
+          test: {
+            package: 'openai-compatible',
+            settings: { baseURL: 'http://test', apiKey: 'k' },
+            models: { m: {} },
+          },
+        },
+        model: 'test/m',
+      })
+    );
+    const app = createLaneServer({
+      token,
+      databasePath: join(root, 'kernel.db'),
+      configPath,
+      defaultLocation: root,
+      modelFactory: () => model,
+    });
     const server: Server = app.listen(0);
     await new Promise((r) => server.once('listening', r));
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

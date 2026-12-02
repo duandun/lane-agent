@@ -1,28 +1,22 @@
-import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { utilityProcess, type UtilityProcess } from 'electron';
 
 export type EmbeddedService = {
   url: string;
-  username: string;
-  password: string;
+  token: string;
 };
 
 // 编译后在 dist-electron 里与 main.js 同级。
-const HOST = fileURLToPath(new URL('./embedded-host.js', import.meta.url));
+const HOST = fileURLToPath(new URL('./lane-host.mjs', import.meta.url));
 
 let child: UtilityProcess | null = null;
 let service: EmbeddedService | null = null;
 let starting: Promise<EmbeddedService> | null = null;
 
-/**
- * PoC：用 Electron utilityProcess 跑 @opencode/server，仍然监听 localhost HTTP，
- * 渲染进程继续用 @opencode/client + SSE。主进程只做 Promise 编排，不接触 Effect。
- */
+/** 用 Electron utilityProcess 跑 Lane 内核，渲染进程通过 HTTP + Bearer token 连接。 */
 export async function startEmbeddedService(
   dataDir: string,
-  cors: string[] = ['http://localhost:5173'],
-  password = randomBytes(32).toString('base64url')
+  cors: string[] = ['http://localhost:5173']
 ): Promise<EmbeddedService> {
   if (service) return service;
   if (starting) return starting;
@@ -42,28 +36,33 @@ export async function startEmbeddedService(
     return new Promise<EmbeddedService>((resolve, reject) => {
       const timer = setTimeout(() => {
         proc.kill();
-        reject(new Error('内嵌 opencode 服务启动超时'));
+        reject(new Error('内嵌 Lane 服务启动超时'));
       }, 30_000);
       const settle = () => clearTimeout(timer);
 
-      proc.on('message', (message: { type?: string; url?: string; message?: string }) => {
-        if (message?.type === 'ready' && message.url) {
+      proc.on('message', (message: { type?: string; url?: string; token?: string; message?: string }) => {
+        if (message?.type === 'ready' && message.url && message.token) {
           settle();
-          resolve({ url: message.url, username: 'opencode', password });
+          resolve({ url: message.url, token: message.token });
           return;
         }
         if (message?.type === 'error') {
           settle();
           proc.kill();
-          reject(new Error(message.message ?? '内嵌 opencode 服务启动失败'));
+          reject(new Error(message.message ?? '内嵌 Lane 服务启动失败'));
         }
       });
       proc.once('exit', (code) => {
         settle();
-        reject(new Error(`内嵌 opencode 服务启动失败（code ${code}）`));
+        reject(new Error(`内嵌 Lane 服务启动失败（code ${code}）`));
       });
 
-      proc.postMessage({ type: 'start', dataDir, cors, password });
+      proc.postMessage({
+        type: 'start',
+        dataDir,
+        cors,
+        defaultLocation: process.cwd(),
+      });
     });
   })().then((value) => {
     service = value;

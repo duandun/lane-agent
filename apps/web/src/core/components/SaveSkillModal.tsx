@@ -36,12 +36,13 @@ const GradientButton = styled(Button)`
 
 /**
  * 把当前轮次的操作整理成 SKILL.md 草稿，
- * 用户确认后写入 ~/.config/opencode/skills/<name>/SKILL.md。
+ * 用户确认后写入 ~/.agents/skills/<name>/SKILL.md。
  */
 export default function SaveSkillModal({
   open,
   blocks,
   client,
+  location,
   model,
   onClose,
   onSaved,
@@ -49,6 +50,7 @@ export default function SaveSkillModal({
   open: boolean;
   blocks: Block[];
   client?: Client;
+  location?: string;
   model?: SavedModel | null;
   onClose: () => void;
   onSaved: (saved: { path: string; name: string }) => void;
@@ -117,13 +119,11 @@ export default function SaveSkillModal({
     setError(null);
     try {
       const base = draftSkill(blocksRef.current, { bin: binRef.current });
-      const result = await client.experimental.generate.text(
-        {
-          prompt: skillPrompt(blocksRef.current, { bin: binRef.current, draft: base }),
-          model: model ? { providerID: model.providerID, id: model.id } : undefined,
-        },
-        { signal: controller.signal }
-      );
+      const result = await client.generate.text({
+        location,
+        prompt: skillPrompt(blocksRef.current, { bin: binRef.current, draft: base }),
+        model: model ? { providerID: model.providerID, id: model.id } : undefined,
+      });
       const parsed = parseSkill(result.text);
       if (!parsed) throw new Error('模型返回的内容不是 SKILL.md，请重试或手动编辑');
       if (parsed.name) setName(parsed.name);

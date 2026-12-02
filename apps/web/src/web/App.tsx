@@ -43,7 +43,7 @@ export default function App() {
       setCwd(info?.cwd ?? '');
       const saved = useAppStore.getState().directory;
       if (service && saved) {
-        connect({ baseUrl: service.url, password: service.password, directory: saved });
+        connect({ baseUrl: service.url, token: service.token, directory: saved });
       } else {
         disconnect();
       }

@@ -1,5 +1,4 @@
-import type { SessionMessageInfo, TokenUsageInfo } from '@opencode/client';
-import type { Block, StepInfo } from './blocks';
+import type { Block, SessionMessageInfo, StepInfo, TokenUsage } from './blocks';
 
 export type TrajectoryKind =
   'user' | 'context' | 'step' | 'text' | 'reasoning' | 'tool' | 'compaction' | 'system';
@@ -28,9 +27,9 @@ export type TrajectoryRecord = {
   model?: string;
   agent?: string;
   finish?: string;
-  tokens?: TokenUsageInfo;
+  tokens?: TokenUsage;
   cost?: number;
-  cumulative?: { tokens: TokenUsageInfo; cost: number };
+  cumulative?: { tokens: TokenUsage; cost: number };
   input?: unknown;
   output?: string;
   text?: string;
@@ -117,11 +116,11 @@ const SYSTEM_LABELS: Record<string, string> = {
   shell: '命令',
 };
 
-function emptyTokens(): TokenUsageInfo {
-  return { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+function emptyTokens(): TokenUsage {
+  return { input: 0, output: 0, total: 0, reasoning: 0, cache: { read: 0, write: 0 } };
 }
 
-function addTokens(target: TokenUsageInfo, tokens: TokenUsageInfo | undefined) {
+function addTokens(target: TokenUsage, tokens: TokenUsage | undefined) {
   if (!tokens) return;
   target.input += tokens.input;
   target.output += tokens.output;
@@ -175,7 +174,7 @@ export function buildTrajectory({
       current = {
         id: `turn:${turns.length}`,
         index: turns.length,
-        preview: preview(message.text),
+        preview: preview(message.text ?? ''),
         at: message.time.created,
         records: [],
       };
@@ -185,12 +184,12 @@ export function buildTrajectory({
           id: `user:${message.id}`,
           kind: 'user',
           title: '用户',
-          preview: preview(message.text),
+          preview: preview(message.text ?? ''),
           status: 'ok',
           turn: current.index,
           at: message.time.created,
           end: message.time.created,
-          text: message.text,
+          text: message.text ?? '',
           attachments: attachmentsOf(message.files),
         },
         message.time.created,
@@ -203,7 +202,7 @@ export function buildTrajectory({
       const info: StepInfo = steps[message.id] ?? {
         messageID: message.id,
         agent: message.agent,
-        model: `${message.model.providerID}/${message.model.id}`,
+        model: message.model ? `${message.model.providerID}/${message.model.id}` : undefined,
         started: message.time.created,
         firstToken: message.time.firstToken,
         streamed: message.time.streamed,
@@ -243,7 +242,7 @@ export function buildTrajectory({
       };
       pushMessage(stepRecord, stepRecord.at, stepRecord.end);
 
-      message.content.forEach((part, index) => {
+      (message.content ?? []).forEach((part, index) => {
         if (part.type === 'text') {
           if (!part.text.trim()) return;
           const at = info.started ?? message.time.created;
@@ -331,7 +330,7 @@ export function buildTrajectory({
         status: string;
         reason?: string;
         summary?: string;
-        tokens?: TokenUsageInfo;
+        tokens?: TokenUsage;
         cost?: number;
         model?: { providerID: string; id: string };
         error?: unknown;
@@ -411,7 +410,7 @@ export function buildTrajectory({
       const samePrompt = messages.some(
         (message) =>
           message.type === 'user' &&
-          message.text.trim() === block.text.trim() &&
+          (message.text ?? '').trim() === block.text.trim() &&
           (at === undefined || Math.abs(message.time.created - at) < 60_000)
       );
       if (samePrompt) continue;

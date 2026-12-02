@@ -9,8 +9,9 @@ import {
   FolderOutlined,
   PlusOutlined,
 } from '@ant-design/icons';
-import type { Project, SessionInfo } from '@opencode/client';
+import type { SessionInfo } from '@lane/lane-protocol';
 import type { WorkspaceSessions } from '../hooks/useWorkspaces';
+import type { Workspace } from '../lib/workspaces';
 
 /** 会话更新时间：一周内用相对时间，更早显示日期。 */
 function timeAgo(ms: number): string {
@@ -24,7 +25,7 @@ function timeAgo(ms: number): string {
 }
 
 /** 工作区显示名：项目名优先，没有就用目录的最后一段。 */
-function workspaceName(project: Project): string {
+function workspaceName(project: Workspace): string {
   const name = project.name?.trim();
   if (name) return name;
   return project.canonical.split(/[\\/]/).filter(Boolean).pop() || project.canonical;
@@ -54,7 +55,7 @@ export default function SessionList({
   onRevealWorkspace,
   onAddWorkspace,
 }: {
-  projects: Project[];
+  projects: Workspace[];
   sessions: Record<string, WorkspaceSessions>;
   expanded: string[];
   currentProjectID: string | null;
@@ -64,7 +65,7 @@ export default function SessionList({
   onToggle: (projectID: string) => void;
   onLoadMore: (projectID: string) => void;
   onSelect: (session: SessionInfo) => void;
-  onNew: (project: Project) => void;
+  onNew: (project: Workspace) => void;
   onRenameSession: (id: string, title: string, projectID: string) => Promise<void>;
   onDeleteSession: (id: string, projectID: string) => Promise<void>;
   onRenameWorkspace: (projectID: string, name: string) => Promise<void>;
@@ -80,11 +81,11 @@ export default function SessionList({
   const [openMenuID, setOpenMenuID] = useState<string | null>(null);
 
   function startRenameSession(session: SessionInfo) {
-    setRenaming({ kind: 'session', id: session.id, projectID: session.projectID });
+    setRenaming({ kind: 'session', id: session.id, projectID: session.location });
     setTitle(session.title?.trim() || '');
   }
 
-  function startRenameWorkspace(project: Project) {
+  function startRenameWorkspace(project: Workspace) {
     setRenaming({ kind: 'workspace', id: project.id });
     setTitle(workspaceName(project));
   }
@@ -111,7 +112,7 @@ export default function SessionList({
       okButtonProps: { danger: true },
       cancelText: '取消',
       centered: true,
-      onOk: () => onDeleteSession(session.id, session.projectID),
+      onOk: () => onDeleteSession(session.id, session.location),
     });
   }
 
@@ -238,7 +239,7 @@ export default function SessionList({
                                   : 'opacity-100 group-hover:opacity-0 max-sm:opacity-0'
                               }`}
                             >
-                              {timeAgo(session.time.updated || session.time.created)}
+                              {timeAgo(session.updatedAt)}
                             </span>
                           </span>
                         </Button>

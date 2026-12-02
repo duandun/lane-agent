@@ -91,4 +91,40 @@ describe('Lane 聊天 transport', () => {
     expect(body.sessionID).toBe('s1');
     expect(body.messages).toEqual([userMessage]);
   });
+
+  it('getRequest 的字段合并进 body，messages 仍由 useChat 提供', async () => {
+    const { baseUrl, calls } = await startMock((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"type":"start"}\n\n');
+      res.end();
+    });
+    const transport = createLaneChatTransport({
+      baseUrl,
+      token: 'tok',
+      sessionID: 's1',
+      getRequest: () => ({
+        model: { providerID: 'p', id: 'm' },
+        agent: 'build',
+        skills: ['demo'],
+        truncateAfter: 'u1',
+      }),
+    });
+    const stream = await transport.sendMessages({
+      trigger: 'submit-message',
+      chatId: 's1',
+      messageId: undefined,
+      messages: [userMessage],
+      abortSignal: undefined,
+    });
+    await stream.cancel();
+    const body = JSON.parse(calls[0].body);
+    expect(body).toMatchObject({
+      sessionID: 's1',
+      messages: [userMessage],
+      model: { providerID: 'p', id: 'm' },
+      agent: 'build',
+      skills: ['demo'],
+      truncateAfter: 'u1',
+    });
+  });
 });

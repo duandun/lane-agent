@@ -12,7 +12,7 @@ describe('seedLaneIdentity（桌面端）', () => {
     let config = '';
     vi.stubGlobal('window', {
       appBridge: {
-        opencodeConfig: {
+        laneConfig: {
           read: async () => config,
           write: async (text: string) => {
             calls.push('config:write');
@@ -27,7 +27,7 @@ describe('seedLaneIdentity（桌面端）', () => {
     });
     vi.resetModules();
 
-    const { seedLaneIdentity } = await import('@core/lib/opencodeConfig');
+    const { seedLaneIdentity } = await import('@core/lib/laneConfig');
     await seedLaneIdentity({} as Client, '/work');
 
     expect(calls).toEqual(['identity:true', 'config:write']);

@@ -28,9 +28,9 @@ import {
   PlusOutlined,
   SunOutlined,
 } from '@ant-design/icons';
-import type { Project, SessionInfo, SkillInfo } from '@opencode/client';
+import type { ModelRef, SessionInfo, SkillInfo } from '@lane/lane-protocol';
+import type { PhoneForm } from '@lane/protocol';
 import AgentPicker from '@core/components/AgentPicker';
-import AttachmentButton from '@core/components/AttachmentButton';
 import CustomModelModal from '@core/components/CustomModelModal';
 import Companion, { type CompanionState } from '@core/components/companion';
 import Messages from '@core/components/Messages';
@@ -41,21 +41,19 @@ import SaveSkillModal from '@core/components/SaveSkillModal';
 import SessionList from '@core/components/SessionList';
 import SkillPicker from '@core/components/SkillPicker';
 import TrajectoryView from '@core/components/TrajectoryView';
-import { useAttachments } from '@core/hooks/useAttachments';
-import { useChatSession, type ChatStatus, type ModelRef } from '@core/hooks/useChatSession';
+import { useLaneSession } from '@core/hooks/useLaneSession';
 import { usePhoneSync } from '@core/hooks/usePhoneSync';
 import { useWorkspaces } from '@core/hooks/useWorkspaces';
 import { appBridge } from '@core/lib/bridge';
 import { makeClient, type Conn } from '@core/lib/client';
 import { errorText } from '@core/lib/error';
-import {
-  configuredModelValues,
-  deleteProviderModel,
-  loadModelConfig,
-} from '@core/lib/opencodeConfig';
+import { deleteProviderModel } from '@core/lib/laneConfig';
 import { hasTurnOperation, isSkillLoaded } from '@core/lib/skillDraft';
 import { stopLanAgent } from '@core/lib/socket';
 import { useAppStore, type CustomModel } from '@core/lib/store';
+import type { Workspace } from '@core/lib/workspaces';
+
+type ChatStatus = 'connecting' | 'online' | 'offline';
 
 type ModelOption = {
   value: string;
@@ -82,7 +80,7 @@ const STATUS_META: Record<
 };
 
 /**
- * 单个 OpenCode 会话的聊天外壳：会话与事件流由 useChatSession 负责，
+ * 单个 Lane 会话的聊天外壳：会话与事件流由 useLaneSession 负责，
  * 这里只处理模型选择、输入区和弹窗。
  */
 export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect: () => void }) {
@@ -92,21 +90,18 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const client = useMemo(() => makeClient(conn), [conn]);
   const {
     sessionID,
-    projectID,
-    loadingMessages,
+    workspaceID,
     hasOlderMessages,
     loadingOlderMessages,
     loadOlderMessages,
     agentID,
     blocks,
     steps,
-    revision,
     status,
     busy,
     activity,
     queue,
     forms,
-    formPending,
     error,
     clearError,
     send,
@@ -119,12 +114,17 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     replyForm,
     cancelForm,
     regenerate,
-    switchModel,
-    switchAgent,
-  } = useChatSession(conn, client);
+    model,
+    setModel,
+    setAgent,
+  } = useLaneSession({ client, conn, location: conn.directory });
+  const projectID = workspaceID;
+  const loadingMessages = !sessionID;
+  const revision = 0;
 
   const connect = useAppStore((state) => state.connect);
   const setPending = useAppStore((state) => state.setPending);
+  const setWorkspaceLabel = useAppStore((state) => state.setWorkspaceLabel);
   const workspaces = useWorkspaces(client, projectID);
 
   // 只在事件边界刷新会话列表，点开会话本身不重拉，避免列表顺序被刷新打乱。
@@ -156,7 +156,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   usePhoneSync(
     blocks,
     busy,
-    forms[0],
+    forms[0] as unknown as PhoneForm | undefined,
     (answer) => void replyForm(answer),
     () => void cancelForm()
   );
@@ -164,8 +164,6 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const [draft, setDraft] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
-  const model = useAppStore((state) => state.model);
-  const setModel = useAppStore((state) => state.setModel);
   // 已发送内容的最近 10 条，最新在前；上箭头依次回填。
   const historyRef = useRef<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -182,11 +180,6 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const [selectedSkill, setSelectedSkill] = useState<SkillInfo | null>(null);
   const canSaveSkill = useMemo(() => hasTurnOperation(blocks), [blocks]);
   const senderRef = useRef<ComponentRef<typeof Sender>>(null);
-  const attachments = useAttachments({
-    directory: conn.directory,
-    disabled: !sessionID || busy,
-  });
-
   async function submit(text: string) {
     if (text.trim()) {
       historyRef.current = [text, ...historyRef.current.filter((item) => item !== text)].slice(
@@ -196,17 +189,9 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     }
     setHistoryIndex(-1);
     const skillTags = selectedSkill ? [{ id: selectedSkill.id, name: selectedSkill.name }] : [];
-    let note = '';
-    try {
-      note = await attachments.commit();
-    } catch (cause) {
-      console.error('保存附件失败：', cause);
-      return;
-    }
     setDraft('');
     setSelectedSkill(null);
-    attachments.clear();
-    await send(text + note, skillTags);
+    await send(text, skillTags);
   }
 
   // 光标在开头（或正在翻历史）时，上下箭头浏览已发送内容，避免干扰正常的光标移动。
@@ -227,100 +212,27 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     }
   }
 
-  // 每个会话打开时都对齐一次全局模型偏好，避免下拉显示与实际使用的模型不一致。
-  const modelSyncedFor = useRef<string | null>(null);
-
-  // 当前目录可用的模型，以及服务端默认模型；selected 是调用时的当前选择。
-  async function reloadModels(
-    selected: ModelRef | null,
-    ready: (options: ModelOption[]) => boolean
-  ) {
-    const location = conn.directory ? { directory: conn.directory } : undefined;
-    const [list, current] = await Promise.all([
-      client.model.list({ location, types: ['chat'] }),
-      client.model.default({ location }),
-    ]);
-    const options = list.data.map((item) => ({
-      value: `${item.providerID}/${item.id}`,
-      label: item.name ?? item.id,
-      providerID: item.providerID,
-      modelID: item.id,
-    }));
-    // 保存/编辑自定义模型会触发配置 reload，服务端返回的顺序可能变；保留已有顺序，只追加新模型。
-    setModelOptions((current) => {
-      const byValue = new Map(options.map((item) => [item.value, item]));
-      const kept = current.flatMap((item) => {
-        const next = byValue.get(item.value);
-        return next ? [next] : [];
-      });
-      const known = new Set(current.map((item) => item.value));
-      return [...kept, ...options.filter((item) => !known.has(item.value))];
-    });
-    // 列表可能先是空的，或只有内置模型（服务端插件还没激活完）；没等到就保留偏好，下一轮再看。
-    if (!ready(options)) return options;
-
-    // 保存的模型如果已不在目录里，清掉偏好并退回服务端默认模型。
-    const valid = (ref: ModelRef) =>
-      options.some((option) => option.value === `${ref.providerID}/${ref.id}`);
-    if (selected && !valid(selected)) {
-      selected = null;
-      setModel(null);
-    }
-    if (!selected && current.data) {
-      const ref = { providerID: current.data.providerID, id: current.data.id };
-      setModel(ref);
-    }
-
-    setModelsReady(true);
-    return options;
-  }
-
-  // 服务端 provider 目录在启动和配置 reload 后会短暂返回空列表或旧列表，轮询到满足条件为止。
-  // shortcut: 最多等 30 秒，超时保持当前列表，重开页面才会刷新。
-  async function reloadModelsWhenReady(
-    selected: ModelRef | null,
-    ready: (options: ModelOption[]) => boolean = (options) => options.length > 0,
-    alive: () => boolean = () => true
-  ) {
-    for (let attempt = 0; attempt < 60 && alive(); attempt++) {
-      try {
-        if (ready(await reloadModels(selected, ready))) return;
-      } catch {
-        // 模型列表属于可选 UI；拉取失败时仍使用服务端默认模型。
-      }
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-  }
-
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      // 服务端插件激活前会先返回只有内置模型的列表，等配置里的自定义模型都出现再停。
-      let expected: string[] = [];
-      try {
-        expected = configuredModelValues(await loadModelConfig(client, conn.directory));
-      } catch {
-        // 配置读不到时退回「列表非空即可」，别让下拉一直等。
-      }
-      await reloadModelsWhenReady(
-        useAppStore.getState().model,
-        (options) =>
-          options.length > 0 &&
-          expected.every((value) => options.some((option) => option.value === value)),
-        () => alive
+  // 当前工作区可用的模型；内核每次请求重新读配置，保存后重新拉一次即可。
+  async function loadModels() {
+    try {
+      const page = await client.model.list(
+        conn.directory ? { location: conn.directory } : {}
       );
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [client, conn.directory]);
+      const options = page.data.map((item) => ({
+        value: `${item.provider}/${item.id}`,
+        label: item.name ?? item.id,
+        providerID: item.provider,
+        modelID: item.id,
+      }));
+      setModelOptions(options);
+    } catch {
+      // 模型列表属于可选 UI；失败时使用服务端默认模型。
+    }
+  }
 
-  // 会话创建 / 切换后补一次模型切换，避免默认模型比会话晚返回。
   useEffect(() => {
-    if (!sessionID || !model || !modelsReady || modelSyncedFor.current === sessionID) return;
-    modelSyncedFor.current = sessionID;
-    void switchModel(model);
-  }, [model, modelsReady, sessionID]);
+    void loadModels();
+  }, [client, conn.directory]);
 
   const modelSelectOptions = [
     ...modelOptions,
@@ -345,13 +257,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
       removeCustomModel(custom);
       message.success('自定义模型已删除');
       // 等删掉的模型从目录里消失，避免 reload 期间拿到旧列表留在下拉里。
-      await reloadModelsWhenReady(
-        model,
-        (options) =>
-          !options.some(
-            (item) => item.providerID === custom.providerID && item.modelID === custom.modelID
-          )
-      );
+      await loadModels();
     } catch (cause) {
       message.error(errorText(cause));
     }
@@ -437,16 +343,15 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     if (slash < 0) return;
     const ref = { providerID: value.slice(0, slash), id: value.slice(slash + 1) };
     setModel(ref);
-    void switchModel(ref);
   }
 
   // 桌面端才提供 skill 选择；Web 端直接跳过。会话创建前 skill 列表可能为空，所以等 sessionID。
   async function refreshSkills(): Promise<SkillInfo[]> {
-    if (!appBridge || !sessionID) return [];
+    if (!sessionID) return [];
     try {
-      const result = await client.skill.list({
-        location: conn.directory ? { directory: conn.directory } : undefined,
-      });
+      const result = await client.skill.list(
+        conn.directory ? { location: conn.directory } : {}
+      );
       setSkills(result.data);
       return result.data;
     } catch {
@@ -455,20 +360,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     }
   }
 
-  // 保存后服务端会热加载，但本地列表要主动刷新；仍未出现时用 location.reload 兜底。
+  // 内核每次请求重新读技能目录，保存后刷新列表即可。
   async function handleSkillSaved(saved: { path: string; name: string }) {
     const list = await refreshSkills();
-    if (isSkillLoaded(list, saved.name)) return;
-    try {
-      await client.location.reload({
-        headers: conn.directory ? { 'x-opencode-directory': conn.directory } : undefined,
-      });
-      const again = await refreshSkills();
-      if (!isSkillLoaded(again, saved.name)) {
-        message.warning('已保存，但服务端尚未加载，可尝试重启 opencode serve');
-      }
-    } catch {
-      message.warning('已保存，但刷新技能列表失败，可稍后手动刷新');
+    if (!isSkillLoaded(list, saved.name)) {
+      message.warning('已保存，但技能列表里还没出现，可稍后手动刷新');
     }
   }
 
@@ -479,7 +375,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   // 离开聊天页（断开连接）时关掉只在该会话期间开放的局域网端点。
   useEffect(() => () => void stopLanAgent(), []);
 
-  const meta = STATUS_META[status];
+  const meta = STATUS_META[status as ChatStatus];
 
   function companionState(): CompanionState {
     if (status === 'offline' || error) return 'error';
@@ -495,15 +391,15 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   // 点会话：目录不同就先切连接目录，并让新的聊天实例打开这一条。
   function selectWorkspaceSession(session: SessionInfo) {
     if (busy) return;
-    if (session.location.directory !== conn.directory) {
+    if (session.location !== conn.directory) {
       setPending({ sessionID: session.id });
-      connect({ ...conn, directory: session.location.directory });
+      connect({ ...conn, directory: session.location });
       return;
     }
-    void selectSession(session.id, session);
+    void selectSession(session.id);
   }
 
-  function newWorkspaceSession(project: Project) {
+  function newWorkspaceSession(project: Workspace) {
     if (busy) return;
     if (project.id !== projectID) {
       setPending({ create: true });
@@ -514,12 +410,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   }
 
   async function renameWorkspace(id: string, name: string) {
-    try {
-      await client.project.update({ projectID: id, name });
-      await workspaces.refreshProjects();
-    } catch (cause) {
-      message.error(errorText(cause));
-    }
+    setWorkspaceLabel(id, name);
   }
 
   async function renameWorkspaceSession(id: string, title: string, ownerID: string) {
@@ -538,9 +429,8 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     const directory = await appBridge.selectDirectory();
     if (!directory) return;
     try {
-      const info = await client.location.get({ location: { directory } });
-      await workspaces.refreshProjects();
-      workspaces.focusProject(info.project.id);
+      const info = await client.location.resolve(directory);
+      workspaces.focusProject(info.location);
     } catch (cause) {
       message.error(errorText(cause));
     }
@@ -620,10 +510,10 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
           <Flex align="center" gap={8} className="shrink-0">
             <AgentPicker
               client={client}
-              directory={conn.directory}
+              location={conn.directory}
               agentID={agentID}
               modelOptions={modelOptions.map((item) => ({ value: item.value, label: item.label }))}
-              onSwitch={(id) => void switchAgent(id)}
+              onSwitch={setAgent}
             />
             <Select
               className="w-[200px]! max-sm:w-[130px]!"
@@ -778,7 +668,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
             <QuestionPrompt
               form={forms[0]}
               count={forms.length}
-              pending={formPending}
+              pending={false}
               onReply={(answer) => void replyForm(answer)}
               onCancel={() => void cancelForm()}
             />
@@ -807,7 +697,6 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                       }
                     : undefined
                 }
-                header={appBridge ? attachments.header : undefined}
                 footer={
                   <Flex align="center" justify="space-between" gap={8}>
                     <Flex align="center" gap={4}>
@@ -859,14 +748,8 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
           }}
           onSaved={async (saved) => {
             // 等新模型真的出现在目录里再切换，reload 期间列表会短暂为空或还是旧的。
-            await reloadModelsWhenReady(model, (options) =>
-              options.some(
-                (item) => item.providerID === saved.providerID && item.modelID === saved.modelID
-              )
-            );
-            const ref = { providerID: saved.providerID, id: saved.modelID };
-            setModel(ref);
-            await switchModel(ref);
+            await loadModels();
+            setModel({ providerID: saved.providerID, id: saved.modelID });
           }}
         />
 
@@ -874,6 +757,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
           open={saveSkillOpen}
           blocks={blocks}
           client={client}
+          location={conn.directory}
           model={model}
           onClose={() => setSaveSkillOpen(false)}
           onSaved={(saved) => void handleSkillSaved(saved)}

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SessionMessageInfo } from '@opencode/client';
+import type { LaneMessage } from '@lane/lane-protocol';
 import type { Client } from '../lib/client';
-import type { Block, StepInfo } from '../lib/blocks';
+import type { Block, SessionMessageInfo, StepInfo } from '../lib/blocks';
+import { toSessionMessageInfo } from '../lib/laneBlocks';
 import { buildTrajectory, mergeMessagePages } from '../lib/trajectory';
 
 const PAGE_SIZE = 200;
 
 /**
- * 轨迹视图的消息快照：独立于聊天的 200 条窗口，用 cursor 按需加载更早页面；
+ * 轨迹视图的消息快照：独立于聊天的分页窗口，用 next 游标加载更早页面；
  * 运行结束后把最新一页合并回来，流式尾部由 blocks 提供。
  */
 export function useTrajectory(input: {
@@ -20,16 +21,25 @@ export function useTrajectory(input: {
 }) {
   const { client, sessionID, blocks, steps, busy, revision } = input;
   const [messages, setMessages] = useState<SessionMessageInfo[]>([]);
-  const [contextMessages, setContextMessages] = useState<SessionMessageInfo[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [ready, setReady] = useState(false);
   const wasBusy = useRef(false);
 
+  const loadPage = useCallback(
+    async (next?: string) => {
+      if (!sessionID) return { data: [] as LaneMessage[], next: null as string | null };
+      return client.session.messages(sessionID, {
+        limit: PAGE_SIZE,
+        ...(next ? { cursor: next } : {}),
+      });
+    },
+    [client, sessionID]
+  );
+
   useEffect(() => {
     let cancelled = false;
     setMessages([]);
-    setContextMessages([]);
     setCursor(null);
     setReady(false);
     wasBusy.current = false;
@@ -37,14 +47,10 @@ export function useTrajectory(input: {
 
     void (async () => {
       try {
-        const [page, context] = await Promise.all([
-          client.message.list({ sessionID, order: 'desc', limit: PAGE_SIZE }),
-          client.session.context({ sessionID }).catch(() => [] as SessionMessageInfo[]),
-        ]);
+        const page = await loadPage();
         if (cancelled) return;
-        setMessages([...page.data].reverse());
-        setContextMessages(context);
-        setCursor(page.cursor?.next ?? null);
+        setMessages(page.data.map(toSessionMessageInfo));
+        setCursor(page.next);
       } catch {
         // 拉取失败时保留空快照，页面仍可用实时尾部展示当前运行。
       } finally {
@@ -55,7 +61,7 @@ export function useTrajectory(input: {
     return () => {
       cancelled = true;
     };
-  }, [client, sessionID, revision]);
+  }, [sessionID, revision, loadPage]);
 
   // 一轮执行结束后把最新一页合并回来；已加载的更早页面不受影响。
   useEffect(() => {
@@ -69,13 +75,11 @@ export function useTrajectory(input: {
     let cancelled = false;
     void (async () => {
       try {
-        const [page, context] = await Promise.all([
-          client.message.list({ sessionID, order: 'desc', limit: PAGE_SIZE }),
-          client.session.context({ sessionID }).catch(() => [] as SessionMessageInfo[]),
-        ]);
+        const page = await loadPage();
         if (cancelled) return;
-        setMessages((current) => mergeMessagePages(current, [...page.data].reverse()));
-        setContextMessages(context);
+        setMessages((current) =>
+          mergeMessagePages(current, page.data.map(toSessionMessageInfo))
+        );
       } catch {
         // 保留旧快照。
       }
@@ -83,26 +87,32 @@ export function useTrajectory(input: {
     return () => {
       cancelled = true;
     };
-  }, [busy, client, sessionID]);
+  }, [busy, sessionID, loadPage]);
 
   const loadOlder = useCallback(async () => {
     if (!sessionID || !cursor || loadingOlder) return;
     setLoadingOlder(true);
     try {
-      const page = await client.message.list({
-        sessionID,
-        order: 'desc',
-        limit: PAGE_SIZE,
-        cursor,
-      });
-      setMessages((current) => mergeMessagePages(current, [...page.data].reverse()));
-      setCursor(page.cursor?.next ?? null);
+      const page = await loadPage(cursor);
+      setMessages((current) => mergeMessagePages(current, page.data.map(toSessionMessageInfo)));
+      setCursor(page.next);
     } catch {
       // 网络失败时保留当前游标，用户可以重试。
     } finally {
       setLoadingOlder(false);
     }
-  }, [client, sessionID, cursor, loadingOlder]);
+  }, [sessionID, cursor, loadingOlder, loadPage]);
+
+  const contextMessages = useMemo<SessionMessageInfo[]>(() => {
+    const latest = [...messages].reverse().find((message) => message.type === 'assistant');
+    const labels = (latest as { context?: string[] } | undefined)?.context ?? [];
+    return labels.map((label, index) => ({
+      id: `context:${index}`,
+      type: 'system',
+      text: label,
+      time: { created: latest?.time.created ?? 0 },
+    }));
+  }, [messages]);
 
   const trajectory = useMemo(
     () => buildTrajectory({ messages, steps, liveBlocks: blocks, contextMessages }),

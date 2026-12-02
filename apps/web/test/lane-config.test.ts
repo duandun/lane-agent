@@ -4,9 +4,9 @@ import {
   LANE_IDENTITY_PATH,
   configuredModelValues,
   seedLaneIdentity,
-} from '@core/lib/opencodeConfig';
+} from '@core/lib/laneConfig';
 
-/** 内存文件系统，记录调用顺序，模拟 opencode 的 file / location API。 */
+/** 内存文件系统，记录调用顺序，模拟 LaneClient 的 file 接口。 */
 function fakeClient(files: Record<string, string>) {
   const calls: string[] = [];
   const client = {
@@ -15,19 +15,13 @@ function fakeClient(files: Record<string, string>) {
         calls.push(`read:${path}`);
         const text = files[path];
         if (text === undefined) {
-          throw Object.assign(new Error(`missing ${path}`), { name: 'FileNotFoundError' });
+          throw Object.assign(new Error(`missing ${path}`), { code: 'not-found' });
         }
-        return new TextEncoder().encode(text);
+        return text;
       },
-      write: async ({ path, payload }: { path: string; payload: Uint8Array }) => {
+      write: async ({ path, content }: { path: string; content: string }) => {
         calls.push(`write:${path}`);
-        files[path] = new TextDecoder().decode(payload);
-        return { path };
-      },
-    },
-    location: {
-      reload: async () => {
-        calls.push('reload');
+        files[path] = content;
       },
     },
   };
@@ -50,31 +44,31 @@ describe('configuredModelValues', () => {
 });
 
 describe('seedLaneIdentity', () => {
-  it('先写身份文件再追加 instructions 并 reload', async () => {
+  it('先写 .lane 身份文件，再把相对路径加进 .lane/lane.json', async () => {
     const files: Record<string, string> = {};
     const { client, calls } = fakeClient(files);
 
     await seedLaneIdentity(client, '/work');
 
     expect(files[LANE_IDENTITY_PATH]).toContain('Lane');
-    expect(JSON.parse(files['opencode.json']).instructions).toEqual([LANE_IDENTITY_PATH]);
-    expect(calls.indexOf(`write:${LANE_IDENTITY_PATH}`)).toBeLessThan(calls.indexOf('reload'));
+    expect(JSON.parse(files['.lane/lane.json']).instructions).toEqual([LANE_IDENTITY_PATH]);
+    expect(calls).toEqual([`read:${LANE_IDENTITY_PATH}`, `write:${LANE_IDENTITY_PATH}`, 'read:.lane/lane.json', 'write:.lane/lane.json']);
   });
 
   it('保留已有 instructions 和用户改过的身份文件', async () => {
     const files: Record<string, string> = {
-      'opencode.json': JSON.stringify({ instructions: ['./team.md', LANE_IDENTITY_PATH] }),
+      '.lane/lane.json': JSON.stringify({ instructions: ['./team.md', LANE_IDENTITY_PATH] }),
       [LANE_IDENTITY_PATH]: '自定义介绍',
     };
     const { client, calls } = fakeClient(files);
 
     await seedLaneIdentity(client, '/work');
 
-    expect(JSON.parse(files['opencode.json']).instructions).toEqual([
+    expect(JSON.parse(files['.lane/lane.json']).instructions).toEqual([
       './team.md',
       LANE_IDENTITY_PATH,
     ]);
     expect(files[LANE_IDENTITY_PATH]).toBe('自定义介绍');
-    expect(calls).not.toContain('reload');
+    expect(calls).toEqual([`read:${LANE_IDENTITY_PATH}`, 'read:.lane/lane.json']);
   });
 });

@@ -3,14 +3,14 @@ import { App as AntdApp, Flex, Input, Modal, Switch, Typography } from 'antd';
 import type { Client } from '../lib/client';
 import { useAppStore, type CustomModel } from '../lib/store';
 import { errorText } from '../lib/error';
-import { loadModelConfig, saveModelConfig, type ProviderConfig } from '../lib/opencodeConfig';
+import { loadModelConfig, saveModelConfig, type ProviderConfig } from '../lib/laneConfig';
 import Field from './Field';
 
-const PACKAGE = '@opencode/ai/providers/openai-compatible';
+const PACKAGE = 'openai-compatible';
 
 /**
- * 自定义 OpenAI 兼容供应商的编辑弹窗：合并写入项目的 opencode.json、
- * 保存 Key 并重载服务端配置。editing 会回填表单并锁定 Provider ID。
+ * 自定义 OpenAI 兼容供应商的编辑弹窗：合并写入项目的 .lane/lane.json、
+ * 保存 Key。editing 会回填表单并锁定 Provider ID。
  */
 export default function CustomModelModal({
   open,
@@ -181,7 +181,7 @@ export default function CustomModelModal({
         </Field>
         <Typography.Text type="secondary" className="text-xs!">
           保存会合并写入自定义模型配置并重新加载（桌面端在 app 数据目录，浏览器版在
-          {directory || 'server 默认目录'}/opencode.json）；Key 写进该配置。
+          {directory || 'server 默认目录'}/.lane/lane.json）；Key 写进该配置。
         </Typography.Text>
       </Flex>
     </Modal>

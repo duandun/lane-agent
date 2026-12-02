@@ -3,7 +3,7 @@ import type { CustomAgent } from './store';
 export type DefaultAgent = CustomAgent & { name: string };
 
 /**
- * 内置的默认角色模板：首次连接项目目录时写入 opencode.json，
+ * 内置的默认角色模板：首次连接项目目录时写入 .lane/lane.json，
  * 之后和自定义角色一样可编辑、可删除。
  */
 export const DEFAULT_AGENTS: DefaultAgent[] = [
