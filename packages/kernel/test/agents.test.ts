@@ -42,6 +42,12 @@ describe('resolveAgent', () => {
     expect(resolveAgent(noDefault)?.info.id).toBe('b');
   });
 
+  it('读取 agent.steps，非法值忽略', () => {
+    expect(resolveAgent({ agents: { a: { steps: 7 } } })?.steps).toBe(7);
+    expect(resolveAgent({ agents: { a: { steps: 0 } } })?.steps).toBeUndefined();
+    expect(resolveAgent({ agents: { a: { steps: 1.5 } } })?.steps).toBeUndefined();
+  });
+
   it('未指定 id 时用 default_agent，未知 id 返回 undefined', () => {
     expect(resolveAgent(config)?.info.id).toBe('build');
     expect(resolveAgent(config)?.system).toBe('你是构建角色');

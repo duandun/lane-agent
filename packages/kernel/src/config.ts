@@ -28,6 +28,8 @@ export type AgentConfig = {
   mode?: string;
   hidden?: boolean;
   model?: string | { providerID: string; model: string };
+  /** 单轮最多模型 step 数；不配表示不限制。 */
+  steps?: number;
 };
 
 export type LaneConfig = {

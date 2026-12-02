@@ -80,7 +80,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 
 - `useLaneSession` 是聊天状态的唯一来源：内部 `useLaneChat`（`useChat` + `DefaultChatTransport`）向 `POST /v1/chat` 发完整 UIMessage 历史，REST 负责打开/分页/表单。消费的是 AI SDK UI message stream，没有自研 SSE 信封，也没有旧的 `session.execution.*` 事件。
 - `/v1/chat` 不整段替换历史：先按 id `mergeMessages(clientHistory)`，`truncateAfter` 用于重新生成（删除目标消息之后的回答）；随后从 DB 读完整历史作为本轮输入。结束时把 `run.messages` 按 id 写回；压缩会用 `replaceMessages` 丢掉更早的历史。自动标题取 DB 里第一条 user 文本的前 30 字。
-- 运行完成/失败/中断由 `useChat` 的 status 与 assistant `metadata.output/error` 表达。单轮最多 `MAX_STEPS = 24` 个模型 step；达到后服务端写 `metadata.stoppedByLimit` 并追加一条 system notice，用户输入「继续」可接着处理。
+- 运行完成/失败/中断由 `useChat` 的 status 与 assistant `metadata.output/error` 表达。单轮 step 上限由角色的 `steps` 配置决定，默认不限制；配置后达到上限会写 `metadata.stoppedByLimit` 并追加一条 system notice，用户输入「继续」可接着处理。
 - 权限：AI SDK `toolApproval`。`permissionMode` 三档：`read-only`（write/edit/bash 审批）、`workspace`（write/edit 免审批，bash 仍审批）、`full`（全部免审批）。审批结果是单次布尔，只有允许/拒绝，没有「总是允许」；手机端不能审批。
 - 表单：`question` 工具的 `execute` 在服务端内存注册表里挂起，客户端用 `POST /v1/sessions/:id/forms/:formID/reply` 回答或取消；服务重启后未回答的表单丢失。
 - 工具：read/grep/glob 只读；write/edit/bash 需审批；bash 在 workspace root 执行、10s 超时；`web_search` 优先用 `lane.json` 的 `exaApiKey` 或环境变量 `EXA_API_KEY` 走 Exa，模型属于官方 `api.deepseek.com` provider 时改用 DeepSeek 独立 Search API（`/v1/tools/search`，按次计费），都没有时才走 Exa 匿名免费层。
@@ -126,7 +126,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 
 ## Known limits
 
-- 单轮最多 24 个模型 step；达到后停止并写一条 system notice，用户输入「继续」可接着处理。
+- 单轮默认不限制模型 step 数；角色配置 `steps` 后达到上限会停止并写一条 system notice，用户输入「继续」可接着处理。
 - 会话消息首屏 200 条，更早的消息按 cursor 分页；正文没有虚拟化，加载多页后 DOM 会持续增长。
 - 轨迹只有消息级 `created` 和 step 级时间，没有逐 part 时间；上下文面板只有标签；切回对话再进轨迹会重新拉第一页；没有图片灯箱。
 - 压缩只有自动阈值和上游超长重试；没有手动 `/compact`、后台预计算或按 token 精确保留窗口。
