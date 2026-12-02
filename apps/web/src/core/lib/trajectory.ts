@@ -298,14 +298,18 @@ export function buildTrajectory({
               : part.state?.status === 'completed'
                 ? 'ok'
                 : 'running';
+          const command =
+            typeof part.state?.input?.command === 'string' ? part.state.input.command.trim() : '';
+          const output = toolText(part.state);
+          const done = part.state?.status === 'completed' || part.state?.status === 'error';
           pushMessage(
             {
               id: `tool:${message.id}:${part.id}`,
               kind: 'tool',
               title: part.name,
               preview: preview(
-                part.state?.status === 'completed' || part.state?.status === 'error'
-                  ? toolText(part.state)
+                done
+                  ? [command, output].filter(Boolean).join(' · ')
                   : JSON.stringify(part.state?.input ?? {}, null, 2)
               ),
               status,
@@ -314,7 +318,7 @@ export function buildTrajectory({
               end,
               duration: duration(at, end),
               input: part.state?.input,
-              output: toolText(part.state),
+              output,
             },
             at,
             end
@@ -530,15 +534,29 @@ export function buildTrajectory({
 function toolText(state: unknown): string {
   if (!state || typeof state !== 'object') return '';
   const content = (state as { content?: unknown }).content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .map((part) =>
-      part && typeof part === 'object' && 'text' in part
-        ? String((part as { text: unknown }).text)
-        : ''
-    )
-    .filter(Boolean)
-    .join('\n');
+  if (Array.isArray(content)) {
+    return content
+      .map((part) =>
+        part && typeof part === 'object' && 'text' in part
+          ? String((part as { text: unknown }).text)
+          : ''
+      )
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (typeof content === 'string') return content;
+  // bash 工具输出是 { code, stdout, stderr }。
+  if (content && typeof content === 'object') {
+    const value = content as { stdout?: unknown; stderr?: unknown; code?: unknown };
+    if ('stdout' in value || 'stderr' in value) {
+      const lines: string[] = [];
+      if (typeof value.stdout === 'string' && value.stdout.trim()) lines.push(value.stdout.trim());
+      if (typeof value.stderr === 'string' && value.stderr.trim()) lines.push(value.stderr.trim());
+      if (lines.length > 0) return lines.join('\n');
+      if (typeof value.code === 'number') return `exit ${value.code}`;
+    }
+  }
+  return '';
 }
 
 /** 合并消息分页：按 id 去重（后到的页面覆盖旧值），按时间升序。 */

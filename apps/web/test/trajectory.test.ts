@@ -107,6 +107,41 @@ describe('buildTrajectory', () => {
     expect(tool?.duration).toBe(90);
   });
 
+  it('bash 工具预览带命令与输出', () => {
+    const bash = [
+      {
+        type: 'assistant',
+        id: 'a3',
+        time: { created: 3000, completed: 3200 },
+        tokens: tokens(1, 1),
+        cost: 0,
+        finish: 'tool-calls',
+        content: [
+          {
+            type: 'tool',
+            id: 't2',
+            name: 'bash',
+            state: {
+              status: 'completed',
+              input: { command: 'ls -la' },
+              content: { code: 0, stdout: 'a.txt', stderr: '' },
+            },
+            time: { created: 3100, completed: 3200 },
+          },
+        ],
+      },
+    ] as never;
+    const bashTrajectory = buildTrajectory({
+      messages: bash,
+      steps: stepsFromMessages(bash),
+      liveBlocks: [],
+    });
+    const tool = bashTrajectory.records.find((record) => record.kind === 'tool');
+    expect(tool?.preview).toContain('ls -la');
+    expect(tool?.preview).toContain('a.txt');
+    expect(tool?.output).toContain('a.txt');
+  });
+
   it('实时尾部只收未持久化消息，已持久化的不重复', () => {
     const liveBlocks = [
       { id: 'msg:u2', kind: 'user', text: '第二问', meta: { at: 2000 } },

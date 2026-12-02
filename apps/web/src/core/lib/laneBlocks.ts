@@ -227,11 +227,19 @@ export function toSessionMessageInfo(message: LaneMessage): SessionMessageInfo {
   const content: any[] = [];
   for (const part of message.parts) {
     if (isTextUIPart(part)) {
-      content.push({ type: 'text', text: part.text, time: { created: base.time.created } });
+      content.push({
+        type: 'text',
+        text: part.text,
+        time: { created: base.time.created, completed: base.time.completed },
+      });
       continue;
     }
     if (isReasoningUIPart(part)) {
-      content.push({ type: 'reasoning', text: part.text, time: { created: base.time.created } });
+      content.push({
+        type: 'reasoning',
+        text: part.text,
+        time: { created: base.time.created, completed: base.time.completed },
+      });
       continue;
     }
     if (!isToolUIPart(part) && !isDynamicToolUIPart(part)) continue;

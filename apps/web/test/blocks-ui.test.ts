@@ -89,7 +89,11 @@ describe('blocksFromUIMessages', () => {
     const compaction: LaneMessage = {
       id: 'c1',
       role: 'system',
-      metadata: { created: 4, kind: 'compaction', compaction: { reason: 'auto', before: 1, after: 1 } },
+      metadata: {
+        created: 4,
+        kind: 'compaction',
+        compaction: { reason: 'auto', before: 1, after: 1 },
+      },
       parts: [{ type: 'text', text: '摘要' }],
     };
     expect(blocksFromUIMessages([compaction])).toEqual([]);
@@ -129,5 +133,11 @@ describe('stepsFromUIMessages / toSessionMessageInfo', () => {
       model: { providerID: 'p', id: 'm' },
     });
     expect(info.content?.map((part) => part.type)).toEqual(['reasoning', 'text', 'tool']);
+    for (const type of ['reasoning', 'text']) {
+      expect(info.content?.find((part) => part.type === type)?.time).toMatchObject({
+        created: 2,
+        completed: 20,
+      });
+    }
   });
 });
