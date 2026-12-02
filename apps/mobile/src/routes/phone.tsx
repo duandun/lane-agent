@@ -1,11 +1,17 @@
-import { EVENTS } from '@lane/protocol'
-import type { PhoneForm, PhoneFormValue, PhoneMessage } from '@lane/protocol'
+import type { PhoneFormValue } from '@lane/protocol'
 import QuestionPrompt from '../components/QuestionPrompt'
 import { createFileRoute } from '@tanstack/react-router'
 import React, { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { io, type Socket } from 'socket.io-client'
+import {
+  answerPhoneForm,
+  cancelPhoneForm,
+  ensurePhoneSession,
+  getPhoneState,
+  sendPhoneMessage,
+  subscribePhone,
+} from '../lib/phoneSession'
 import {
   Badge,
   Button,
@@ -23,17 +29,13 @@ export const Route = createFileRoute('/phone')({ component: Phone })
 
 function Phone() {
   const [code, setCode] = useState('')
-  const [messages, setMessages] = useState<PhoneMessage[]>([])
-  const [form, setForm] = useState<PhoneForm | null>(null)
-  const [connected, setConnected] = useState(false)
-  const [working, setWorking] = useState(false)
   const [text, setText] = useState('')
   const [status, setStatus] = useState('')
   const [lanOrigins, setLanOrigins] = useState<string[]>([])
   const [lanToken, setLanToken] = useState('')
-  const [transport, setTransport] = useState<'lan' | 'relay' | null>(null)
-  const socketRef = useRef<Socket | null>(null)
+  const [view, setView] = useState(() => getPhoneState())
   const endRef = useRef<HTMLDivElement | null>(null)
+  const { messages, form, connected, working, transport } = view
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -47,93 +49,12 @@ function Phone() {
     )
   }, [])
 
+  // 连接由模块级 session 持有：在手机页和监控页之间切换不会重新握手。
   useEffect(() => {
     if (!code) return
-    let disposed = false
-    let current: Socket | null = null
-    let fellBack = false
-
-    function attach(socket: Socket, kind: 'lan' | 'relay') {
-      current = socket
-      socketRef.current = socket
-      setTransport(kind)
-      const onConnect = () => {
-        setConnected(true)
-        socket.emit(EVENTS.phoneJoin, { code })
-        // 加入房间后请 agent 补一次当前对话。
-        socket.emit(EVENTS.agentSync, { code })
-      }
-      // 局域网 socket 在探测成功后才 attach，此时已经连上，不会再触发 connect。
-      if (socket.connected) onConnect()
-      else socket.on('connect', onConnect)
-      socket.on('disconnect', () => {
-        setConnected(false)
-        setWorking(false)
-        if (kind === 'lan' && !disposed && !fellBack) {
-          fellBack = true
-          socket.disconnect()
-          attachRelay()
-        }
-      })
-      socket.on(EVENTS.agentMessages, (payload: { messages?: PhoneMessage[]; working?: boolean }) => {
-        setMessages(payload.messages ?? [])
-        setWorking(payload.working === true)
-      })
-      socket.on(EVENTS.agentForm, (payload: { form?: PhoneForm | null }) => {
-        const next = payload?.form
-        const ok =
-          next &&
-          typeof next.id === 'string' &&
-          Array.isArray(next.fields) &&
-          next.fields.every(
-            (field) => field && typeof field.key === 'string' && typeof field.type === 'string'
-          )
-        setForm(ok ? next : null)
-      })
-    }
-
-    function attachRelay() {
-      if (disposed) return
-      attach(io(), 'relay')
-    }
-
-    async function connectLan() {
-      for (const origin of lanOrigins) {
-        if (disposed) return
-        const socket = io(origin, {
-          transports: ['websocket'],
-          auth: { token: lanToken },
-          reconnection: false,
-          timeout: 1200,
-        })
-        const ok = await new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(false), 1600)
-          socket.once('connect', () => {
-            clearTimeout(timer)
-            resolve(true)
-          })
-          socket.once('connect_error', () => {
-            clearTimeout(timer)
-            resolve(false)
-          })
-        })
-        if (ok && !disposed) {
-          attach(socket, 'lan')
-          return
-        }
-        socket.close()
-      }
-      attachRelay()
-    }
-
-    if (lanOrigins.length && lanToken) void connectLan()
-    else attachRelay()
-
-    return () => {
-      disposed = true
-      current?.disconnect()
-      socketRef.current = null
-    }
+    ensurePhoneSession(code, lanOrigins, lanToken)
+    setView(getPhoneState())
+    return subscribePhone(() => setView(getPhoneState()))
   }, [code, lanOrigins, lanToken])
 
   useEffect(() => {
@@ -144,31 +65,29 @@ function Phone() {
     e.preventDefault()
     const msg = text.trim()
     if (!msg || !code || working) return
-    const socket = socketRef.current
-    if (!socket?.connected) {
+    if (!sendPhoneMessage(msg, code)) {
       setStatus('连接未就绪，请稍候')
       return
     }
-    socket.emit(EVENTS.chatMessage, { msg, code })
     setText('')
     setStatus('已发送，等待 agent 处理')
   }
 
   function replyForm(answer: Record<string, PhoneFormValue>) {
     if (!form) return
-    socketRef.current?.emit(EVENTS.formAnswer, { code, formID: form.id, answer })
+    answerPhoneForm(code, form.id, answer)
   }
 
   function cancelForm() {
     if (!form) return
-    socketRef.current?.emit(EVENTS.formAnswer, { code, formID: form.id, cancel: true })
+    cancelPhoneForm(code, form.id)
   }
 
   const isError = status.includes('失败')
 
   return (
-    <main>
-      <Container size="2" px="4" py="6">
+    <main className="phone-page">
+      <Container size="2" px="4" py="3">
         <Flex align="center" justify="between" gap="3" wrap="wrap" mb="2">
           <Heading size="6">手机对话</Heading>
           <Badge size="2" color={connected ? 'green' : 'gray'} variant="soft">
@@ -179,7 +98,7 @@ function Phone() {
                 : '缺少连接码'}
           </Badge>
         </Flex>
-        <Text size="2" color="gray" as="p" mb="4">
+        <Text size="2" color="gray" as="p" mb="3">
           {code ? `连接码：${code}` : '请从 agent 端点击「手机连接」后扫码进入'}
         </Text>
 
@@ -239,26 +158,30 @@ function Phone() {
           ) : (
             <form onSubmit={send}>
               <Flex direction="column" gap="2">
-                <TextArea
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  autoComplete="off"
-                  placeholder={code ? '给 agent 发消息' : '缺少连接码'}
-                  rows={2}
-                  resize="vertical"
-                  disabled={!code}
-                />
-                <Flex align="center" justify="between" gap="3" wrap="wrap">
-                  <Text size="2" color={isError ? 'red' : 'gray'}>
-                    {status}
-                  </Text>
+                <Flex align="end" gap="2">
+                  <TextArea
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    autoComplete="off"
+                    placeholder={code ? '给 agent 发消息' : '缺少连接码'}
+                    rows={2}
+                    resize="vertical"
+                    disabled={!code}
+                    style={{ flex: 1, minWidth: 0 }}
+                  />
                   <Button
                     type="submit"
                     disabled={!text.trim() || !code || working}
+                    style={{ flexShrink: 0 }}
                   >
                     发送
                   </Button>
                 </Flex>
+                {status && (
+                  <Text size="1" color={isError ? 'red' : 'gray'}>
+                    {status}
+                  </Text>
+                )}
               </Flex>
             </form>
           )}
