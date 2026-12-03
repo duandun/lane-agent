@@ -3,19 +3,17 @@ import { App as AntdApp, Flex, Input, Modal, Switch, Typography } from 'antd';
 import type { Client } from '../lib/client';
 import { useAppStore, type CustomModel } from '../lib/store';
 import { errorText } from '../lib/error';
-import { loadModelConfig, saveModelConfig, type ProviderConfig } from '../lib/laneConfig';
 import Field from './Field';
 
 const PACKAGE = 'openai-compatible';
 
 /**
- * 自定义 OpenAI 兼容供应商的编辑弹窗：合并写入项目的 .lane/lane.json、
+ * 自定义 OpenAI 兼容供应商的编辑弹窗：合并写入全局模型配置、
  * 保存 Key。editing 会回填表单并锁定 Provider ID。
  */
 export default function CustomModelModal({
   open,
   client,
-  directory,
   current,
   editing,
   onClose,
@@ -23,7 +21,6 @@ export default function CustomModelModal({
 }: {
   open: boolean;
   client: Client;
-  directory: string;
   current: { providerID: string; id: string } | null;
   editing: CustomModel | null;
   onClose: () => void;
@@ -68,37 +65,27 @@ export default function CustomModelModal({
 
     setSaving(true);
     try {
-      const config = await loadModelConfig(client, directory);
-      const providers = {
-        ...((config.providers as Record<string, ProviderConfig> | undefined) ?? {}),
-      };
-      const existing = providers[pid] ?? {};
-      const models = { ...existing.models };
-      // 留空时沿用之前保存的 Key。
+      // 留空时省略 apiKey，内核深合并会沿用之前保存的 Key。
       const key = apiKey.trim() || '';
-      // 编辑时改了模型 ID，就把旧模型从配置里挪走，避免留下失效条目。
-      const previous = editing && editing.modelID !== mid ? models[editing.modelID] : models[mid];
-      if (editing && editing.modelID !== mid) delete models[editing.modelID];
-      // 兼容不支持 developer role 的 OpenAI 兼容接口，统一按模型参数关掉。
-      // 截图会以 base64 内联重发，文本模型声明支持图片会撑爆请求体，所以默认只给文本。
-      models[mid] = {
-        ...((previous as Record<string, unknown> | undefined) ?? {}),
-        name: mid,
-        settings: { supportsDeveloperRole: false },
-        capabilities: { input: vision ? ['text', 'image'] : ['text'] },
-      };
-      // 同一个 Provider 下可以有任意多个模型，保留已有的 models 和其它设置。
-      providers[pid] = {
-        ...existing,
-        name: name.trim() || existing.name || pid,
-        env: [`${pid.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}_API_KEY`],
-        package: PACKAGE,
-        settings: { ...existing.settings, baseURL: url, ...(key ? { apiKey: key } : {}) },
-        models,
-      };
-      config.providers = providers;
-
-      await saveModelConfig(client, directory, config);
+      // 编辑时改了模型 ID，就用 previousModelID 把旧模型挪走，避免留下失效条目。
+      await client.config.putModel({
+        providerID: pid,
+        modelID: mid,
+        previousModelID: editing && editing.modelID !== mid ? editing.modelID : undefined,
+        provider: {
+          name: name.trim() || pid,
+          env: [`${pid.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}_API_KEY`],
+          package: PACKAGE,
+          settings: { baseURL: url, ...(key ? { apiKey: key } : {}) },
+        },
+        // 兼容不支持 developer role 的 OpenAI 兼容接口，统一按模型参数关掉。
+        // 截图会以 base64 内联重发，文本模型声明支持图片会撑爆请求体，所以默认只给文本。
+        model: {
+          name: mid,
+          settings: { supportsDeveloperRole: false },
+          capabilities: { input: vision ? ['text', 'image'] : ['text'] },
+        },
+      });
 
       const saved: CustomModel = {
         providerID: pid,
@@ -182,8 +169,7 @@ export default function CustomModelModal({
           </Flex>
         </Field>
         <Typography.Text type="secondary" className="text-xs!">
-          保存会合并写入自定义模型配置并重新加载（桌面端在 app 数据目录，浏览器版在
-          {directory || 'server 默认目录'}/.lane/lane.json）；Key 写进该配置。
+          保存会合并写入全局模型配置并重新加载；Key 写进该配置。
         </Typography.Text>
       </Flex>
     </Modal>

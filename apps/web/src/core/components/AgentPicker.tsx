@@ -62,7 +62,7 @@ export default function AgentPicker({
     async function init() {
       if (!seededAgentDirs.includes(location)) {
         try {
-          await seedDefaultAgents(client, location, DEFAULT_AGENTS);
+          await seedDefaultAgents(client, location);
           if (cancelled) return;
           markAgentSeeded(location);
           const known = useAppStore.getState().customAgents;
@@ -74,7 +74,7 @@ export default function AgentPicker({
         }
       }
       // 身份指令独立于角色播种：每次打开都兜底，文件已存在时不覆盖。
-      await seedLaneIdentity(client, location).catch(() => {
+      await seedLaneIdentity(client).catch(() => {
         // 写入失败不影响聊天，下次打开页面重试。
       });
       if (cancelled) return;
