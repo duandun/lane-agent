@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LaneMessage } from '@lane/lane-protocol';
 import type { Client } from '../lib/client';
 import type { Block, SessionMessageInfo, StepInfo } from '../lib/blocks';
@@ -26,16 +26,13 @@ export function useTrajectory(input: {
   const [ready, setReady] = useState(false);
   const wasBusy = useRef(false);
 
-  const loadPage = useCallback(
-    async (next?: string) => {
-      if (!sessionID) return { data: [] as LaneMessage[], next: null as string | null };
-      return client.session.messages(sessionID, {
-        limit: PAGE_SIZE,
-        ...(next ? { cursor: next } : {}),
-      });
-    },
-    [client, sessionID]
-  );
+  const loadPage = async (next?: string) => {
+    if (!sessionID) return { data: [] as LaneMessage[], next: null as string | null };
+    return client.session.messages(sessionID, {
+      limit: PAGE_SIZE,
+      ...(next ? { cursor: next } : {}),
+    });
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -53,9 +50,9 @@ export function useTrajectory(input: {
         setCursor(page.next);
       } catch {
         // 拉取失败时保留空快照，页面仍可用实时尾部展示当前运行。
-      } finally {
-        if (!cancelled) setReady(true);
       }
+      // 不用 finally：React Compiler 不支持带 finalizer 的 try，会整段跳过该 hook。
+      if (!cancelled) setReady(true);
     }
     void loadInitial();
 
@@ -91,7 +88,7 @@ export function useTrajectory(input: {
     };
   }, [busy, sessionID, loadPage]);
 
-  const loadOlder = useCallback(async () => {
+  const loadOlder = async () => {
     if (!sessionID || !cursor || loadingOlder) return;
     setLoadingOlder(true);
     try {
@@ -100,26 +97,22 @@ export function useTrajectory(input: {
       setCursor(page.next);
     } catch {
       // 网络失败时保留当前游标，用户可以重试。
-    } finally {
-      setLoadingOlder(false);
     }
-  }, [sessionID, cursor, loadingOlder, loadPage]);
+    setLoadingOlder(false);
+  };
 
-  const contextMessages = useMemo<SessionMessageInfo[]>(() => {
+  const contextMessages = (() => {
     const latest = [...messages].reverse().find((message) => message.type === 'assistant');
     const labels = (latest as { context?: string[] } | undefined)?.context ?? [];
     return labels.map((label, index) => ({
       id: `context:${index}`,
-      type: 'system',
+      type: 'system' as const,
       text: label,
       time: { created: latest?.time.created ?? 0 },
     }));
-  }, [messages]);
+  })();
 
-  const trajectory = useMemo(
-    () => buildTrajectory({ messages, steps, liveBlocks: blocks, contextMessages }),
-    [messages, steps, blocks, contextMessages]
-  );
+  const trajectory = buildTrajectory({ messages, steps, liveBlocks: blocks, contextMessages });
 
   return {
     trajectory,
