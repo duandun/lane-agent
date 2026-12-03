@@ -19,6 +19,7 @@ async function start(
     limit?: { context: number; output: number };
     summarize?: (input: { model: any; prompt: string; signal?: AbortSignal }) => Promise<string>;
     cors?: string[];
+    defaultLocation?: string;
   } = {}
 ) {
   const root = await mkdtemp(join(tmpdir(), 'lane-'));
@@ -48,7 +49,7 @@ async function start(
     token,
     databasePath: join(root, 'kernel.db'),
     configPath,
-    defaultLocation: root,
+    defaultLocation: extra.defaultLocation ?? root,
     modelFactory: (extra.factory ?? (() => model)) as any,
     skillsRoot: join(root, 'skills'),
     ...(extra.summarize ? { summarize: extra.summarize } : {}),
@@ -201,6 +202,27 @@ describe('鉴权', () => {
     const res = await fetch(`${baseUrl}/v1/health`, { headers: auth(token) });
     expect(res.status).toBe(401);
     expect(await res.json()).toMatchObject({ code: 'auth', retryable: false });
+  });
+});
+
+describe('/v1/info', () => {
+  it('返回 defaultLocation、platform、arch', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
+    const res = await fetch(`${baseUrl}/v1/info`, { headers: auth(token) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      cwd: root,
+      platform: process.platform,
+      arch: process.arch,
+    });
+  });
+
+  it('defaultLocation 是文件系统根目录时 cwd 为空串', async () => {
+    const { baseUrl, token } = await start(mockModel([[jsonReply('好')]]), 60_000, {
+      defaultLocation: '/',
+    });
+    const info = await (await fetch(`${baseUrl}/v1/info`, { headers: auth(token) })).json();
+    expect(info.cwd).toBe('');
   });
 });
 
