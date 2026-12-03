@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createLaneServer, issueToken } from '@lane/kernel';
-import { createLaneClient } from '@core/lib/laneClient';
+import { createLaneClient } from '@lane/lane-client';
 
 const usage = () => ({ inputTokens: { total: 1 }, outputTokens: { total: 1 } });
 
