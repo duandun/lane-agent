@@ -241,7 +241,13 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     '/v1/config',
     route(async (req, res) => {
       const location = await locationOf(req.query.location);
-      const layers = readConfigLayers(opts.configPath, location);
+      let layers: ReturnType<typeof readConfigLayers>;
+      try {
+        layers = readConfigLayers(opts.configPath, location);
+      } catch (err) {
+        if (err instanceof ConfigApiError) return fail(res, err.status, err.code, err.message);
+        throw err;
+      }
       const layer = req.query.layer;
       const config =
         layer === 'global' ? layers.global : layer === 'project' ? layers.project : layers.merged;
@@ -393,7 +399,15 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       } catch {
         return fail(res, 400, 'invalid-request', '路径越界');
       }
-      const dirents = await readdir(target, { withFileTypes: true });
+      let dirents;
+      try {
+        dirents = await readdir(target, { withFileTypes: true });
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') return fail(res, 404, 'not-found', '目录不存在');
+        if (code === 'ENOTDIR') return fail(res, 400, 'invalid-request', '路径不是目录');
+        throw error;
+      }
       const entries: FileEntry[] = dirents
         .map((entry) => ({
           name: entry.name,

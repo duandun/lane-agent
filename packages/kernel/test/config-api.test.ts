@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createLaneServer, issueToken } from '../src/server';
@@ -53,12 +53,24 @@ describe('readConfigLayers', () => {
     expect(models.n.name).toBe('p');
   });
 
+  it('合并 instructions 时按全局、项目顺序拼接并去重', async () => {
+    const { configPath, location } = await setup();
+    await writeFile(configPath, JSON.stringify({ instructions: ['a.md', 'shared.md'] }));
+    await writeFile(
+      join(location, '.lane', 'lane.json'),
+      JSON.stringify({ instructions: ['shared.md', 'b.md'] })
+    );
+
+    const layers = readConfigLayers(configPath, location);
+    expect(layers.merged.instructions).toEqual(['a.md', 'shared.md', 'b.md']);
+  });
+
   it('缺失层返回空对象，损坏 JSON 抛错', async () => {
     const { configPath, location } = await setup();
     expect(readConfigLayers(configPath, location)).toEqual({ global: {}, project: {}, merged: {} });
 
     await writeFile(configPath, '{ not json');
-    expect(() => readConfigLayers(configPath, location)).toThrow(`配置解析失败：${configPath}`);
+    expect(() => readConfigLayers(configPath, location)).toThrow('配置解析失败');
   });
 });
 
@@ -198,10 +210,21 @@ describe('模型写入', () => {
     await writeFile(configPath, '{ not json');
 
     expect(() => writeModel(configPath, 'p', 'm', { model: { name: 'x' } })).toThrow(
-      `配置解析失败：${configPath}`
+      '配置解析失败'
     );
-    expect(() => deleteModel(configPath, 'p', 'm')).toThrow(`配置解析失败：${configPath}`);
+    expect(() => deleteModel(configPath, 'p', 'm')).toThrow('配置解析失败');
     expect(await readFile(configPath, 'utf8')).toBe('{ not json');
+  });
+
+  // Windows 的 chmod 语义不同，权限保留只在 POSIX 上验证。
+  (process.platform === 'win32' ? it.skip : it)('写回配置时保留原文件权限', async () => {
+    const { configPath } = await setup();
+    await writeFile(configPath, JSON.stringify({ providers: {} }));
+    await chmod(configPath, 0o600);
+
+    writeModel(configPath, 'p', 'm', { model: { name: 'M' } });
+
+    expect((await stat(configPath)).mode & 0o777).toBe(0o600);
   });
 });
 
@@ -375,6 +398,23 @@ describe('配置路由', () => {
       const body = await res.json();
       expect(body.code).toBe('invalid-request');
       expect(body.message).toBe('模型不存在');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('GET 损坏配置返回业务错误且不泄露绝对路径', async () => {
+    const { server, baseUrl, token, configPath } = await start();
+    await writeFile(configPath, '{ not json');
+    try {
+      const res = await fetch(`${baseUrl}/v1/config`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(res.status).toBe(500);
+      const body = await res.json();
+      expect(body.code).toBe('internal');
+      expect(body.message).toBe('配置解析失败');
+      expect(body.message).not.toContain(configPath);
     } finally {
       server.close();
     }
