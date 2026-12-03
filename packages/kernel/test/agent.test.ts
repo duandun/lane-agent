@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModel } from 'ai';
+import type { LaneMessage } from '@lane/lane-protocol';
 import { makeFileTools, type KernelTool } from '../src/tools';
 import { buildAgentTools, runChat, SYSTEM } from '../src/agent';
 
@@ -216,6 +217,72 @@ describe('runChat system 提示', () => {
     for await (const _chunk of run.stream) {
     }
     await expect(run.messages).resolves.toBeDefined();
+  });
+});
+
+describe('runChat 中断恢复', () => {
+  it('发送前丢掉没有结果的工具调用，保留同一条消息的文本', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-dangling-'));
+    let prompt = '';
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async (params) => {
+        prompt = JSON.stringify(params.prompt);
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
+              c.enqueue({ type: 'text-delta', id: 't1', delta: '好' });
+              c.enqueue({ type: 'text-end', id: 't1' });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+              });
+              c.close();
+            },
+          }),
+        } as never;
+      },
+    });
+    const messages = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] },
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          { type: 'text', text: '先看看' },
+          {
+            type: 'tool-bash',
+            toolCallId: 'orphan-call',
+            state: 'input-available',
+            input: { command: 'ls' },
+          },
+        ],
+      },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: '继续' }] },
+    ] as unknown as LaneMessage[];
+    const run = await runChat({
+      sessionID: 's1',
+      model: model as unknown as LanguageModel,
+      modelRef: { providerID: 'p', id: 'm' },
+      modelInfo: {
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 0, output: 0 },
+      },
+      root,
+      messages,
+      instructions: [],
+    });
+    for await (const _chunk of run.stream) {
+    }
+    expect(prompt).not.toContain('orphan-call');
+    expect(prompt).toContain('先看看');
   });
 });
 

@@ -6,7 +6,7 @@ import type { Block } from '../lib/blocks';
 import type { Conn } from '../lib/client';
 import { errorText } from '../lib/error';
 import { useLaneCompletion } from '../hooks/useLaneChat';
-import { draftSkill, parseSkill, streamedSkillName, transcript } from '../lib/skillDraft';
+import { draftSkill, parseSkill, transcript } from '../lib/skillDraft';
 import type { SavedModel } from '../lib/store';
 import Field from './Field';
 
@@ -112,8 +112,10 @@ export default function SaveSkillModal({
   // 流式输出里一旦出现 name:，名称栏就实时跟着变。
   useEffect(() => {
     if (!rewriting) return;
-    const streamed = streamedSkillName(preview);
-    if (streamed) setName(streamed);
+    const streamed = parseSkill(preview);
+    if (streamed?.body) setBody(streamed.body);
+    if (streamed?.name) setName(streamed.name);
+    if (streamed?.description) setDescription(streamed.description);
   }, [preview, rewriting]);
 
   // 弹窗关闭（或组件卸载）时打断还在跑的 AI 重写，并清掉流式预览。
@@ -279,7 +281,7 @@ export default function SaveSkillModal({
         <Field label="SKILL.md">
           <div className={rewriting ? 'rainbow-border' : undefined}>
             <Input.TextArea
-              value={rewriting ? preview : body}
+              value={body}
               readOnly={rewriting}
               onChange={(event) => {
                 touchedRef.current = true;

@@ -3,6 +3,8 @@ import {
   APICallError,
   convertToModelMessages,
   generateText,
+  isDynamicToolUIPart,
+  isToolUIPart,
   pruneMessages,
   RetryError,
   stepCountIs,
@@ -217,6 +219,34 @@ function finishText(reason: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * 中断时可能留下没有结果的工具调用；这类 part 发给模型会让上游拒绝整段历史。
+ * 保留有最终结果或审批响应的 part，过滤后没有内容的 assistant 消息直接丢掉。
+ */
+function withoutIncompleteTools(messages: LaneMessage[]): LaneMessage[] {
+  return messages.flatMap((message) => {
+    if (message.role !== 'assistant') return [message];
+    const parts = message.parts.filter((part) => {
+      if (!isToolUIPart(part) && !isDynamicToolUIPart(part)) return true;
+      return (
+        part.state === 'output-available' ||
+        part.state === 'output-error' ||
+        part.state === 'output-denied' ||
+        part.state === 'approval-responded'
+      );
+    });
+    if (parts.length === message.parts.length) return [message];
+    const hasContent = parts.some(
+      (part) =>
+        part.type === 'text' ||
+        part.type === 'reasoning' ||
+        isToolUIPart(part) ||
+        isDynamicToolUIPart(part)
+    );
+    return hasContent ? [{ ...message, parts }] : [];
+  });
+}
+
 /** /v1/chat 的唯一运行入口：装配模型/工具/审批，跑 agent 并返回 UI stream 与折叠后的 assistant。 */
 export async function runChat(input: RunChatInput): Promise<ChatRun> {
   const fileTools = makeFileTools(input.root);
@@ -249,8 +279,10 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
 
   const { messages: compacted, summary } = stripCompaction(input.messages);
   // system notice 只是给用户的提示，history 里存在但不能作为模型 system 消息发送。
-  const plainMessages = compacted.filter(
-    (message) => !(message.role === 'system' && message.metadata?.kind === 'notice')
+  const plainMessages = withoutIncompleteTools(
+    compacted.filter(
+      (message) => !(message.role === 'system' && message.metadata?.kind === 'notice')
+    )
   );
   const agent = new ToolLoopAgent({
     model: input.model,
