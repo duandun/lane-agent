@@ -24,6 +24,7 @@ bun workspaces monorepo。桌面端已经换成 Lane 自研内核，不再依赖
 
 ```bash
 bun install
+bun run clean            # 删除根/各 workspace 的 node_modules、dist、dist-electron、.output、release、.npm-bundle
 bun dev                  # apps/web，Vite 固定 5173（strictPort，被占用直接失败）
 bun run build            # 构建渲染进程到 apps/web/dist/
 bun run build:app        # 编译 Electron 主进程 + 内核宿主到 apps/desktop/dist-electron/
@@ -39,7 +40,7 @@ bun run electron:package:linux
 bun run electron:package:win
 bun run electron:package:win:portable
 
-bun run bundle:runtime   # 复制 npm / agent-desktop 到 apps/desktop/.npm-bundle/
+bun run bundle:runtime   # 复制 agent-desktop 到 apps/desktop/.npm-bundle/
 bun run test             # vitest run（注意不是 bun test）
 bun run format           # Prettier（apps/mobile、apps/server、apps/welcome 在 .prettierignore 里）
 bun run format:check

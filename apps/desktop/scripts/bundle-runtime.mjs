@@ -10,7 +10,6 @@ const pkgDir = (name) => dirname(require.resolve(`${name}/package.json`));
 await rm('.npm-bundle', { recursive: true, force: true });
 await mkdir('.npm-bundle', { recursive: true });
 
-await cp(pkgDir('npm'), '.npm-bundle/npm', { recursive: true, dereference: true });
 await cp(pkgDir('agent-desktop'), '.npm-bundle/agent-desktop', {
   recursive: true,
   dereference: true,
