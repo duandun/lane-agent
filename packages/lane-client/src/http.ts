@@ -30,6 +30,23 @@ async function errorFrom(res: Response): Promise<LaneClientError> {
   });
 }
 
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** 浏览器/Node 通用 base64 编码，避免依赖 Buffer 或 btoa。 */
+export function toBase64(data: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < data.length; i += 3) {
+    const b0 = data[i] ?? 0;
+    const b1 = data[i + 1];
+    const b2 = data[i + 2];
+    out += BASE64_ALPHABET[b0 >> 2];
+    out += BASE64_ALPHABET[((b0 & 3) << 4) | ((b1 ?? 0) >> 4)];
+    out += i + 1 < data.length ? BASE64_ALPHABET[(((b1 ?? 0) & 15) << 2) | ((b2 ?? 0) >> 6)] : '=';
+    out += i + 2 < data.length ? BASE64_ALPHABET[(b2 ?? 0) & 63] : '=';
+  }
+  return out;
+}
+
 type QueryValue = string | number | boolean | undefined;
 
 export function withQuery(path: string, params: Record<string, QueryValue>): string {

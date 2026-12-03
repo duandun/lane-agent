@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createLaneClient, LaneClientError } from '../src/client';
+import { toBase64 } from '../src/http';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void | Promise<void>;
 
@@ -56,7 +57,9 @@ describe('错误分类', () => {
 
 describe('M3 资源', () => {
   it('session/messages/models/agents/skills 的 URL 与 query', async () => {
-    const { baseUrl, calls } = await startMock((_req, res) => json(res, 200, { data: [], next: null }));
+    const { baseUrl, calls } = await startMock((_req, res) =>
+      json(res, 200, { data: [], next: null })
+    );
     const client = createLaneClient({ baseUrl, token: 't' });
     await client.session.list({ location: '/w', limit: 30, cursor: 'c', archived: false });
     await client.session.messages('s1', { limit: 200 });
@@ -100,6 +103,42 @@ describe('M3 资源', () => {
     expect(calls[1].body).toBe('{"content":"x"}');
     expect(JSON.parse(calls[3].body)).toEqual({ prompt: '写', agent: 'build' });
     expect(JSON.parse(calls[4].body)).toEqual({ formID: 'f1', answer: { q0: 'x' } });
+  });
+});
+
+describe('toBase64', () => {
+  it('与 Buffer 编码一致', () => {
+    for (const bytes of [[], [0], [255], [1, 2, 3], [0, 128, 255, 1, 2, 3, 4]]) {
+      expect(toBase64(new Uint8Array(bytes))).toBe(Buffer.from(bytes).toString('base64'));
+    }
+  });
+});
+
+describe('配置/文件/技能/info', () => {
+  it('config/files/skills/info 的 URL 与请求体', async () => {
+    const { baseUrl, calls } = await startMock((_req, res) => json(res, 200, {}));
+    const client = createLaneClient({ baseUrl, token: 't' });
+    await client.config.read({ location: '/w', layer: 'global' });
+    await client.config.putModel({
+      providerID: 'p',
+      modelID: 'm',
+      provider: { settings: { baseURL: 'https://x' } },
+      model: { name: 'M' },
+    });
+    await client.file.list({ location: '/w', dir: 'src' });
+    await client.file.writeBytes({ location: '/w', path: 'a.bin', data: new Uint8Array([1, 2]) });
+    await client.skill.save({ name: 'demo', description: 'd', body: 'b' });
+    await client.info();
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET /v1/config?location=%2Fw&layer=global',
+      'PUT /v1/config/models/p/m',
+      'GET /v1/files/list?location=%2Fw&dir=src',
+      'POST /v1/files/bytes?location=%2Fw&path=a.bin',
+      'POST /v1/skills',
+      'GET /v1/info',
+    ]);
+    expect(JSON.parse(calls[1].body)).toMatchObject({ model: { name: 'M' } });
+    expect(JSON.parse(calls[3].body)).toEqual({ data: 'AQI=' });
   });
 });
 

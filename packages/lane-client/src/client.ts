@@ -1,13 +1,24 @@
 import type {
   AgentInfo,
+  AgentTemplatesResponse,
+  AgentWrite,
+  ConfigResponse,
+  FileListResponse,
+  IdentityResponse,
+  InfoResponse,
   LaneFormAnswer,
   LaneMessage,
   LaneModelInfo,
+  ModelPatch,
   ModelRef,
+  ModelWrite,
+  SaveSkillRequest,
+  SaveSkillResult,
+  SeedAgentsResponse,
   SessionInfo,
-  SkillInfo,
+  SkillListResponse,
 } from '@lane/lane-protocol';
-import { createRequest, withQuery } from './http';
+import { createRequest, toBase64, withQuery } from './http';
 
 export { LaneClientError } from './http';
 
@@ -32,11 +43,28 @@ export type LaneClient = {
   };
   model: { list(input?: { location?: string }): Promise<{ data: LaneModelInfo[] }> };
   agent: { list(input?: { location?: string }): Promise<{ data: AgentInfo[] }> };
-  skill: { list(input?: { location?: string }): Promise<{ data: SkillInfo[] }> };
+  skill: {
+    list(input?: { location?: string }): Promise<SkillListResponse>;
+    save(input: SaveSkillRequest): Promise<SaveSkillResult>;
+  };
   file: {
     read(input: { location?: string; path: string }): Promise<string>;
     write(input: { location?: string; path: string; content: string }): Promise<void>;
+    list(input?: { location?: string; dir?: string }): Promise<FileListResponse>;
+    writeBytes(input: { location?: string; path: string; data: Uint8Array }): Promise<void>;
   };
+  config: {
+    read(input?: { location?: string; layer?: 'global' | 'project' }): Promise<ConfigResponse>;
+    putModel(input: { providerID: string; modelID: string } & ModelWrite): Promise<void>;
+    patchModel(input: { providerID: string; modelID: string } & ModelPatch): Promise<void>;
+    deleteModel(input: { providerID: string; modelID: string }): Promise<void>;
+    agentTemplates(): Promise<AgentTemplatesResponse>;
+    putAgent(input: { location?: string; id: string } & AgentWrite): Promise<void>;
+    deleteAgent(input: { location?: string; id: string }): Promise<void>;
+    seedAgents(input?: { location?: string }): Promise<SeedAgentsResponse>;
+    ensureIdentity(): Promise<IdentityResponse>;
+  };
+  info(): Promise<InfoResponse>;
   location: { resolve(path: string): Promise<{ location: string }> };
   generate: {
     text(input: {
@@ -54,6 +82,8 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
   const request = createRequest(opts);
 
   const sessionPath = (id: string) => `/v1/sessions/${encodeURIComponent(id)}`;
+  const modelPath = (providerID: string, modelID: string) =>
+    `/v1/config/models/${encodeURIComponent(providerID)}/${encodeURIComponent(modelID)}`;
 
   return {
     health: () => request('GET', '/v1/health'),
@@ -86,7 +116,9 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
       list: (input = {}) => request('GET', withQuery('/v1/agents', { location: input.location })),
     },
     skill: {
-      list: (input = {}) => request('GET', withQuery('/v1/skills', { location: input.location })),
+      list: (input = {}) =>
+        request<SkillListResponse>('GET', withQuery('/v1/skills', { location: input.location })),
+      save: (input) => request<SaveSkillResult>('POST', '/v1/skills', input),
     },
     file: {
       read: async (input) => {
@@ -105,7 +137,50 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
           }
         );
       },
+      list: (input = {}) =>
+        request<FileListResponse>(
+          'GET',
+          withQuery('/v1/files/list', { location: input.location, dir: input.dir })
+        ),
+      writeBytes: (input) =>
+        request<void>(
+          'POST',
+          withQuery('/v1/files/bytes', { location: input.location, path: input.path }),
+          { data: toBase64(input.data) }
+        ),
     },
+    config: {
+      read: (input = {}) =>
+        request<ConfigResponse>(
+          'GET',
+          withQuery('/v1/config', { location: input.location, layer: input.layer })
+        ),
+      putModel: ({ providerID, modelID, ...body }) =>
+        request<void>('PUT', modelPath(providerID, modelID), body),
+      patchModel: ({ providerID, modelID, ...body }) =>
+        request<void>('PATCH', modelPath(providerID, modelID), body),
+      deleteModel: ({ providerID, modelID }) =>
+        request<void>('DELETE', modelPath(providerID, modelID)),
+      agentTemplates: () => request<AgentTemplatesResponse>('GET', '/v1/agents/templates'),
+      putAgent: ({ location, id, ...body }) =>
+        request<void>(
+          'PUT',
+          withQuery(`/v1/config/agents/${encodeURIComponent(id)}`, { location }),
+          body
+        ),
+      deleteAgent: ({ location, id }) =>
+        request<void>(
+          'DELETE',
+          withQuery(`/v1/config/agents/${encodeURIComponent(id)}`, { location })
+        ),
+      seedAgents: (input = {}) =>
+        request<SeedAgentsResponse>(
+          'POST',
+          withQuery('/v1/config/agents/seed', { location: input.location })
+        ),
+      ensureIdentity: () => request<IdentityResponse>('POST', '/v1/config/identity'),
+    },
+    info: () => request<InfoResponse>('GET', '/v1/info'),
     location: {
       resolve: (path) => request('GET', withQuery('/v1/locations/resolve', { path })),
     },
