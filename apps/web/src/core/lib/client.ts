@@ -1,4 +1,6 @@
-import { createLaneClient, type LaneClient } from './laneClient';
+import { createLaneClient, type LaneClient } from '@lane/lane-client';
+
+export type { LaneClient };
 
 /** 连接 Lane 内核所需的信息；目录是默认工作区。 */
 export type Conn = {

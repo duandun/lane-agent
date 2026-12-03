@@ -1,6 +1,5 @@
 import type {
   AgentInfo,
-  LaneErrorBody,
   LaneFormAnswer,
   LaneMessage,
   LaneModelInfo,
@@ -8,6 +7,9 @@ import type {
   SessionInfo,
   SkillInfo,
 } from '@lane/lane-protocol';
+import { createRequest, withQuery } from './http';
+
+export { LaneClientError } from './http';
 
 export type LaneClient = {
   health(): Promise<{ version: string; capabilities: string[] }>;
@@ -48,60 +50,8 @@ export type LaneClient = {
   form: { reply(sessionID: string, formID: string, answer: LaneFormAnswer): Promise<void> };
 };
 
-export class LaneClientError extends Error {
-  readonly code: LaneErrorBody['code'];
-  readonly retryable: boolean;
-
-  constructor(body: LaneErrorBody) {
-    super(body.message);
-    this.name = 'LaneClientError';
-    this.code = body.code;
-    this.retryable = body.retryable;
-  }
-}
-
-/** 非 2xx 统一转 LaneClientError；body 不是协议错误体时退回通用分类。 */
-async function errorFrom(res: Response): Promise<LaneClientError> {
-  const raw = await res.text();
-  try {
-    const body = JSON.parse(raw) as LaneErrorBody;
-    if (typeof body?.code === 'string' && typeof body?.message === 'string') {
-      return new LaneClientError(body);
-    }
-  } catch {
-    // 落到下面的通用分类
-  }
-  return new LaneClientError({
-    code: 'internal',
-    message: raw || `请求失败（HTTP ${res.status}）`,
-    retryable: res.status >= 500,
-  });
-}
-
-type QueryValue = string | number | boolean | undefined;
-
-function withQuery(path: string, params: Record<string, QueryValue>): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) search.set(key, String(value));
-  }
-  const query = search.toString();
-  return query ? `${path}?${query}` : path;
-}
-
 export function createLaneClient(opts: { baseUrl: string; token: string }): LaneClient {
-  const baseUrl = opts.baseUrl.replace(/\/+$/, '');
-  const auth = { authorization: `Bearer ${opts.token}` };
-
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(baseUrl + path, {
-      method,
-      headers: body === undefined ? auth : { ...auth, 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (!res.ok) throw await errorFrom(res);
-    return (await res.json()) as T;
-  }
+  const request = createRequest(opts);
 
   const sessionPath = (id: string) => `/v1/sessions/${encodeURIComponent(id)}`;
 
@@ -147,9 +97,13 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
         return data.content;
       },
       write: async (input) => {
-        await request('POST', withQuery('/v1/files', { location: input.location, path: input.path }), {
-          content: input.content,
-        });
+        await request(
+          'POST',
+          withQuery('/v1/files', { location: input.location, path: input.path }),
+          {
+            content: input.content,
+          }
+        );
       },
     },
     location: {

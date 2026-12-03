@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionInfo } from '@lane/lane-protocol';
-import type { LaneClient } from '../lib/laneClient';
+import type { LaneClient } from '../lib/client';
 import { useAppStore } from '../lib/store';
 import { mergeSessionPages, workspaceOf, type Workspace } from '../lib/workspaces';
 
