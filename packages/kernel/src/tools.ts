@@ -3,6 +3,7 @@ import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
+import { extractDocumentText } from './documents';
 
 /** 工具执行上下文：表单工具需要 toolCallId，长任务需要 abortSignal。 */
 export type ToolContext = { toolCallId?: string; abortSignal?: AbortSignal };
@@ -146,12 +147,13 @@ export function makeFileTools(
     read: {
       name: 'read',
       description:
-        'Read a text file. Use offset (1-based line) and limit to page through large files; without them the first 100k characters are returned.',
+        'Read a text file, or extract text from PDF / Word (.docx) / Excel (.xlsx) files. Use offset (1-based line) and limit to page through large files; without them the first 100k characters are returned.',
       schema: readSchema,
       requiresPermission: false,
       async execute(input) {
         const { path: p, offset, limit } = readSchema.parse(input);
-        const content = await readFile(await resolveWithin(root, p), 'utf8');
+        const file = await resolveWithin(root, p);
+        const content = (await extractDocumentText(file)) ?? (await readFile(file, 'utf8'));
         if (offset !== undefined || limit !== undefined) {
           const lines = content.split(/\r?\n/);
           const start = Math.min(Math.max(offset ?? 1, 1), lines.length + 1);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MockLanguageModelV4 } from 'ai/test';
 import { experimental_createSteering, type LanguageModel } from 'ai';
 import type { LaneMessage } from '@lane/lane-protocol';
@@ -74,6 +75,30 @@ describe('makeFileTools', () => {
     expect(result.content.length).toBe(100_000);
     expect(result.truncated).toBe(true);
     expect(result.totalLength).toBe(120_000);
+  });
+
+  it('read 抽取 PDF/Word/Excel 正文', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-'));
+    const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
+    for (const name of ['sample.pdf', 'sample.docx', 'sample.xlsx']) {
+      await cp(join(fixtures, name), join(root, name));
+    }
+    const tools = makeFileTools(root);
+    const read = async (path: string) =>
+      ((await tools.read.execute({ path })) as { content: string }).content;
+
+    expect(await read('sample.pdf')).toContain('Lane PDF sample');
+    expect(await read('sample.docx')).toContain('Hello 文档');
+    const sheet = await read('sample.xlsx');
+    expect(sheet).toContain('## Sheet1');
+    expect(sheet).toContain('苹果\t3');
+  });
+
+  it('read 对旧版 .doc/.xls 给出明确报错', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-'));
+    const tools = makeFileTools(root);
+    await expect(tools.read.execute({ path: 'a.doc' })).rejects.toThrow(/另存为 \.docx/);
+    await expect(tools.read.execute({ path: 'a.xls' })).rejects.toThrow(/另存为 \.xlsx/);
   });
 
   it('read 支持 offset/limit 按行分页', async () => {
