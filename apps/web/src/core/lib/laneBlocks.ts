@@ -100,6 +100,23 @@ export function blocksFromUIMessages(messages: LaneMessage[]): Block[] {
         });
         return;
       }
+      if (part.type === 'steering-message') {
+        const text = part.parts
+          .filter(isTextUIPart)
+          .map((item) => item.text)
+          .join('\n');
+        if (text.trim()) {
+          // steer: 前缀不参与「重新生成」的 msg: 判定。
+          blocks.push({
+            id: `steer:${part.id}`,
+            kind: 'user',
+            text,
+            steered: true,
+            meta: shared,
+          });
+        }
+        return;
+      }
       if (!isToolUIPart(part) && !isDynamicToolUIPart(part)) return;
       const name = getToolName(part);
       if (name === 'question') return;

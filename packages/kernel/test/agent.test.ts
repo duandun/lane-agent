@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
-import type { LanguageModel } from 'ai';
+import { experimental_createSteering, type LanguageModel } from 'ai';
 import type { LaneMessage } from '@lane/lane-protocol';
 import { makeFileTools, type KernelTool } from '../src/tools';
 import { buildAgentTools, runChat } from '../src/agent';
@@ -533,5 +533,68 @@ describe('runChat step 元数据', () => {
     expect(prompt).toContain('/work/.lane/lane.json');
     expect(prompt).toContain('Skills directory: /data/skills');
     expect(prompt).toContain('Workspace root:');
+  });
+});
+
+describe('runChat 追问注入', () => {
+  it('运行前的 steer 进入第一步 prompt、UI stream 和最终消息', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-steer-'));
+    let prompt = '';
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async (params) => {
+        prompt = JSON.stringify(params.prompt);
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
+              c.enqueue({ type: 'text-delta', id: 't1', delta: '好的' });
+              c.enqueue({ type: 'text-end', id: 't1' });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+              });
+              c.close();
+            },
+          }),
+        } as never;
+      },
+    });
+    const steering = experimental_createSteering();
+    void steering.steer('改用 B 方案', { id: 's1' });
+    const chunks: Array<{ type: string; id?: string }> = [];
+    const run = await runChat({
+      sessionID: 's1',
+      model: model as unknown as LanguageModel,
+      modelRef: { providerID: 'p', id: 'm' },
+      modelInfo: {
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 0, output: 0 },
+      },
+      root,
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '你好' }] }],
+      instructions: [],
+      steering,
+    });
+    for await (const chunk of run.stream) {
+      chunks.push(chunk as { type: string; id?: string });
+    }
+    expect(prompt).toContain('改用 B 方案');
+    expect(chunks.some((chunk) => chunk.type === 'steering-message' && chunk.id === 's1')).toBe(
+      true
+    );
+    const messages = await run.messages;
+    const assistant = messages!.find((message) => message.role === 'assistant')!;
+    expect(
+      assistant.parts.some(
+        (part) => part.type === 'steering-message' && (part as { id?: string }).id === 's1'
+      )
+    ).toBe(true);
   });
 });

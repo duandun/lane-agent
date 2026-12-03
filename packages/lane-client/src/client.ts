@@ -17,6 +17,7 @@ import type {
   SeedAgentsResponse,
   SessionInfo,
   SkillListResponse,
+  SteerRequest,
 } from '@lane/lane-protocol';
 import { createRequest, toBase64, withQuery } from './http';
 
@@ -40,6 +41,7 @@ export type LaneClient = {
       input?: { limit?: number; cursor?: string }
     ): Promise<{ data: LaneMessage[]; next: string | null }>;
     interrupt(id: string): Promise<{ ok: boolean }>;
+    steer(id: string, input: SteerRequest): Promise<{ ok: boolean }>;
   };
   model: { list(input?: { location?: string }): Promise<{ data: LaneModelInfo[] }> };
   agent: { list(input?: { location?: string }): Promise<{ data: AgentInfo[] }> };
@@ -108,6 +110,7 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
           withQuery(`${sessionPath(id)}/messages`, { limit: input.limit, cursor: input.cursor })
         ),
       interrupt: (id) => request('POST', `${sessionPath(id)}/interrupt`),
+      steer: (id, input) => request('POST', `${sessionPath(id)}/steer`, input),
     },
     model: {
       list: (input = {}) => request('GET', withQuery('/v1/models', { location: input.location })),

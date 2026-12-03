@@ -54,6 +54,27 @@ describe('blocksFromUIMessages', () => {
     expect(blocks[3]).toMatchObject({ kind: 'tool', name: 'write', status: 'ok' });
   });
 
+  it('追问 part 投影成带 steered 标记的用户 block，位置跟在所属输出处', () => {
+    const steered: LaneMessage = {
+      id: 'a2',
+      role: 'assistant',
+      metadata: { created: 4 },
+      parts: [
+        { type: 'text', text: '前半' },
+        { type: 'steering-message', id: 's1', parts: [{ type: 'text', text: '改用 B' }] },
+        { type: 'text', text: '后半' },
+      ],
+    };
+    const blocks = blocksFromUIMessages([steered]);
+    expect(blocks.map((block) => block.kind)).toEqual(['text', 'user', 'text']);
+    expect(blocks[1]).toMatchObject({
+      id: 'steer:s1',
+      kind: 'user',
+      text: '改用 B',
+      steered: true,
+    });
+  });
+
   it('question 与 compression 不生成气泡/表单在待回答时出现', () => {
     const question: LaneMessage = {
       id: 'q1',

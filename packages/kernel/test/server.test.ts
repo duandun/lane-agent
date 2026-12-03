@@ -1247,3 +1247,89 @@ describe('文件、生成与 CORS', () => {
     expect(bad.headers.get('access-control-allow-origin')).toBeNull();
   });
 });
+
+describe('/v1/sessions/:id/steer', () => {
+  const steer = (baseUrl: string, token: string, id: string, body: unknown) =>
+    fetch(`${baseUrl}/v1/sessions/${id}/steer`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('未知会话 404、未运行 409、空 text 400', async () => {
+    const { baseUrl, token } = await start(mockModel([[jsonReply('ok')]]));
+    const session = await createSession(baseUrl, token);
+    expect((await steer(baseUrl, token, 'nope', { text: 'x' })).status).toBe(404);
+    expect((await steer(baseUrl, token, session.id, { text: 'x' })).status).toBe(409);
+    expect((await steer(baseUrl, token, session.id, { text: '  ' })).status).toBe(400);
+  });
+
+  it('运行中注入到下一个 step，并随 assistant 消息落库', async () => {
+    const prompts: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let first = true;
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async (params) => {
+        prompts.push(JSON.stringify(params.prompt));
+        const step = first;
+        first = false;
+        return {
+          stream: new ReadableStream({
+            async start(c) {
+              c.enqueue({ type: 'text-start', id: step ? 't1' : 't2' });
+              c.enqueue({
+                type: 'text-delta',
+                id: step ? 't1' : 't2',
+                delta: step ? '先做第一步' : '收到追问，改走 B',
+              });
+              if (step) await gate;
+              c.enqueue({ type: 'text-end', id: step ? 't1' : 't2' });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: usage(),
+              });
+              c.close();
+            },
+          }),
+        } as any;
+      },
+    });
+    const { baseUrl, token } = await start(model);
+    const session = await createSession(baseUrl, token);
+    const res = await fetch(`${baseUrl}/v1/chat`, {
+      method: 'POST',
+      headers: { ...auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionID: session.id, messages: [userMsg('开始')] }),
+    });
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    // 先拿到第一个 chunk，确认 run 已启动、运行位已占住。
+    expect((await reader.read()).done).toBe(false);
+    const accepted = await steer(baseUrl, token, session.id, {
+      id: 's1',
+      text: '改用 B 方案',
+    });
+    expect(accepted.status).toBe(202);
+    release();
+    const decoder = new TextDecoder();
+    let body = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      body += decoder.decode(value, { stream: true });
+    }
+    expect(body).toContain('steering-message');
+    expect(body).toContain('s1');
+    expect(prompts.some((prompt) => prompt.includes('改用 B 方案'))).toBe(true);
+    const list = await waitForMessages(baseUrl, token, session.id, (items) =>
+      items.some((message) => message.role === 'assistant')
+    );
+    const assistant = list.find((message) => message.role === 'assistant');
+    expect(JSON.stringify(assistant)).toContain('steering-message');
+    expect(JSON.stringify(assistant)).toContain('s1');
+  });
+});
