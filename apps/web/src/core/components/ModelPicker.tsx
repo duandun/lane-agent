@@ -3,12 +3,6 @@ import { App as AntdApp, Button, Dropdown, Flex } from 'antd';
 import { DeleteOutlined, DownOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import type { Client } from '../lib/client';
 import { errorText } from '../lib/error';
-import {
-  deleteProviderModel,
-  loadModelConfig,
-  saveModelConfig,
-  withModelReasoningEffort,
-} from '../lib/laneConfig';
 import { useAppStore, type CustomModel } from '../lib/store';
 import CustomModelModal from './CustomModelModal';
 
@@ -78,9 +72,12 @@ export default function ModelPicker({
   async function changeReasoningEffort(effort: 'auto' | 'low' | 'medium' | 'high') {
     if (!model) return;
     try {
-      const config = await loadModelConfig(client, location);
-      withModelReasoningEffort(config, model.providerID, model.id, effort);
-      await saveModelConfig(client, location, config);
+      await client.config.patchModel({
+        providerID: model.providerID,
+        modelID: model.id,
+        // auto 用 null 删掉字段，交给模型默认值。
+        model: { reasoningEffort: effort === 'auto' ? null : effort },
+      });
       await loadModels();
     } catch (cause) {
       message.error(errorText(cause));
@@ -95,7 +92,10 @@ export default function ModelPicker({
   async function deleteCustomModel(custom: CustomModel) {
     if (currentCustomModel === custom) return;
     try {
-      await deleteProviderModel(client, location, custom.providerID, custom.modelID);
+      await client.config.deleteModel({
+        providerID: custom.providerID,
+        modelID: custom.modelID,
+      });
       removeCustomModel(custom);
       message.success('自定义模型已删除');
       await loadModels();
@@ -248,7 +248,6 @@ export default function ModelPicker({
       <CustomModelModal
         open={customOpen}
         client={client}
-        directory={location}
         current={model}
         editing={editingModel}
         onClose={() => {

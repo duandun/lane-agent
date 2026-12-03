@@ -1,85 +1,105 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Client } from '@core/lib/client';
 import {
-  LANE_IDENTITY_PATH,
-  configuredModelValues,
+  deleteAgentConfig,
+  saveAgentConfig,
+  seedDefaultAgents,
   seedLaneIdentity,
-  withModelReasoningEffort,
 } from '@core/lib/laneConfig';
 
-/** 内存文件系统，记录调用顺序，模拟 LaneClient 的 file 接口。 */
-function fakeClient(files: Record<string, string>) {
-  const calls: string[] = [];
-  const client = {
-    file: {
-      read: async ({ path }: { path: string }) => {
-        calls.push(`read:${path}`);
-        const text = files[path];
-        if (text === undefined) {
-          throw Object.assign(new Error(`missing ${path}`), { code: 'not-found' });
-        }
-        return text;
-      },
-      write: async ({ path, content }: { path: string; content: string }) => {
-        calls.push(`write:${path}`);
-        files[path] = content;
-      },
-    },
+/** 只实现 config 命名空间的 Client，任何遗留的 file 调用都会直接报错。 */
+function fakeClient() {
+  const config = {
+    read: vi.fn(async () => ({ config: {} })),
+    putModel: vi.fn(async () => undefined),
+    patchModel: vi.fn(async () => undefined),
+    deleteModel: vi.fn(async () => undefined),
+    agentTemplates: vi.fn(async () => ({ data: [] })),
+    putAgent: vi.fn(async () => undefined),
+    deleteAgent: vi.fn(async () => undefined),
+    seedAgents: vi.fn(async () => ({ seeded: 0 })),
+    ensureIdentity: vi.fn(async () => ({ path: '/data/lane-identity.md' })),
   };
-  return { client: client as unknown as Client, calls };
+  return { client: { config } as unknown as Client, config };
 }
 
-describe('configuredModelValues', () => {
-  it('列出所有 provider 下的模型，没有配置时返回空数组', () => {
-    expect(configuredModelValues({})).toEqual([]);
-    expect(configuredModelValues({ providers: { empty: {} } })).toEqual([]);
-    expect(
-      configuredModelValues({
-        providers: {
-          'custom-a': { models: { one: {}, two: {} } },
-          'custom-b': { models: { three: {} } },
-        },
-      })
-    ).toEqual(['custom-a/one', 'custom-a/two', 'custom-b/three']);
-  });
-});
-
-describe('withModelReasoningEffort', () => {
-  it('写入/清除模型级 reasoningEffort，保留其它模型字段', () => {
-    const config = { providers: { p: { models: { m: { name: 'M' } } } } };
-    withModelReasoningEffort(config, 'p', 'm', 'high');
-    expect(config.providers.p.models.m).toEqual({ name: 'M', reasoningEffort: 'high' });
-    withModelReasoningEffort(config, 'p', 'm', 'auto');
-    expect(config.providers.p.models.m).toEqual({ name: 'M' });
-  });
-});
-
 describe('seedLaneIdentity', () => {
-  it('先写 .lane 身份文件，再把相对路径加进 .lane/lane.json', async () => {
-    const files: Record<string, string> = {};
-    const { client, calls } = fakeClient(files);
+  it('调用内核 ensureIdentity，不在客户端读写文件', async () => {
+    const { client, config } = fakeClient();
 
-    await seedLaneIdentity(client, '/work');
+    await seedLaneIdentity(client);
 
-    expect(files[LANE_IDENTITY_PATH]).toContain('Lane');
-    expect(JSON.parse(files['.lane/lane.json']).instructions).toEqual([LANE_IDENTITY_PATH]);
-    expect(calls).toEqual([`read:${LANE_IDENTITY_PATH}`, `write:${LANE_IDENTITY_PATH}`, 'read:.lane/lane.json', 'write:.lane/lane.json']);
+    expect(config.ensureIdentity).toHaveBeenCalledTimes(1);
+    expect(config.read).not.toHaveBeenCalled();
+  });
+});
+
+describe('seedDefaultAgents', () => {
+  it('把 location 交给内核 seedAgents', async () => {
+    const { client, config } = fakeClient();
+
+    await seedDefaultAgents(client, '/work');
+
+    expect(config.seedAgents).toHaveBeenCalledWith({ location: '/work' });
   });
 
-  it('保留已有 instructions 和用户改过的身份文件', async () => {
-    const files: Record<string, string> = {
-      '.lane/lane.json': JSON.stringify({ instructions: ['./team.md', LANE_IDENTITY_PATH] }),
-      [LANE_IDENTITY_PATH]: '自定义介绍',
-    };
-    const { client, calls } = fakeClient(files);
+  it('location 为空时不传目录，交给内核默认目录', async () => {
+    const { client, config } = fakeClient();
 
-    await seedLaneIdentity(client, '/work');
+    await seedDefaultAgents(client, '');
 
-    expect(JSON.parse(files['.lane/lane.json']).instructions).toEqual([
-      './team.md',
-      LANE_IDENTITY_PATH,
-    ]);
-    expect(files[LANE_IDENTITY_PATH]).toBe('自定义介绍');
-    expect(calls).toEqual([`read:${LANE_IDENTITY_PATH}`, 'read:.lane/lane.json']);
+    expect(config.seedAgents).toHaveBeenCalledWith(undefined);
+  });
+});
+
+describe('saveAgentConfig', () => {
+  it('调用 putAgent，previousID 透传，空字段用 null 删除', async () => {
+    const { client, config } = fakeClient();
+
+    await saveAgentConfig(
+      client,
+      '/work',
+      { id: 'reviewer', description: '审查', system: '', model: 'p/m' },
+      'old-id'
+    );
+
+    expect(config.putAgent).toHaveBeenCalledWith({
+      location: '/work',
+      id: 'reviewer',
+      previousID: 'old-id',
+      description: '审查',
+      system: null,
+      model: 'p/m',
+    });
+  });
+
+  it('previousID 与 id 相同时不传', async () => {
+    const { client, config } = fakeClient();
+
+    await saveAgentConfig(client, '/work', {
+      id: 'reviewer',
+      description: '',
+      system: '提示词',
+      model: '',
+    });
+
+    expect(config.putAgent).toHaveBeenCalledWith({
+      location: '/work',
+      id: 'reviewer',
+      previousID: undefined,
+      description: null,
+      system: '提示词',
+      model: null,
+    });
+  });
+});
+
+describe('deleteAgentConfig', () => {
+  it('调用 deleteAgent', async () => {
+    const { client, config } = fakeClient();
+
+    await deleteAgentConfig(client, '/work', 'reviewer');
+
+    expect(config.deleteAgent).toHaveBeenCalledWith({ location: '/work', id: 'reviewer' });
   });
 });
