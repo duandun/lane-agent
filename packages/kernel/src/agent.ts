@@ -59,6 +59,7 @@ import { isDeepSeekBaseURL, makeWebSearchTool } from './websearch';
 export const SYSTEM = `You are Lane, a coding assistant running in the user's local workspace. Help the user inspect code, run commands, and modify files.
 
 Rules:
+- File links (important): whenever your final reply mentions a local file or directory, write it as a Markdown link, e.g. [结账单20260922.md](结账单20260922.md). Do not leave paths as plain text or inline code only. Use a path relative to the workspace root (absolute paths are fine), put the bare path as the link target, and do not add #L12 line anchors. This applies to the chat reply only; never edit file contents just to satisfy it.
 - Read the relevant code before modifying files; confirm the path and complete content before writing.
 - Prefer grep / glob for searching file contents or listing files by pattern; do not reimplement them with bash.
 - Use web_search when the answer depends on current information from the web; cite the URLs it returns.
@@ -91,6 +92,15 @@ function classifyFailure(error: unknown): LaneErrorBody {
   }
   if (RetryError.isInstance(error)) return classifyFailure(error.lastError);
   return INTERNAL_FAILURE;
+}
+
+/** dev 模式把上游原始错误带给渲染端；生产路径仍用脱敏文案。 */
+function errorMessage(error: unknown): string {
+  if (APICallError.isInstance(error)) {
+    const body = error.responseBody?.trim();
+    return body ? `${error.message}\n${body.slice(0, 2000)}` : error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** 输出上限：部分 OpenAI 兼容网关不传 max_tokens 时只给 1–2 个 token，必须显式设置。 */
@@ -212,6 +222,8 @@ export type RunChatInput = {
   abortSignal?: AbortSignal;
   /** 运行中追问；在下个 step 边界注入。 */
   steering?: Experimental_Steering;
+  /** dev 模式：失败时把上游原始错误写进流，方便排查。 */
+  dev?: boolean;
 };
 
 function finishText(reason: unknown): string | undefined {
@@ -391,7 +403,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
       if (part.type === 'finish') return metadata();
       return undefined;
     },
-    onError: () => '模型调用失败',
+    onError: (error) => (input.dev ? errorMessage(error) : '模型调用失败'),
     onEnd: async ({ messages, responseMessage, outcome, isAborted, isCancelled }) => {
       const next: LaneMessageMetadata = metadata();
       if (outcome.status === 'failed') next.error = classifyFailure(outcome.error);
@@ -452,6 +464,8 @@ export type StartChatInput = {
   persistHistory: (messages: LaneMessage[]) => void;
   /** 运行中追问；服务端持有，overflow 重试时会更新 current。 */
   steering?: SteeringHolder;
+  /** dev 模式：失败时展示上游原始错误。 */
+  dev?: boolean;
 };
 
 export type ChatSetupFailure = {
@@ -577,6 +591,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       },
       abortSignal: input.abortSignal,
       steering: runSteering,
+      dev: input.dev,
     });
   }
 
@@ -648,6 +663,8 @@ export type GenerateInput = {
   /** 内置技能 id（如 create-skill），正文拼进 system。 */
   skill?: string;
   modelFactory?: ModelFactory;
+  /** dev 模式：失败时展示上游原始错误。 */
+  dev?: boolean;
 };
 
 /** 解析角色/模型/system；非流式生成和流式生成共用。 */
@@ -732,7 +749,7 @@ export async function streamGenerateFor(
     ok: true,
     stream: toUIMessageStream({
       stream: result.stream,
-      onError: () => '模型调用失败',
+      onError: (error) => (input.dev ? errorMessage(error) : '模型调用失败'),
     }),
   };
 }

@@ -527,9 +527,24 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
           ) : (
             <div className={busy ? 'sender-glow' : undefined}>
               {pendingSteerTexts.length > 0 && (
-                <Typography.Text type="secondary" className="mb-1.5 block text-xs!">
-                  已排队 {pendingSteerTexts.length} 条追问，将在本轮下一步生效
-                </Typography.Text>
+                <div className="mb-1.5 space-y-1 text-xs text-(--muted)" role="status">
+                  {pendingSteerTexts.map((text, index) => (
+                    <div key={`${index}:${text}`} className="flex items-center gap-1.5">
+                      <span className="shrink-0 rounded-full border border-(--accent)/25 bg-(--accent)/10 px-1.5 py-0.5 text-[10px] leading-none text-(--accent)">
+                        追问
+                      </span>
+                      <span
+                        className="line-clamp-1 min-w-0 flex-1 wrap-break-word text-sm"
+                        title={text}
+                      >
+                        {text}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="text-[11px]">
+                    已排队 {pendingSteerTexts.length} 条，将在本轮下一步生效
+                  </div>
+                </div>
               )}
               <Sender
                 ref={senderRef}
@@ -614,6 +629,9 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
               />
             </div>
           )}
+          <div className="flex justify-center text-xs pt-2 text-(--muted) opacity-60">
+            内容由AI生成，请核实重要信息
+          </div>
         </footer>
 
         <Companion kind={companion} state={companionState()} />

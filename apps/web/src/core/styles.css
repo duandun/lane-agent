@@ -137,8 +137,6 @@ code {
 .composer .ant-sender.thinking {
   position: relative;
   border-color: transparent;
-  /* 与页面底色一致，把光晕挡在输入框外部 */
-  background: var(--bg);
 }
 
 .composer .ant-sender.thinking::before {
@@ -459,6 +457,27 @@ code {
     animation: none;
     background: none;
     color: var(--text);
+  }
+}
+
+/* ThinkingText：图标和文字共用 currentColor，整体在弱化色和强调色之间呼吸。 */
+@keyframes thinking-color {
+  0%,
+  100% {
+    color: var(--muted);
+  }
+  50% {
+    color: var(--accent);
+  }
+}
+
+.thinking-text {
+  animation: thinking-color 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-text {
+    animation: none;
   }
 }
 

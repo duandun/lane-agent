@@ -11,6 +11,8 @@ export type LaneHostOptions = {
   /** 手动启动可指到 ~/.config/lane/lane.json；桌面端默认 dataDir/lane.json。 */
   configPath?: string;
   skillsRoot?: string;
+  /** dev 模式：失败时把上游原始错误返回给渲染端。 */
+  dev?: boolean;
 };
 
 export type LaneHost = {
@@ -38,6 +40,7 @@ export async function startLaneHost(input: LaneHostOptions): Promise<LaneHost> {
     defaultLocation: input.defaultLocation,
     cors: input.cors,
     ...(input.skillsRoot ? { skillsRoot: input.skillsRoot } : {}),
+    dev: input.dev,
   });
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve, reject) => {
@@ -75,6 +78,7 @@ if (parentPort) {
           cors: Array.isArray(message.cors) ? message.cors.map(String) : [],
           defaultLocation: String(message.defaultLocation ?? process.cwd()),
           ...(message.skillsRoot ? { skillsRoot: String(message.skillsRoot) } : {}),
+          dev: message.dev === true,
         });
         port.postMessage({ type: 'ready', url: host.url, token: host.token });
       } catch (error) {

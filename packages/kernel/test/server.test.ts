@@ -20,6 +20,7 @@ async function start(
     summarize?: (input: { model: any; prompt: string; signal?: AbortSignal }) => Promise<string>;
     cors?: string[];
     defaultLocation?: string;
+    dev?: boolean;
   } = {}
 ) {
   const root = await mkdtemp(join(tmpdir(), 'lane-'));
@@ -54,6 +55,7 @@ async function start(
     skillsRoot: join(root, 'skills'),
     ...(extra.summarize ? { summarize: extra.summarize } : {}),
     ...(extra.cors ? { cors: extra.cors } : {}),
+    ...(extra.dev ? { dev: true } : {}),
   });
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
@@ -395,6 +397,29 @@ describe('/v1/chat 错误分类', () => {
     );
     const assistant = list.find((m) => m.role === 'assistant');
     expect(assistant.metadata.error).toMatchObject({ code: 'upstream', retryable: true });
+  });
+
+  it('dev 模式把上游原始错误带进流', async () => {
+    const boom = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () => {
+        throw new APICallError({
+          message: 'insufficient balance',
+          url: 'http://upstream.test',
+          requestBodyValues: {},
+          statusCode: 402,
+          responseBody: '{"error":"Insufficient Balance"}',
+          isRetryable: false,
+        });
+      },
+    });
+    const { baseUrl, token } = await start(boom, 60_000, { dev: true });
+    const session = await createSession(baseUrl, token);
+    const res = await chat(baseUrl, token, session.id, [userMsg('x')]);
+    expect(res.status).toBe(200);
+    expect(res.body).toContain('insufficient balance');
+    expect(res.body).toContain('Insufficient Balance');
   });
 });
 

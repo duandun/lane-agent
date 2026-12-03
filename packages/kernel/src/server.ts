@@ -76,6 +76,8 @@ export type LaneServerOptions = {
   summarize?: Summarizer;
   /** 只给测试注入；默认 ~/.agents/skills。 */
   skillsRoot?: string;
+  /** dev 模式：模型调用失败时把上游原始错误返回给渲染端。 */
+  dev?: boolean;
 };
 
 /** 运行态只放内存里的 abort/running，会话与消息本体都在 SQLite。 */
@@ -500,6 +502,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           if (!res.writableEnded) abort.abort();
         });
         const streamed = await streamGenerateFor({
+          dev: opts.dev,
           config,
           modelRef: req.body?.model,
           agentID,
@@ -713,6 +716,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
             askForm,
             abortSignal: abort.signal,
             steering: state.steering,
+            dev: opts.dev,
             persistHistory: (messages) => replaceMessages(db, sessionID, messages),
           });
         } catch {
