@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SessionInfo } from '@lane/lane-protocol';
 import type { LaneClient } from '../lib/client';
 import { useAppStore } from '../lib/store';
@@ -35,82 +35,69 @@ export function useWorkspaces(client: LaneClient, currentLocation: string | null
     return ids.map((location) => workspaceOf(location, labels[location]));
   })();
 
-  const refreshProjects = useCallback(async () => {
+  const refreshProjects = async () => {
     if (currentLocation) addWorkspace(currentLocation);
-  }, [currentLocation, addWorkspace]);
+  };
 
-  const loadSessions = useCallback(
-    async (location: string, more = false) => {
-      const previous = sessionsRef.current[location];
+  const loadSessions = async (location: string, more = false) => {
+    const previous = sessionsRef.current[location];
+    setSessions((current) => ({
+      ...current,
+      [location]: {
+        list: previous?.list ?? [],
+        cursor: previous?.cursor ?? null,
+        loading: true,
+      },
+    }));
+    // 条件展开放在 try 外：React Compiler 不支持 try/catch 内的值块，会整段跳过该 hook。
+    const request = {
+      location,
+      limit: PAGE_SIZE,
+      archived: false,
+      ...(more && previous?.cursor ? { cursor: previous.cursor } : {}),
+    };
+    try {
+      const page = await client.session.list(request);
+      setSessions((current) => {
+        const base = more ? (current[location]?.list ?? []) : [];
+        return {
+          ...current,
+          [location]: {
+            list: mergeSessionPages(base, page.data),
+            cursor: page.next,
+            loading: false,
+          },
+        };
+      });
+    } catch {
       setSessions((current) => ({
         ...current,
         [location]: {
-          list: previous?.list ?? [],
-          cursor: previous?.cursor ?? null,
-          loading: true,
+          list: current[location]?.list ?? [],
+          cursor: current[location]?.cursor ?? null,
+          loading: false,
         },
       }));
-      try {
-        const page = await client.session.list({
-          location,
-          limit: PAGE_SIZE,
-          archived: false,
-          ...(more && previous?.cursor ? { cursor: previous.cursor } : {}),
-        });
-        setSessions((current) => {
-          const base = more ? (current[location]?.list ?? []) : [];
-          return {
-            ...current,
-            [location]: {
-              list: mergeSessionPages(base, page.data),
-              cursor: page.next,
-              loading: false,
-            },
-          };
-        });
-      } catch {
-        setSessions((current) => ({
-          ...current,
-          [location]: {
-            list: current[location]?.list ?? [],
-            cursor: current[location]?.cursor ?? null,
-            loading: false,
-          },
-        }));
-      }
-    },
-    [client]
-  );
+    }
+  };
 
-  const refreshProject = useCallback(
-    (location: string) => loadSessions(location, false),
-    [loadSessions]
-  );
+  const refreshProject = (location: string) => loadSessions(location, false);
 
-  const loadMore = useCallback(
-    (location: string) => loadSessions(location, true),
-    [loadSessions]
-  );
+  const loadMore = (location: string) => loadSessions(location, true);
 
-  const toggle = useCallback(
-    (location: string) => {
-      setExpanded((current) => {
-        if (current.includes(location)) return current.filter((id) => id !== location);
-        void loadSessions(location, false);
-        return [...current, location];
-      });
-    },
-    [loadSessions]
-  );
-
-  const focusProject = useCallback(
-    (location: string) => {
-      addWorkspace(location);
-      setExpanded((current) => (current.includes(location) ? current : [...current, location]));
+  const toggle = (location: string) => {
+    setExpanded((current) => {
+      if (current.includes(location)) return current.filter((id) => id !== location);
       void loadSessions(location, false);
-    },
-    [addWorkspace, loadSessions]
-  );
+      return [...current, location];
+    });
+  };
+
+  const focusProject = (location: string) => {
+    addWorkspace(location);
+    setExpanded((current) => (current.includes(location) ? current : [...current, location]));
+    void loadSessions(location, false);
+  };
 
   return {
     projects: projects as Workspace[],
