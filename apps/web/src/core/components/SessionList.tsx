@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { App as AntdApp, Button, Dropdown, Input, Modal } from 'antd';
 import {
   DeleteOutlined,
@@ -29,6 +29,53 @@ function workspaceName(project: Workspace): string {
   const name = project.name?.trim();
   if (name) return name;
   return project.canonical.split(/[\\/]/).filter(Boolean).pop() || project.canonical;
+}
+
+/**
+ * 单行标题：放不下时显示省略号，悬停后横向滚动展示完整内容。
+ * 只有实际溢出才启动动画，距离和时长按多出的宽度计算。
+ */
+function MarqueeText({ text, className = '' }: { text: string; className?: string }) {
+  const host = useRef<HTMLSpanElement>(null);
+  const content = useRef<HTMLSpanElement>(null);
+  const [marquee, setMarquee] = useState<{
+    width: number;
+    distance: number;
+    duration: number;
+  } | null>(null);
+
+  function start() {
+    if (!host.current || !content.current) return;
+    const width = content.current.scrollWidth;
+    const distance = width - host.current.clientWidth;
+    if (distance <= 1) return;
+    setMarquee({ width, distance, duration: Math.max(2, distance / 40) });
+  }
+
+  return (
+    <span
+      ref={host}
+      className={`block min-w-0 overflow-hidden ${className}`}
+      onMouseEnter={start}
+      onMouseLeave={() => setMarquee(null)}
+    >
+      <span
+        ref={content}
+        className="marquee-text block truncate"
+        style={
+          marquee
+            ? ({
+                width: marquee.width,
+                animation: `marquee-scroll ${marquee.duration}s ease-in-out infinite alternate`,
+                '--marquee-distance': `-${marquee.distance}px`,
+              } as CSSProperties)
+            : undefined
+        }
+      >
+        {text}
+      </span>
+    </span>
+  );
 }
 
 type Renaming =
@@ -158,9 +205,7 @@ export default function SessionList({
                 ) : (
                   <FolderOutlined className="shrink-0 text-[13px] text-(--muted)" />
                 )}
-                <span className="min-w-0 flex-1 truncate text-[13px]">
-                  {workspaceName(project)}
-                </span>
+                <MarqueeText text={workspaceName(project)} className="min-w-0 flex-1 text-[13px]" />
                 <span
                   className="flex shrink-0 items-center gap-1 opacity-0 group-hover:opacity-100 max-sm:opacity-100"
                   onClick={(event) => event.stopPropagation()}
@@ -227,11 +272,12 @@ export default function SessionList({
                           } ${locked ? 'opacity-50!' : ''}`}
                         >
                           <span className="flex w-full min-w-0 items-center gap-2">
-                            <span
-                              className={`min-w-0 flex-1 truncate text-[13px] ${selected ? 'text-(--text)' : 'text-(--muted)'}`}
-                            >
-                              {session.title?.trim() || '未命名会话'}
-                            </span>
+                            <MarqueeText
+                              text={session.title?.trim() || '未命名会话'}
+                              className={`min-w-0 flex-1 text-[13px] ${
+                                selected ? 'text-(--text)' : 'text-(--muted)'
+                              }`}
+                            />
                             <span
                               className={`shrink-0 text-[11px] text-(--muted) ${
                                 openMenuID === session.id
