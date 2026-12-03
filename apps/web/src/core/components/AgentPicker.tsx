@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { App as AntdApp, Button, Select } from 'antd';
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
-import type { AgentInfo } from '@lane/lane-protocol';
+import type { AgentInfo, AgentTemplate } from '@lane/lane-protocol';
 import type { Client } from '../lib/client';
-import { DEFAULT_AGENTS, type DefaultAgent } from '../lib/defaultAgents';
 import { errorText } from '../lib/error';
 import {
   deleteAgentConfig,
+  mergeAgentTemplates,
   saveAgentConfig,
   seedDefaultAgents,
   seedLaneIdentity,
@@ -15,6 +15,15 @@ import { useAppStore, type CustomAgent } from '../lib/store';
 import CustomAgentModal from './CustomAgentModal';
 
 const AGENT_ADD_VALUE = '__agent_add__';
+
+function toCustomAgent(template: AgentTemplate): CustomAgent {
+  return {
+    id: template.id,
+    description: template.description,
+    system: template.system,
+    model: '',
+  };
+}
 
 type AgentOption = {
   value: string;
@@ -47,28 +56,32 @@ export default function AgentPicker({
   const seededAgentDirs = useAppStore((state) => state.seededAgentDirs);
   const markAgentSeeded = useAppStore((state) => state.markAgentSeeded);
   const [agentOptions, setAgentOptions] = useState<AgentInfo[]>([]);
+  const [templates, setTemplates] = useState<AgentTemplate[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CustomAgent | null>(null);
 
   // 当前目录可用的 agent 角色；隐藏子代理，只留可选的主/通用角色。
   async function reloadAgents() {
-    const list = await client.agent.list(location ? { location } : {});
+    const [list, templateList] = await Promise.all([
+      client.agent.list(location ? { location } : {}),
+      client.config.agentTemplates(),
+    ]);
     setAgentOptions(list.data);
+    setTemplates(templateList.data);
+    return templateList.data;
   }
 
   // 首次连接项目目录时把默认角色写进 .lane/lane.json，之后按自定义角色管理。
   useEffect(() => {
     let cancelled = false;
     async function init() {
+      let seeded = false;
       if (!seededAgentDirs.includes(location)) {
         try {
           await seedDefaultAgents(client, location);
           if (cancelled) return;
           markAgentSeeded(location);
-          const known = useAppStore.getState().customAgents;
-          DEFAULT_AGENTS.filter((agent) => !known.some((item) => item.id === agent.id)).forEach(
-            (agent) => saveCustomAgent(agent)
-          );
+          seeded = true;
         } catch {
           // 写入失败不标记，下次连接重试；选中模板时仍会补写。
         }
@@ -78,9 +91,12 @@ export default function AgentPicker({
         // 写入失败不影响聊天，下次打开页面重试。
       });
       if (cancelled) return;
-      await reloadAgents().catch(() => {
-        // 角色列表属于可选 UI；拉取失败时保留空列表。
-      });
+      const templateList = await reloadAgents().catch(() => []);
+      if (cancelled || !seeded) return;
+      const known = useAppStore.getState().customAgents;
+      templateList
+        .filter((template) => !known.some((item) => item.id === template.id))
+        .forEach((template) => saveCustomAgent(toCustomAgent(template)));
     }
     void init();
     return () => {
@@ -89,28 +105,22 @@ export default function AgentPicker({
   }, [client, location]);
 
   const options: AgentOption[] = [
-    ...agentOptions.map((item) => ({
+    ...mergeAgentTemplates(agentOptions, templates).map((item) => ({
       value: item.id,
-      // 服务端用 agent id 作为 name；默认角色沿用中文显示名。
-      label: DEFAULT_AGENTS.find((a) => a.id === item.id)?.name ?? item.name ?? item.id,
+      label: item.name,
       description: item.description,
-    })),
-    ...DEFAULT_AGENTS.filter((a) => !agentOptions.some((o) => o.id === a.id)).map((a) => ({
-      value: a.id,
-      label: a.name,
-      description: a.description,
     })),
     { value: AGENT_ADD_VALUE, label: '添加新角色', className: 'model-add-option' },
   ];
 
   /** 默认角色第一次选中时才写入项目配置，之后按自定义角色管理。 */
-  async function materializeDefaultAgent(agent: DefaultAgent) {
+  async function materializeDefaultAgent(template: AgentTemplate) {
     try {
-      await saveAgentConfig(client, location, agent);
-      saveCustomAgent(agent);
-      message.success(`已选择角色「${agent.name}」`);
+      await saveAgentConfig(client, location, toCustomAgent(template));
+      saveCustomAgent(toCustomAgent(template));
+      message.success(`已选择角色「${template.name}」`);
       await reloadAgents();
-      onSwitch(agent.id);
+      onSwitch(template.id);
     } catch (cause) {
       message.error(errorText(cause));
     }
@@ -218,9 +228,9 @@ export default function AgentPicker({
             setModalOpen(true);
             return;
           }
-          const def = DEFAULT_AGENTS.find((a) => a.id === value);
-          if (def && !agentOptions.some((o) => o.id === value)) {
-            void materializeDefaultAgent(def);
+          const template = templates.find((a) => a.id === value);
+          if (template && !agentOptions.some((o) => o.id === value)) {
+            void materializeDefaultAgent(template);
             return;
           }
           onSwitch(value);
