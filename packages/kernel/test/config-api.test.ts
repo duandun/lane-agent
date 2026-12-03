@@ -194,6 +194,45 @@ describe('配置路由', () => {
     }
   });
 
+  it('PUT 非法 package 返回 400 且不写盘', async () => {
+    const { server, baseUrl, token, configPath } = await start();
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    try {
+      const original = JSON.stringify({ model: 'keep' });
+      await writeFile(configPath, original);
+      const res = await fetch(`${baseUrl}/v1/config/models/p/m`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ provider: { package: 'other' } }),
+      });
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.code).toBe('invalid-request');
+      expect(body.message).toMatch(/openai-compatible/);
+      expect(await readFile(configPath, 'utf8')).toBe(original);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('PATCH 不存在的模型返回业务错误而非通用 500', async () => {
+    const { server, baseUrl, token } = await start();
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    try {
+      const res = await fetch(`${baseUrl}/v1/config/models/p/missing`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ model: { name: 'x' } }),
+      });
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.code).toBe('invalid-request');
+      expect(body.message).toBe('模型不存在');
+    } finally {
+      server.close();
+    }
+  });
+
   it('CORS 允许 PUT 与 PATCH', async () => {
     const { server, baseUrl } = await start();
     try {

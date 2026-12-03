@@ -1,9 +1,21 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { ModelPatch, ModelWrite } from '@lane/lane-protocol';
+import type { LaneErrorBody, ModelPatch, ModelWrite } from '@lane/lane-protocol';
 import { mergeAgents, mergeProviders, type LaneConfig } from './config';
 
 type JsonObject = Record<string, unknown>;
+
+/** 配置读写的业务错误，路由据此返回对应状态码而不是统一 500。 */
+export class ConfigApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: LaneErrorBody['code'],
+    message: string
+  ) {
+    super(message);
+    this.name = 'ConfigApiError';
+  }
+}
 
 function isObject(value: unknown): value is JsonObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -22,9 +34,9 @@ function readLayer(path: string): JsonObject {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error(`配置解析失败：${path}`);
+    throw new ConfigApiError(500, 'internal', `配置解析失败：${path}`);
   }
-  if (!isObject(parsed)) throw new Error(`配置解析失败：${path}`);
+  if (!isObject(parsed)) throw new ConfigApiError(500, 'internal', `配置解析失败：${path}`);
   return parsed;
 }
 
@@ -66,7 +78,7 @@ function upsertModel(
 ): void {
   const pkg = input.provider?.package;
   if (pkg !== undefined && pkg !== '' && pkg !== 'openai-compatible') {
-    throw new Error('package 只支持 openai-compatible');
+    throw new ConfigApiError(400, 'invalid-request', 'package 只支持 openai-compatible');
   }
 
   const config = readLayer(configPath);
@@ -78,7 +90,7 @@ function upsertModel(
     delete models[input.previousModelID];
   }
   if (requireExisting && !isObject(models[modelID])) {
-    throw new Error('模型不存在');
+    throw new ConfigApiError(400, 'invalid-request', '模型不存在');
   }
 
   const existing = isObject(models[modelID]) ? models[modelID] : {};
