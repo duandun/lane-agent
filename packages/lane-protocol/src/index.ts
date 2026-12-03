@@ -1,4 +1,40 @@
 export type { LaneMessage, LaneMessageMetadata } from './types';
+
+export type {
+  JsonObject,
+  ConfigResponse,
+  ModelWrite,
+  ModelPatch,
+  AgentWrite,
+  AgentTemplate,
+  AgentTemplatesResponse,
+  SeedAgentsResponse,
+  IdentityResponse,
+} from './api/config';
+export {
+  JsonObjectSchema,
+  ConfigResponseSchema,
+  ModelWriteSchema,
+  ModelPatchSchema,
+  AgentWriteSchema,
+  AgentTemplateSchema,
+  AgentTemplatesResponseSchema,
+  SeedAgentsResponseSchema,
+  IdentityResponseSchema,
+} from './api/config';
+
+export type { FileEntry, FileListResponse, FileBytes } from './api/files';
+export { FileEntrySchema, FileListResponseSchema, FileBytesSchema } from './api/files';
+
+export type { SaveSkillRequest, SaveSkillResult, SkillListResponse } from './api/skills';
+export {
+  SaveSkillRequestSchema,
+  SaveSkillResultSchema,
+  SkillListResponseSchema,
+} from './api/skills';
+
+export type { InfoResponse } from './api/info';
+export { InfoResponseSchema } from './api/info';
 export type {
   SessionInfo,
   LaneErrorBody,
