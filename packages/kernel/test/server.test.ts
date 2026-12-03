@@ -1073,6 +1073,20 @@ describe('文件、生成与 CORS', () => {
       expect(escaped.status).toBe(400);
       expect(await escaped.json()).toMatchObject({ code: 'invalid-request' });
     }
+
+    const missing = await fetch(
+      `${baseUrl}/v1/files/list?location=${encodeURIComponent(root)}&dir=missing`,
+      { headers: auth(token) }
+    );
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ code: 'not-found' });
+
+    const file = await fetch(
+      `${baseUrl}/v1/files/list?location=${encodeURIComponent(root)}&dir=${encodeURIComponent('sandbox/a.txt')}`,
+      { headers: auth(token) }
+    );
+    expect(file.status).toBe(400);
+    expect(await file.json()).toMatchObject({ code: 'invalid-request' });
   });
 
   it('files/bytes 写入二进制并可读回，base64 解码正确', async () => {

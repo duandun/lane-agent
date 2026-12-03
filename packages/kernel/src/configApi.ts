@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AgentWrite, LaneErrorBody, ModelPatch, ModelWrite } from '@lane/lane-protocol';
 import { mergeAgents, mergeProviders, type LaneConfig } from './config';
@@ -35,9 +43,10 @@ function readLayer(path: string): JsonObject {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new ConfigApiError(500, 'internal', `配置解析失败：${path}`);
+    // 不回传绝对路径，避免把本机目录结构泄露给客户端。
+    throw new ConfigApiError(500, 'internal', '配置解析失败');
   }
-  if (!isObject(parsed)) throw new ConfigApiError(500, 'internal', `配置解析失败：${path}`);
+  if (!isObject(parsed)) throw new ConfigApiError(500, 'internal', '配置解析失败');
   return parsed;
 }
 
@@ -46,6 +55,8 @@ function writeAtomic(path: string, value: JsonObject): void {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.tmp`;
   writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  // 临时文件 + rename 会换 inode，写入前沿用原文件权限。
+  if (existsSync(path)) chmodSync(temp, statSync(path).mode);
   renameSync(temp, path);
 }
 
@@ -113,6 +124,14 @@ export function readConfigLayers(
   const global = readLayer(configPath);
   const project = readLayer(join(location, '.lane', 'lane.json'));
   const merged: JsonObject = { ...global, ...project };
+
+  // instructions 与运行时 loadLaneConfig 一致按层拼接，不能被子层整体覆盖。
+  const instructions = [
+    ...(Array.isArray(global.instructions) ? global.instructions : []),
+    ...(Array.isArray(project.instructions) ? project.instructions : []),
+  ];
+  const unique = instructions.filter((item, index) => instructions.indexOf(item) === index);
+  if (unique.length > 0) merged.instructions = unique;
 
   const providers = mergeProviders(
     isObject(global.providers) ? (global.providers as LaneConfig['providers']) : undefined,

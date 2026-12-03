@@ -65,6 +65,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@ai-sdk/react": "4.0.191",
+        "@lane/lane-client": "workspace:*",
         "@lane/protocol": "workspace:*",
         "@tanstack/react-virtual": "^3.14.28",
         "ai": "^7.0.0",
