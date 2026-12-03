@@ -5,11 +5,12 @@ import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { createUIMessageStreamResponse, safeValidateUIMessages } from 'ai';
 import type { LaneErrorBody, LaneFormAnswer, LaneMessage, SessionInfo } from '@lane/lane-protocol';
-import { LaneFormAnswerSchema } from '@lane/lane-protocol';
+import { LaneFormAnswerSchema, ModelPatchSchema, ModelWriteSchema } from '@lane/lane-protocol';
 import { generateTextFor, startChat, streamGenerateFor, type Summarizer } from './agent';
 import { listAgents } from './agents';
 import { requireToken } from './auth';
 import { loadLaneConfig } from './config';
+import { deleteModel, patchModel, readConfigLayers, writeModel } from './configApi';
 import {
   createSession,
   deleteSession,
@@ -152,7 +153,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
-      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
       res.setHeader('Access-Control-Max-Age', '86400');
     }
     if (req.method === 'OPTIONS') {
@@ -184,6 +185,56 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     route(async (req, res) => {
       const location = await locationOf(req.query.location);
       res.json({ data: listAgents(configOf(location)) });
+    })
+  );
+
+  app.get(
+    '/v1/config',
+    route(async (req, res) => {
+      const location = await locationOf(req.query.location);
+      const layers = readConfigLayers(opts.configPath, location);
+      const layer = req.query.layer;
+      const config =
+        layer === 'global' ? layers.global : layer === 'project' ? layers.project : layers.merged;
+      res.json({ config });
+    })
+  );
+
+  app.put(
+    '/v1/config/models/:providerID/:modelID',
+    route(async (req, res) => {
+      const parsed = ModelWriteSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, 'invalid-request', '模型配置不合法');
+      writeModel(
+        opts.configPath,
+        String(req.params.providerID),
+        String(req.params.modelID),
+        parsed.data
+      );
+      res.json({ ok: true });
+    })
+  );
+
+  app.patch(
+    '/v1/config/models/:providerID/:modelID',
+    route(async (req, res) => {
+      const parsed = ModelPatchSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, 'invalid-request', '模型配置不合法');
+      patchModel(
+        opts.configPath,
+        String(req.params.providerID),
+        String(req.params.modelID),
+        parsed.data
+      );
+      res.json({ ok: true });
+    })
+  );
+
+  app.delete(
+    '/v1/config/models/:providerID/:modelID',
+    route(async (req, res) => {
+      deleteModel(opts.configPath, String(req.params.providerID), String(req.params.modelID));
+      res.json({ ok: true });
     })
   );
 
