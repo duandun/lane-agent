@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { UIMessage } from 'ai';
+import { z } from 'zod';
 
 /** 对外只暴露别名，调用方不需要直接引用 node:sqlite 的类型路径。 */
 export type Database = DatabaseSync;
@@ -49,8 +50,17 @@ CREATE TABLE IF NOT EXISTS meta (
 `;
 
 /** session 游标按 (updated, id) 倒序定位；message 游标只按 seq。 */
-type SessionCursor = { v: 1; updated: number; id: string };
-type MessageCursor = { v: 1; seq: number };
+const SessionCursorSchema = z.object({
+  v: z.literal(1),
+  updated: z.number(),
+  id: z.string(),
+});
+const MessageCursorSchema = z.object({
+  v: z.literal(1),
+  seq: z.number(),
+});
+type SessionCursor = z.infer<typeof SessionCursorSchema>;
+type MessageCursor = z.infer<typeof MessageCursorSchema>;
 
 /** 游标统一是 base64(JSON)，带 v 版本字段，方便以后换分页键。 */
 function encodeCursor(value: SessionCursor | MessageCursor): string {
@@ -65,32 +75,19 @@ export class InvalidCursorError extends Error {
   }
 }
 
-function decodeCursor<T>(raw: string, valid: (value: unknown) => value is T): T {
-  let parsed: unknown;
+function decodeCursor<T>(raw: string, schema: z.ZodType<T>): T {
   try {
-    parsed = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+    const result = schema.safeParse(parsed);
+    if (result.success) return result.data;
   } catch {
-    throw new InvalidCursorError();
+    // base64 或 JSON 非法，和校验失败一样统一按非法游标处理。
   }
-  if (!valid(parsed)) throw new InvalidCursorError();
-  return parsed;
+  throw new InvalidCursorError();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
-}
-
-function isSessionCursor(value: unknown): value is SessionCursor {
-  return (
-    isRecord(value) &&
-    value.v === 1 &&
-    typeof value.updated === 'number' &&
-    typeof value.id === 'string'
-  );
-}
-
-function isMessageCursor(value: unknown): value is MessageCursor {
-  return isRecord(value) && value.v === 1 && typeof value.seq === 'number';
 }
 
 /** 缺省/非法 limit 收敛到 1..MAX_LIMIT，后续 SQL 才能安全绑定。 */
@@ -156,7 +153,7 @@ export function listSessions(
   }
 
   if (options.cursor) {
-    const cursor = decodeCursor(options.cursor, isSessionCursor);
+    const cursor = decodeCursor(options.cursor, SessionCursorSchema);
     where.push('(updated < ? OR (updated = ? AND id < ?))');
     params.push(cursor.updated, cursor.updated, cursor.id);
   }
@@ -358,7 +355,7 @@ export function listMessages(
   const params: (string | number)[] = [sessionID];
 
   if (options.cursor) {
-    const cursor = decodeCursor(options.cursor, isMessageCursor);
+    const cursor = decodeCursor(options.cursor, MessageCursorSchema);
     where.push('seq < ?');
     params.push(cursor.seq);
   }

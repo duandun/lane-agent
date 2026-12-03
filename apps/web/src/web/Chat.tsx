@@ -9,6 +9,7 @@ import {
   Flex,
   Segmented,
   Spin,
+  Switch,
   Tag,
   Tooltip,
   Typography,
@@ -83,6 +84,8 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const themeMode = useAppStore((state) => state.themeMode);
   const setThemeMode = useAppStore((state) => state.setThemeMode);
   const companion = useAppStore((state) => state.companion);
+  const companionVisible = useAppStore((state) => state.companionVisible);
+  const setCompanionVisible = useAppStore((state) => state.setCompanionVisible);
   const client = useMemo(() => makeClient(conn), [conn]);
   const {
     sessionID,
@@ -412,6 +415,14 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 requestAnimationFrame(() => void submit(message));
               }}
             />
+            <Tooltip title={companionVisible ? '隐藏智能伙伴' : '显示智能伙伴'}>
+              <Switch
+                size="small"
+                checked={companionVisible}
+                onChange={setCompanionVisible}
+                aria-label="智能伙伴"
+              />
+            </Tooltip>
             <Dropdown
               trigger={['click']}
               menu={{

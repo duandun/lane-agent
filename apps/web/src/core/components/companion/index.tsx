@@ -33,6 +33,7 @@ export default function Companion({
   const offset = useRef<Pos | null>(null);
   const anchor = useRef<HTMLDivElement>(null);
   const setCompanion = useAppStore((state) => state.setCompanion);
+  const visible = useAppStore((state) => state.companionVisible);
 
   useEffect(() => {
     const clamp = () =>
@@ -67,6 +68,9 @@ export default function Companion({
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
   }
+
+  // 开关在聊天顶栏；隐藏时保留组件与位置，重新打开回到原处。
+  if (!visible) return null;
 
   return (
     <Popover

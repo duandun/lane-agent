@@ -7,7 +7,7 @@ import { bootAction, displayModel } from '../lib/sessionBootstrap';
 import { blocksFromUIMessages, formsFromUIMessages, stepsFromUIMessages } from '../lib/laneBlocks';
 import { useLaneChat, type LaneChatRequest } from './useLaneChat';
 
-const PAGE_SIZE = 200;
+const PAGE_SIZE = 100;
 
 export type ApprovalRequest = {
   id: string;
