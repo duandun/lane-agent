@@ -10,7 +10,7 @@ import { generateTextFor, startChat, streamGenerateFor, type Summarizer } from '
 import { listAgents } from './agents';
 import { requireToken } from './auth';
 import { loadLaneConfig } from './config';
-import { deleteModel, patchModel, readConfigLayers, writeModel } from './configApi';
+import { ConfigApiError, deleteModel, patchModel, readConfigLayers, writeModel } from './configApi';
 import {
   createSession,
   deleteSession,
@@ -188,6 +188,17 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     })
   );
 
+  /** 配置写操作的业务错误按状态码回给客户端；其它异常交给全局错误中间件。 */
+  const configResult = (res: Response, run: () => void): void => {
+    try {
+      run();
+      res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof ConfigApiError) return fail(res, err.status, err.code, err.message);
+      throw err;
+    }
+  };
+
   app.get(
     '/v1/config',
     route(async (req, res) => {
@@ -205,13 +216,14 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     route(async (req, res) => {
       const parsed = ModelWriteSchema.safeParse(req.body);
       if (!parsed.success) return fail(res, 400, 'invalid-request', '模型配置不合法');
-      writeModel(
-        opts.configPath,
-        String(req.params.providerID),
-        String(req.params.modelID),
-        parsed.data
+      configResult(res, () =>
+        writeModel(
+          opts.configPath,
+          String(req.params.providerID),
+          String(req.params.modelID),
+          parsed.data
+        )
       );
-      res.json({ ok: true });
     })
   );
 
@@ -220,21 +232,23 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     route(async (req, res) => {
       const parsed = ModelPatchSchema.safeParse(req.body);
       if (!parsed.success) return fail(res, 400, 'invalid-request', '模型配置不合法');
-      patchModel(
-        opts.configPath,
-        String(req.params.providerID),
-        String(req.params.modelID),
-        parsed.data
+      configResult(res, () =>
+        patchModel(
+          opts.configPath,
+          String(req.params.providerID),
+          String(req.params.modelID),
+          parsed.data
+        )
       );
-      res.json({ ok: true });
     })
   );
 
   app.delete(
     '/v1/config/models/:providerID/:modelID',
     route(async (req, res) => {
-      deleteModel(opts.configPath, String(req.params.providerID), String(req.params.modelID));
-      res.json({ ok: true });
+      configResult(res, () =>
+        deleteModel(opts.configPath, String(req.params.providerID), String(req.params.modelID))
+      );
     })
   );
 
