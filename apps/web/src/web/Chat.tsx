@@ -208,7 +208,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     }
   }
 
-  // 桌面端才提供 skill 选择；Web 端直接跳过。会话创建前 skill 列表可能为空，所以等 sessionID。
+  // skill 列表来自内核；保存后刷新即可。会话创建前列表可能为空，所以等 sessionID。
   async function refreshSkills(): Promise<SkillInfo[]> {
     if (!sessionID) return [];
     try {
@@ -395,20 +395,12 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 { label: '轨迹', value: 'trajectory' },
               ]}
             />
-            <Tooltip
-              title={
-                !appBridge
-                  ? '仅桌面端支持存为技能'
-                  : canSaveSkill
-                    ? '把本轮操作存为技能'
-                    : '当前轮次还没有可复用的操作'
-              }
-            >
+            <Tooltip title={canSaveSkill ? '把本轮操作存为技能' : '当前轮次还没有可复用的操作'}>
               <span>
                 <Button
                   type="text"
                   icon={<FileAddOutlined />}
-                  disabled={!appBridge || !canSaveSkill}
+                  disabled={!canSaveSkill}
                   onClick={() => setSaveSkillOpen(true)}
                 />
               </span>
@@ -539,18 +531,16 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 footer={
                   <Flex align="center" justify="space-between" gap={8}>
                     <Flex align="center" gap={6}>
-                      {appBridge && (
-                        <SkillPicker
-                          skills={skills}
-                          selected={selectedSkill}
-                          onSelect={(skill) => {
-                            setSelectedSkill(skill);
-                            // 选中后 Sender 会从 textarea 换成 contenteditable，等重渲染完再聚焦。
-                            requestAnimationFrame(() => senderRef.current?.focus());
-                          }}
-                          onRefresh={() => void refreshSkills()}
-                        />
-                      )}
+                      <SkillPicker
+                        skills={skills}
+                        selected={selectedSkill}
+                        onSelect={(skill) => {
+                          setSelectedSkill(skill);
+                          // 选中后 Sender 会从 textarea 换成 contenteditable，等重渲染完再聚焦。
+                          requestAnimationFrame(() => senderRef.current?.focus());
+                        }}
+                        onRefresh={() => void refreshSkills()}
+                      />
                       <Dropdown
                         trigger={['click']}
                         disabled={busy}
@@ -605,6 +595,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
         <SaveSkillModal
           open={saveSkillOpen}
           blocks={blocks}
+          client={client}
           conn={conn}
           location={conn.directory}
           model={model}
