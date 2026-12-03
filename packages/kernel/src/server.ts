@@ -17,6 +17,7 @@ import {
   LaneFormAnswerSchema,
   ModelPatchSchema,
   ModelWriteSchema,
+  SaveSkillRequestSchema,
 } from '@lane/lane-protocol';
 import { generateTextFor, startChat, streamGenerateFor, type Summarizer } from './agent';
 import { listAgents } from './agents';
@@ -53,7 +54,7 @@ import {
 import type { AskForm } from './forms';
 import { LocationError, resolveLocation } from './locations';
 import { catalog, type ModelFactory } from './models';
-import { listSkills } from './skills';
+import { listSkills, saveSkill, skillInfo } from './skills';
 import { resolveWithin } from './tools';
 
 export { issueToken } from './auth';
@@ -318,7 +319,19 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     '/v1/skills',
     route(async (req, res) => {
       await locationOf(req.query.location);
-      res.json({ data: listSkills(skillsRoot).map((entry) => entry.info) });
+      res.json({
+        data: listSkills(skillsRoot).map((entry) => entry.info),
+        ...skillInfo(skillsRoot),
+      });
+    })
+  );
+
+  app.post(
+    '/v1/skills',
+    route(async (req, res) => {
+      const parsed = SaveSkillRequestSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, 'invalid-request', '技能参数不合法');
+      res.json(await saveSkill(skillsRoot, parsed.data));
     })
   );
 

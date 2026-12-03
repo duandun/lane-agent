@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SkillInfo } from '@lane/lane-protocol';
+import { resolveWithin } from './tools';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_BODY = 256 * 1024;
@@ -45,9 +46,14 @@ export function parseSkillMarkdown(text: string): Parsed {
       }
       i = j - 1;
       meta[key] =
-        value === '>'
-          ? block.join(' ').replace(/\s+/g, ' ').trim()
-          : block.join('\n').trim();
+        value === '>' ? block.join(' ').replace(/\s+/g, ' ').trim() : block.join('\n').trim();
+    } else if (value.startsWith('"') && value.endsWith('"')) {
+      // 保存时用 JSON.stringify 加引号，这里还原转义；非法 JSON 退回去引号。
+      try {
+        meta[key] = String(JSON.parse(value));
+      } catch {
+        meta[key] = value.slice(1, -1).trim();
+      }
     } else {
       meta[key] = value.replace(/^["']|["']$/g, '').trim();
     }
@@ -55,7 +61,10 @@ export function parseSkillMarkdown(text: string): Parsed {
   return {
     ...(meta.name ? { name: meta.name } : {}),
     description: meta.description ?? '',
-    body: lines.slice(end + 1).join('\n').replace(/^\r?\n/, ''),
+    body: lines
+      .slice(end + 1)
+      .join('\n')
+      .replace(/^\r?\n/, ''),
   };
 }
 
@@ -109,4 +118,100 @@ export async function resolveSkills(
     out.push({ id, name: entry.info.name, text: await readSkill(entry) });
   }
   return out;
+}
+
+export type SaveSkillInput = {
+  name: string;
+  description: string;
+  body: string;
+  overwrite?: boolean;
+};
+
+export type SaveSkillResult =
+  | { ok: true; path: string }
+  | { ok: false; reason: 'invalid' | 'managed' | 'exists' | 'symlink'; message?: string };
+
+/** skills CLI 管理的技能登记在 .skill-lock.json，不能被保存覆盖。 */
+async function lockedSkills(root: string): Promise<Set<string>> {
+  try {
+    const parsed = JSON.parse(await readFile(join(root, '.skill-lock.json'), 'utf8')) as {
+      skills?: Record<string, unknown>;
+    };
+    return new Set(Object.keys(parsed.skills ?? {}));
+  } catch {
+    return new Set();
+  }
+}
+
+export function skillInfo(root: string): { root: string; agentDesktopBin: string | null } {
+  const bin = join(
+    root,
+    'agent-desktop',
+    'bin',
+    process.platform === 'win32' ? 'agent-desktop.exe' : 'agent-desktop'
+  );
+  return { root, agentDesktopBin: existsSync(bin) ? bin : null };
+}
+
+/** 保存 SKILL.md；受管技能、软链接和同名覆盖规则与原 Electron IPC 一致。 */
+export async function saveSkill(root: string, input: SaveSkillInput): Promise<SaveSkillResult> {
+  if (
+    !input ||
+    typeof input.name !== 'string' ||
+    typeof input.description !== 'string' ||
+    typeof input.body !== 'string'
+  ) {
+    return { ok: false, reason: 'invalid', message: '参数不完整' };
+  }
+
+  const name = input.name.trim();
+  if (!ID_RE.test(name)) {
+    return { ok: false, reason: 'invalid', message: '名称只能是 kebab-case（a-z0-9-）' };
+  }
+  if (Buffer.byteLength(input.body, 'utf8') > MAX_BODY) {
+    return { ok: false, reason: 'invalid', message: '正文超过 256KB' };
+  }
+  if (name === 'agent-desktop') {
+    return { ok: false, reason: 'managed', message: '不能覆盖内置的 agent-desktop skill' };
+  }
+
+  await mkdir(root, { recursive: true });
+  if ((await lockedSkills(root)).has(name)) {
+    return { ok: false, reason: 'managed', message: '该 skill 由 skills CLI 管理，不能覆盖' };
+  }
+
+  // 目录本身是软链接时直接拒绝，避免借软链接改写别处。
+  try {
+    const stat = await lstat(join(root, name));
+    if (stat.isSymbolicLink()) {
+      return { ok: false, reason: 'symlink', message: '目标目录是软链接，已拒绝写入' };
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+
+  const dir = await resolveWithin(root, name);
+  if (existsSync(join(dir, '.installed'))) {
+    return { ok: false, reason: 'managed', message: '该 skill 由 Lane 管理，不能覆盖' };
+  }
+
+  const file = join(dir, 'SKILL.md');
+  let existing = false;
+  try {
+    const stat = await lstat(file);
+    if (stat.isSymbolicLink()) {
+      return { ok: false, reason: 'symlink', message: '目标文件是软链接，已拒绝写入' };
+    }
+    existing = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  if (existing && !input.overwrite) {
+    return { ok: false, reason: 'exists', message: '同名 skill 已存在' };
+  }
+
+  await mkdir(dir, { recursive: true });
+  const content = `---\nname: ${name}\ndescription: ${JSON.stringify(input.description)}\n---\n\n${input.body.trim()}\n`;
+  await writeFile(file, content, 'utf8');
+  return { ok: true, path: file };
 }
