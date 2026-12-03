@@ -71,7 +71,7 @@ function readLayer(path: string): Layer | undefined {
 }
 
 /** 合并 providers，models 再按键深度合并。 */
-function mergeProviders(
+export function mergeProviders(
   base: LaneConfig['providers'],
   extra: LaneConfig['providers']
 ): LaneConfig['providers'] {
@@ -85,7 +85,7 @@ function mergeProviders(
   return out;
 }
 
-function mergeAgents(
+export function mergeAgents(
   base: LaneConfig['agents'],
   extra: LaneConfig['agents']
 ): LaneConfig['agents'] {
