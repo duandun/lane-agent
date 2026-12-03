@@ -444,4 +444,4 @@ packages/
 - 不支持 MCP / LSP / 子代理 / 后台任务 / worktree 管理。
 - `bash` 工具超时 10 秒；`web_search` 的匿名 Exa 免费层有限流。
 - `node:sqlite` 需要较新的 Node（22.5+，部分 22.x 仍需 `--experimental-sqlite`）；Electron 自带运行时已满足。
-- 没有 lint 脚本（只有 `apps/welcome` 配了 ESLint）。类型检查用 `npx tsc -p apps/web/tsconfig.json`、`npx tsc -p apps/desktop/tsconfig.json`、`npx tsc --noEmit -p packages/kernel/tsconfig.json`、`npx tsc --noEmit -p apps/mobile/tsconfig.json`；单元测试用 `bun run test`（vitest）。
+- 根目录 ESLint 覆盖 `apps/web`、`apps/desktop`、`packages/*`（`bun run lint`），`apps/welcome` 用自己的配置，`apps/mobile`、`apps/server` 未纳入。类型检查用 `npx tsc -p apps/web/tsconfig.json`、`npx tsc -p apps/desktop/tsconfig.json`、`npx tsc --noEmit -p packages/kernel/tsconfig.json`、`npx tsc --noEmit -p apps/mobile/tsconfig.json`；单元测试用 `bun run test`（vitest）。

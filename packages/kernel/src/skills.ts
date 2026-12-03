@@ -41,7 +41,7 @@ export function parseSkillMarkdown(text: string): Parsed {
       const block: string[] = [];
       let j = i + 1;
       while (j < end && (lines[j].startsWith('  ') || lines[j].trim() === '')) {
-        block.push(lines[j].replace(/^  /, ''));
+        block.push(lines[j].replace(/^ {2}/, ''));
         j++;
       }
       i = j - 1;
