@@ -12,7 +12,8 @@ bun workspaces monorepo：
 - `apps/server` — 手机连接用的 Express + Socket.IO 中继服务（6060）
 - `apps/welcome` — 产品官网（TanStack Start SSR + Nitro，部署到 Vercel）
 - `packages/kernel` — Lane 内核：agent 循环、工具、权限、SQLite 存储、模型/角色/技能、压缩、表单、联网搜索
-- `packages/lane-protocol` — 渲染端与内核共享的 v1 协议（zod + AI SDK `UIMessage`）
+- `packages/lane-protocol` — 渲染端与内核共享的 v1 协议（zod + AI SDK `UIMessage`；DTO 在 `src/api/` 按 config / files / skills / info 分组）
+- `packages/lane-client` — 渲染端用的 v1 HTTP 客户端（`createLaneClient`），web 与 e2e 测试共用
 - `packages/protocol` — web / mobile / desktop 共享的手机同步协议
 
 ```
@@ -40,7 +41,7 @@ Lane 内核（Electron utilityProcess 内嵌）
 
 - **聊天**：AI SDK UI message stream 增量出字，推理过程和工具调用折叠成「已处理」，write / edit / bash 按权限模式弹授权，`question` 工具弹结构化表单，支持停止和重新生成。
 - **会话历史**：SQLite 持久化，左侧按工作区（canonical 目录）分组，展开可切换、新建、重命名和删除会话；工作区可添加、重命名、在文件夹中展示；窄屏收进抽屉。
-- **模型与角色**：模型下拉显示状态点、模型名、provider ID、自定义标记和推理强度；自定义 OpenAI 兼容模型可以定义任意多个。角色从 `lane.json` 的 `agents` 读取，内置五个默认角色模板在首次连接目录时写入项目配置。
+- **模型与角色**：模型下拉显示状态点、模型名、provider ID、自定义标记和推理强度；自定义 OpenAI 兼容模型可以定义任意多个，写入内核全局 `lane.json`，所有项目共用。角色从合并后的 `agents` 读取、始终写项目 `.lane/lane.json`，内置五个默认角色模板在首次连接目录时写入项目配置。
 - **权限模式**：输入框左侧可切「仅可查看 / 工作区内修改 / 完全权限」。审批弹窗可单次允许/拒绝，也可一键切到完全权限，让后续工具调用不再询问。
 - **技能**：输入框可挑选 skill 注入本轮；当前轮次的操作可提取成 `SKILL.md` 草稿，保存到 `~/.agents/skills`。「用 AI 重写」走内核 `/v1/generate` 的流式接口，按内置 `create-skill` 规范生成：边流边回填名称，结束后解析回名称/描述/正文。
 - **文件改动卡片**：`edit` / `write` 工具会在对话里展开成 git 风格的 diff——文件名、`+N −N`、词级高亮的增删行；diff 用 jsdiff 计算。
@@ -50,7 +51,7 @@ Lane 内核（Electron utilityProcess 内嵌）
 - **手机联动**：桌面端点「手机连接」生成 6 位连接码和二维码，手机扫码后可以收发消息、回答 `question` 表单，对话快照实时同步。同一局域网优先直连，否则回退中继；在手机页和监控页之间切换不会重新连接。监控页会列出中继连接，局域网直连设备通过 presence 上报后也会出现，表格固定列宽、可横向滚动查看全部列。
 - **智能伙伴**：可拖拽的小鹰 / 小猫，按 agent 状态（思考、说话、执行、等待、报错）播放不同动画，顶栏可切换。
 - **主题**：跟随系统 / 浅色 / 深色。
-- **持久化**：主题、伙伴、模型偏好、权限模式、自定义模型/角色、已知工作区和连接目录统一存在 zustand store 的 `lane.store` 里；桌面端的服务地址和 token 每次启动重新下发，不落盘。
+- **持久化**：主题、伙伴、模型偏好、权限模式、已知工作区和连接目录存在 zustand store 的 `lane.store`；自定义模型/角色由内核写入 `lane.json`。桌面端的服务地址和 token 每次启动重新下发，不落盘。
 
 ## 启动
 
@@ -177,13 +178,13 @@ bun run dev:welcome  # apps/welcome，http://localhost:3001
 
 ### 配置文件在哪
 
-桌面端写 app 数据目录（Electron `app.getPath('userData')`，目录名取 package `name`），浏览器版写项目目录。桌面端的自定义模型和身份指令走 app 配置，自定义角色始终写项目的 `.lane/lane.json`：
+自定义模型和身份指令写入内核的全局配置目录：桌面端是 app 数据目录（Electron `app.getPath('userData')`，目录名取 package `name`），手动启动的内核由 `LANE_CONFIG` 指定（默认 `~/.config/lane/lane.json`）。浏览器版也写这份全局配置，不再退回项目目录；自定义角色则始终写项目的 `.lane/lane.json`。读写都走内核接口（`/v1/config`、`/v1/config/models/:providerID/:modelID`、`/v1/config/agents/:id`），页面不需要 Node IPC：
 
 | 内容                     | macOS                                                       | Windows                                     |
 | ------------------------ | ----------------------------------------------------------- | ------------------------------------------- |
 | 自定义模型配置（含 Key） | `~/Library/Application Support/lane-desktop/lane/lane.json` | `%APPDATA%\lane-desktop\lane\lane.json`     |
 | 内嵌内核数据库           | 同目录 `lane.db`                                            | 同目录 `lane.db`                            |
-| Lane 身份指令（桌面）    | 同目录 `lane-identity.md`                                   | 同目录 `lane-identity.md`                   |
+| Lane 身份指令（全局）    | 同目录 `lane-identity.md`                                   | 同目录 `lane-identity.md`                   |
 | 手动内核全局配置         | `~/.config/lane/lane.json`（`LANE_CONFIG` 可覆盖）          | `C:\Users\<用户>\.config\lane\lane.json`    |
 | 手动内核数据             | `~/.local/share/lane/lane.db`（`LANE_DATA_DIR` 可覆盖）     | `C:\Users\<用户>\.local\share\lane\lane.db` |
 | Skill 安装目录           | `~/.agents/skills`                                          | `C:\Users\<用户>\.agents\skills`            |
@@ -268,27 +269,19 @@ nginx 需要：
 
 ## Node 通道
 
-渲染进程不直接拿 Node，主进程通过 IPC 提供受控能力：
+渲染进程不直接拿 Node。文件、配置、技能和应用信息都走内核 `/v1` 接口，IPC 只保留浏览器拿不到的桌面例外：
 
-1. `apps/desktop/src/ipc/*.ts` 用 `ipcMain.handle('app:xxx', ...)` 注册操作，新增能力就加一个文件并在 `ipc/index.ts` 里注册。
+1. `apps/desktop/src/ipc/*.ts` 用 `ipcMain.handle('service:local' | 'dialog:selectDirectory' | 'shell:openPath' | 'lan:*', ...)` 注册，新增例外时加一个文件并在 `ipc/index.ts` 里注册。
 2. `apps/desktop/src/preload.cts` 在 `contextBridge` 里把对应方法暴露到 `window.appBridge`（编译为 `preload.cjs`）。
 3. `apps/web/src/core/lib/bridge.ts` 补类型；浏览器里 `window.appBridge` 是 `undefined`，用之前先判断。
 
 目前提供：
 
-- `ping()` / `info()`：健康检查与运行环境。
-- `serverHealth(baseUrl)`：主进程请求中继服务的 `/health`（浏览器直接请求会被 CORS 拦）。
 - `localService()`：返回内嵌内核的 `{ url, token }`；连接页用它预填服务地址和 token。
 - `selectDirectory()` / `openPath(path)`：系统文件夹选择器和文件管理器打开路径。
-- `fs.list(root, dir?)` / `fs.read(root, path)` / `fs.write(root, path, content)` / `fs.writeBytes(root, path, data)`：工作目录内的文件操作。
-- `exec.npx(root, args)`：在 `root` 里执行 `npx --yes <args>`，返回 `{ code, stdout, stderr }`；超时 5 分钟，stdout/stderr 各截断到 1MB。使用安装包内置的 npm（`resources/npm`），JS 跑在 Electron 自带的 Node 上，用户机器不需要装 Node/npm；包脚本里的 `node` 由临时 shim 指向 Electron。
-- `skills.info()` / `skills.save(input)`：技能根目录和保存 `SKILL.md` 到 `~/.agents/skills`。
-- `laneConfig.read()` / `laneConfig.write(content)` / `laneConfig.ensureIdentity(content)`：app 数据目录里的 `lane.json` 和身份指令文件。
 - `lan.start()` / `lan.setCode(code)` / `lan.stop()`：手机局域网直连端点。
 
-所有文件操作都限制在传入的 `root` 内（词法校验 + `realpath`，阻止 `../` 和软链接逃逸）。`exec.npx` 会执行任意包代码（包括 install 脚本），只对可信的包使用。打包时 `apps/desktop/scripts/bundle-runtime.mjs` 会把 npm 和 agent-desktop 复制到 `apps/desktop/.npm-bundle/`，再由 electron-builder 作为 extraResources 带进安装包。
-
-附件的 `fs.writeBytes` 和 `useAttachments` 仍在代码里，但 M3 的聊天输入框没有接附件入口。
+附件写入走内核 `POST /v1/files/bytes`，路径由内核 `resolveWithin` 限制在工作目录内；`useAttachments` 仍在代码里，但聊天输入框还没有附件入口。打包时 `apps/desktop/scripts/bundle-runtime.mjs` 会把 npm 和 agent-desktop 复制到 `apps/desktop/.npm-bundle/`，再由 electron-builder 作为 extraResources 带进安装包。
 
 ## agent-desktop
 
@@ -342,8 +335,8 @@ apps/
         usePhoneSync.ts    手机快照、忙碌状态与表单同步
         useAttachments.tsx 附件写入工作目录（当前未接线）
       lib/
-        laneClient.ts      Lane v1 REST 客户端
-        laneConfig.ts      lane.json 读写、身份指令、自定义模型/角色
+        client.ts          makeClient + LaneClient（@lane/lane-client）
+        laneConfig.ts      角色模板/身份指令/角色写入的内核接口封装
         laneBlocks.ts      UIMessage → Block / StepInfo / LaneForm 投影
         blocks.ts          Block 类型与旧投影工具
         sessionBootstrap.ts 打开工作区时的 pending / 最近会话逻辑
@@ -368,7 +361,7 @@ apps/
       service.ts           内嵌内核的数据目录与 CORS
       embedded.ts          utilityProcess 管理（启动 / 停止 / 重启）
       phoneLan.ts          手机局域网 Socket.IO 端点
-      ipc/                 Node 能力：health / fs / exec / local / dialog / shell / skills / config / lan
+      ipc/                 桌面例外：local / dialog / shell / lan（文件/配置/技能走内核接口）
       preload.cts          contextBridge 暴露给渲染进程（编译为 preload.cjs）
       skill.ts             把内置 agent-desktop CLI + skill 装到 ~/.agents/skills
     assets/
@@ -401,10 +394,12 @@ packages/
       main.ts            手动 CLI
     test/
   lane-protocol/       渲染端 ↔ 内核协议（zod + AI SDK UIMessage）
+    src/api/           config / files / skills / info 的请求与响应 DTO
+  lane-client/         v1 HTTP 客户端（createLaneClient），web 与 e2e 共用
   protocol/            手机同步协议（事件名、PhoneMessage、限额）
 ```
 
-桌面端渲染界面和 Electron 共用 `apps/web/src/core`；Electron 加载的是 `apps/web` 构建出来的 `dist`（打包时拷到 `apps/desktop/dist`）。跨目录引用用 `@core/*`、`@lane/lane-protocol` 等别名，Vite 的 `resolve.alias`、tsconfig 的 `paths` 和根 vitest 配置要一起改。
+桌面端渲染界面和 Electron 共用 `apps/web/src/core`；Electron 加载的是 `apps/web` 构建出来的 `dist`（打包时拷到 `apps/desktop/dist`）。跨目录引用用 `@core/*`、`@lane/lane-protocol`、`@lane/lane-client` 等别名，Vite 的 `resolve.alias`、tsconfig 的 `paths` 和根 vitest 配置要一起改。
 
 样式用 Tailwind CSS v4（`@tailwindcss/vite`）。`apps/web/src/core/styles.css` 放主题变量、antd 覆盖和页面骨架；智能伙伴的样式在 `apps/web/src/core/components/companion/companion.css`。新组件优先写工具类，覆盖 antd 内置样式时用 `!`。
 

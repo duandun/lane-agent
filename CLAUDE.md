@@ -12,7 +12,8 @@ bun workspaces monorepo。桌面端已经换成 Lane 自研内核，不再依赖
 - `apps/server` — 手机连接用的 Express + Socket.IO 中继服务（6060）
 - `apps/welcome` — 产品官网（TanStack Start SSR + Nitro，部署 Vercel，单独有 `apps/welcome/CLAUDE.md`）
 - `packages/kernel` — Lane 内核：AI SDK agent 循环、工具、权限审批、SQLite 会话/消息、模型/角色/技能、压缩、表单、Exa 搜索和 HTTP API
-- `packages/lane-protocol` — 桌面/浏览器渲染端与内核共享的 v1 协议（zod schema + AI SDK `UIMessage` 类型）
+- `packages/lane-protocol` — 桌面/浏览器渲染端与内核共享的 v1 协议（zod schema + AI SDK `UIMessage` 类型；按 `src/api/*.ts` 分 config / files / skills / info）
+- `packages/lane-client` — 渲染端用的 v1 HTTP 客户端（`createLaneClient` / `LaneClient`），web 和 e2e 测试共用
 - `packages/protocol` — 手机同步协议（事件名、`PhoneMessage`、表单和限额）；web/mobile/desktop 局域网直连共用，`apps/server` 刻意不依赖它（部署时要能脱离 monorepo 独立 `npm ci`）
 
 桌面端是自包含的：Electron 用 `utilityProcess` 启动 `packages/kernel/src/embedded-host.ts`，内核监听 `127.0.0.1` 随机端口，渲染端只连它。旧 OpenCode 的包、配置、数据库和技能目录都不再读写，`lane.db` 从空库开始。
@@ -69,7 +70,7 @@ npx tsc --noEmit -p apps/mobile/tsconfig.json
   - `config.ts` / `models.ts` / `agents.ts` / `skills.ts` / `compaction.ts` / `forms.ts` / `websearch.ts` / `builtinSkills.ts` / `auth.ts` / `locations.ts`。`builtin-skills/*.md` 放内置技能正文（如 create-skill），构建时整目录复制到 bundle 旁，由 `builtinSkills.ts` 按 id 读取。
   - `embedded-host.ts` — 同时是可执行宿主（监听 `process.parentPort`）和 `main.ts` 的启动器；`main.ts` 是手动 CLI。
 - `apps/web/src/web/` — 渲染进程入口与页面：`App`（连接态切换）、`Connect`、`Chat`。
-- `apps/web/src/core/` — 渲染侧共用代码：`components/`、`hooks/`（`useLaneSession`、`useLaneChat`、`useWorkspaces`、`useTrajectory`、`usePhoneSync`、`useThemeMode`、`useAttachments`）、`lib/`（`laneClient`、`laneConfig`、`laneBlocks`、`sessionBootstrap`、`workspaces`、`store`、`socket`/`phone`、`bridge`、`blocks`、`trajectory`）、`styles.css`。
+- `apps/web/src/core/` — 渲染侧共用代码：`components/`、`hooks/`（`useLaneSession`、`useLaneChat`、`useWorkspaces`、`useTrajectory`、`usePhoneSync`、`useThemeMode`、`useAttachments`）、`lib/`（`client`（包 `@lane/lane-client`）、`laneConfig`、`laneBlocks`、`sessionBootstrap`、`workspaces`、`store`、`socket`/`phone`、`bridge`、`blocks`、`trajectory`）、`styles.css`。所有内核请求都经 `makeClient(conn)` 返回的 `LaneClient`。
 - `apps/desktop/src/` — Electron 主进程（独立 tsconfig，NodeNext，`rootDir: src`）：`main.ts` 静态服务 + 窗口；`embedded.ts` 起内核 utilityProcess；`service.ts` 决定 `<userData>/lane` 数据目录和 CORS；`ipc/` 暴露 Node 能力；`phoneLan.ts` 局域网手机端点；`skill.ts` 安装 agent-desktop。
 - `apps/mobile/` — 手机页 `src/routes/phone.tsx`、监控页 `src/routes/index.tsx`；`src/lib/phoneSession.ts` 是模块级连接单例（切路由不重连、保持 LAN/中继/presence socket 和消息状态）；手机页固定一屏，只有消息区滚动，监控表格固定列宽后横向滚动；`vite.config.ts` 把 `/api`、`/socket.io` 代理到 6060。
 - `apps/server/src/server.js` — Express 5 + Socket.IO；事件名与限额在 `packages/protocol` 和这里各保留一份；`phone join` 支持 `presence: true`（只记在线状态、不进房间），供局域网直连设备出现在监控页。
@@ -85,14 +86,15 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - 表单：`question` 工具的 `execute` 在服务端内存注册表里挂起，客户端用 `POST /v1/sessions/:id/forms/:formID/reply` 回答或取消；服务重启后未回答的表单丢失。
 - 工具：read/grep/glob 只读；write/edit/bash 需审批；bash 在 workspace root 执行、10s 超时；`web_search` 优先用 `lane.json` 的 `exaApiKey` 或环境变量 `EXA_API_KEY` 走 Exa，模型属于官方 `api.deepseek.com` provider 时改用 DeepSeek 独立 Search API（`/v1/tools/search`，按次计费），都没有时才走 Exa 匿名免费层。
 - 模型：`/v1/models?location=` 从合并后的 `lane.json` providers 构建；每个请求重新读配置、建模型，没有 reload。模型元数据优先级：模型配置 → 静态表 → 保守默认（text only、200k context、cost 0）。
-- 角色：`/v1/agents?location=` 读 `lane.json` 的 `agents`（过滤 `mode: subagent` / `hidden`）；`/v1/chat` 的 `agent` 随请求发送。instructions 顺序：`SYSTEM` → 配置 `instructions` 文件 → 角色 `system` → 选中技能正文。
-- 技能：只读 `~/.agents/skills/*/SKILL.md`；选中技能的正文注入本轮 instructions，不做模型可调技能工具。
+- 角色：`/v1/agents?location=` 读 `lane.json` 的 `agents`（过滤 `mode: subagent` / `hidden`）；`/v1/chat` 的 `agent` 随请求发送。角色写入走 `PUT/DELETE /v1/config/agents/:id` 和 `POST /v1/config/agents/seed`，只写项目 `.lane/lane.json`。instructions 顺序：`SYSTEM` → 配置 `instructions` 文件 → 角色 `system` → 选中技能正文。
+- 技能：读取 `~/.agents/skills/*/SKILL.md`（列表 `GET /v1/skills`，保存 `POST /v1/skills`）；选中技能的正文注入本轮 instructions，不做模型可调技能工具。
+- 文件：`GET /v1/files` / `GET /v1/files/list` / `POST /v1/files` / `POST /v1/files/bytes` 读写当前 location 内的文件，统一经 `resolveWithin` 防越界；附件上传也走这里。
 - 存为技能：弹窗把当前轮次 `transcript` 发给 `POST /v1/generate`（`stream: true` + `skill: 'create-skill'`），`useCompletion` 流式回填名称并展示全文，结束后 `parseSkill` 写回 name/description/body；`skill` 从 `builtin-skills/<id>.md` 读取并拼进 system，未知 id 返回 400。非流式 `/v1/generate` 仍返回 `{ text }`。
 - 工作区：id = `realpath(location)`。左栏 `useWorkspaces` 维护本地 `knownWorkspaces`，展开/切换用 `session.list({ location })` 懒加载；添加目录先调 `GET /v1/locations/resolve` 归一化。跨工作区点会话会把 `conn.directory` 换成会话的 `location`，并通过 store 的 `pending` 告诉 `useLaneSession` 打开哪一条（或新建）。
 - 轨迹：assistant `metadata.steps`（耗时、tokens、cost、finish、firstToken）随流写回；`useTrajectory` 用 `session.messages` 独立分页，`laneBlocks.toSessionMessageInfo` 做适配；上下文面板只显示标签（`metadata.context`），不存指令全文。
 - 压缩：发送前按字符估算 tokens，超过 `context - max(16k, 15%)` 自动摘要；保留最近 6 条，摘要写成 `role: system` + `metadata.kind: 'compaction'`。上游超长错误再压缩重试一次；摘要失败退化为机械截断。
-- 自定义模型：桌面端写 `<userData>/lane/lane.json`（`config:read` / `config:write`），浏览器版写项目 `.lane/lane.json`（`/v1/files`）。自定义角色则始终写项目 `.lane/lane.json`。自定义模型统一 `package: 'openai-compatible'`，API Key 明文写 `settings.apiKey`。
-- 身份指令：每次打开项目都 `seedLaneIdentity` 兜底——桌面端写 `<userData>/lane/lane-identity.md` 并把绝对路径追加进 app 级 `lane.json` 的 `instructions`；浏览器版写项目 `.lane/lane-identity.md` + 项目配置。文件已存在不覆盖。
+- 自定义模型：读写都走内核 `GET /v1/config` 与 `PUT/PATCH/DELETE /v1/config/models/:providerID/:modelID`，写入内核的全局配置（桌面端 app 数据目录的 `lane.json`，手动内核是 `LANE_CONFIG`）；浏览器版也写这份全局配置，不再退回项目配置。自定义模型统一 `package: 'openai-compatible'`，API Key 明文写 `settings.apiKey`。
+- 身份指令：每次打开项目都调 `POST /v1/config/identity` 兜底——内核在全局配置同目录写 `lane-identity.md`（不存在才写），并把绝对路径追加进全局 `lane.json` 的 `instructions`，跨项目生效；文件已存在不覆盖。
 - 手机同步：`packages/protocol` 定义事件名、`PhoneMessage` 和限额；web 端 `core/lib/socket.ts` / `phone.ts` 发送，mobile 端 `lib/phoneSession.ts` 接收并常驻连接，server 只做房间转发与校验。手机提交的表单答案回传后，由桌面端调内核的 `forms/:id/reply`。局域网直连的手机额外用 `presence: true` 的中继连接上报在线状态，监控页 `/api/connections` 才能看到全部设备。
 - 手机直连：桌面配对时由 `apps/desktop/src/phoneLan.ts` 起一个局域网 Socket.IO 端点（token 鉴权、只转发同一连接码）；二维码里带 `lan` 候选和 `token`，手机端先探测直连、失败或断线回退中继。浏览器版没有 `appBridge`，只走中继。连接生命周期挂在 `phoneSession`，在手机/监控页之间切换不会重新握手。
 - 配对码：中继在内存里保存 2 小时并返回 `expiresAt`；桌面端 `core/lib/phone.ts` 用它判断二维码是否还有效。
@@ -106,7 +108,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 3. `apps/desktop/src/preload.cts` 通过 `contextBridge` 暴露到 `window.appBridge`。
 4. `apps/web/src/core/lib/bridge.ts` 补类型。
 
-浏览器里 `window.appBridge` 是 `undefined`，使用前必须判断。所有文件操作都要经过 `apps/desktop/src/ipc/paths.ts` 的 `resolveWithin` / `rootPath`（词法校验 + realpath，防 `../` 和软链接逃逸）。现有通道：`app:*`（ping/info/serverHealth）、`service:local`、`fs:*`、`exec:npx`、`dialog:selectDirectory`、`shell:openPath`、`skills:*`、`config:*`、`lan:*`。
+浏览器里 `window.appBridge` 是 `undefined`，使用前必须判断。IPC 只保留浏览器拿不到的桌面例外：`service:local`（内嵌内核地址/token）、`dialog:selectDirectory`、`shell:openPath`、`lan:*`（手机局域网直连）。文件、配置、技能、应用信息一律走内核 `/v1` 接口，不再新增对应 IPC。
 
 ### 样式与主题
 
@@ -114,14 +116,14 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - 需要伪元素/渐变这类工具类不好表达的样式用 `styled-components`（目前只有 `SaveSkillModal` 的「用 AI 重写」按钮）。
 - 页面骨架颜色走 CSS 变量（`--bg`、`--panel`、`--line`、`--muted` 等），写法如 `text-(--muted)`；暗/亮主题通过 `:root[data-theme]` 切换。
 - antd / antdX 组件的颜色和字体走 `apps/web/src/core/lib/theme.ts` 的 token（`darkTheme` / `lightTheme`），两套主题必须同步改。
-- 跨目录 import 用 `@core/*`、`@web/*`、`@assets/*`、`@lane/lane-protocol`、`@lane/kernel`；新增别名时 `apps/web/vite.config.ts`、`apps/web/tsconfig.json` 和根 `vitest.config.ts` 要一起改。
+- 跨目录 import 用 `@core/*`、`@web/*`、`@assets/*`、`@lane/lane-protocol`、`@lane/lane-client`、`@lane/kernel`；新增别名时 `apps/web/vite.config.ts`、`apps/web/tsconfig.json` 和根 `vitest.config.ts` 要一起改。
 - `apps/mobile` 用 Radix UI + TanStack Start，样式在 `apps/mobile/src/styles.css`，和桌面端的 antd 体系互不共享。
 
 ## Conventions
 
 - 注释和 UI 文案用中文；代码由 Prettier 格式化（单引号、100 列、ES5 trailing comma）。
 - 新弹窗/表单/状态用 antd，消息流、输入框、推理链用 `@ant-design/x`（`Bubble.List`、`Sender`、`ThoughtChain`）。
-- 内置资源在开发/打包两种路径不同（`app.getAppPath()` vs `process.resourcesPath`），新增资源时参照 `apps/desktop/src/skill.ts`、`apps/desktop/src/exec.ts` 的写法。
+- 内置资源在开发/打包两种路径不同（`app.getAppPath()` vs `process.resourcesPath`），新增资源时参照 `apps/desktop/src/skill.ts`、`apps/desktop/src/service.ts` 的写法。
 - 协议分两层：`packages/lane-protocol` 是内核↔渲染端协议，改完同步 `apps/web` / `apps/desktop` 的类型；`packages/protocol` 是手机同步协议，改完同步 `apps/server/src/server.js`（server 不引共享包）。
 - 旧 OpenCode 的路径、配置和 API 不要复活；新代码一律用 `lane.json`、`lane.db`、`~/.agents/skills`。
 
