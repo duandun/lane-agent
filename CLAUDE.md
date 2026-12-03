@@ -37,6 +37,7 @@ bun run electron:dev     # 编译主进程 + apps/web Vite + Electron（热更�
 bun run electron:start   # 构建 dist + 主进程后用 Electron 打开（离线）
 bun run electron:package # 打包当前平台产物到 apps/desktop/release/
 bun run electron:package:linux
+bun run electron:package:linux:arm64
 bun run electron:package:win
 bun run electron:package:win:portable
 

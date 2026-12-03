@@ -21,6 +21,7 @@
     "electron:start": "cd apps/desktop && bun run start",
     "electron:package": "cd apps/desktop && bun run package",
     "electron:package:linux": "cd apps/desktop && bun run package:linux",
+    "electron:package:linux:arm64": "cd apps/desktop && bun run package:linux:arm64",
     "electron:package:win": "cd apps/desktop && bun run package:win",
     "electron:package:win:portable": "cd apps/desktop && bun run package:win:portable",
     "bundle:runtime": "cd apps/desktop && node scripts/bundle-runtime.mjs",

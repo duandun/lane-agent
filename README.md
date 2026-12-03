@@ -199,11 +199,12 @@ bun run electron:dev      # Vite + Electron 窗口，热更新
 bun run electron:start    # 构建 dist 后用 Electron 打开（离线）
 bun run electron:package      # 构建并打包 dist，产物在 apps/desktop/release/
 bun run electron:package:linux  # 同上，出 Linux x64 AppImage
+bun run electron:package:linux:arm64  # 同上，出 Linux arm64 AppImage（UOS/鲲鹏/飞腾等）
 bun run electron:package:win  # 同上，出 Windows x64 安装包（macOS 上可直接交叉构建）
 bun run electron:package:win:portable  # 同上，出 Windows x64 免安装版
 ```
 
-产物按平台命名（`artifactName: lane-agent-${os}.${ext}`）：macOS 是 `apps/desktop/release/lane-agent-mac.dmg` + `lane-agent-mac.zip`，Windows 是 NSIS 安装包 `lane-agent-win.exe`，Linux 是 `lane-agent-linux.AppImage`，Windows 免安装版单独叫 `lane-agent-win-portable.exe`。安装包都未签名，首次运行会被 SmartScreen / Gatekeeper 拦一下（Windows 更多信息 → 仍要运行；macOS 右键 → 打开）。
+产物按平台命名（`artifactName: lane-agent-${os}.${ext}`）：macOS 是 `apps/desktop/release/lane-agent-mac.dmg` + `lane-agent-mac.zip`，Windows 是 NSIS 安装包 `lane-agent-win.exe`，Linux 是 `lane-agent-linux-x64.AppImage` / `lane-agent-linux-arm64.AppImage`，Windows 免安装版单独叫 `lane-agent-win-portable.exe`。安装包都未签名，首次运行会被 SmartScreen / Gatekeeper 拦一下（Windows 更多信息 → 仍要运行；macOS 右键 → 打开）。
 
 安装包里只保留 `zh-CN` / `en-US` 两个 Electron locale（`build.electronLanguages`）：Windows / Linux 的 `locales/*.pak` 从 55 个（未压缩约 49 MB）降到 2 个，macOS 的 `.lproj` 也只留 `en` / `zh_CN`。界面文案本身只有中文，英文 locale 是给 Electron 自身菜单和系统对话框用的；需要繁体再加 `zh-TW`。
 
