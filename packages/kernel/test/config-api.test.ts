@@ -113,8 +113,53 @@ describe('模型写入', () => {
 
     const config = await readJson(configPath);
     expect(config.providers.p.models.old).toBeUndefined();
-    expect(config.providers.p.models.new).toEqual({ name: '新' });
+    expect(config.providers.p.models.new).toEqual({
+      name: '新',
+      capabilities: { input: ['text'] },
+    });
     expect(config.providers.p.settings).toEqual({ baseURL: 'http://new', apiKey: 'secret' });
+  });
+
+  it('改名继承旧模型的自定义字段，显式 null 仍删除', async () => {
+    const { configPath } = await setup();
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        providers: {
+          p: {
+            models: {
+              old: {
+                name: '旧',
+                reasoningEffort: 'high',
+                limit: { context: 100000, output: 8192 },
+                cost: { input: 1, output: 2 },
+                modelID: 'deepseek-chat',
+              },
+            },
+          },
+        },
+      })
+    );
+
+    writeModel(configPath, 'p', 'new', { previousModelID: 'old', model: { name: '新' } });
+
+    const config = await readJson(configPath);
+    expect(config.providers.p.models.old).toBeUndefined();
+    expect(config.providers.p.models.new).toEqual({
+      name: '新',
+      reasoningEffort: 'high',
+      limit: { context: 100000, output: 8192 },
+      cost: { input: 1, output: 2 },
+      modelID: 'deepseek-chat',
+    });
+
+    writeModel(configPath, 'p', 'newer', {
+      previousModelID: 'new',
+      model: { reasoningEffort: null },
+    });
+    const renamed = await readJson(configPath);
+    expect(renamed.providers.p.models.newer.reasoningEffort).toBeUndefined();
+    expect(renamed.providers.p.models.newer.limit).toEqual({ context: 100000, output: 8192 });
   });
 
   it('PATCH 要求条目存在，package 只接受 openai-compatible', async () => {
