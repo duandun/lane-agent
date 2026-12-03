@@ -161,8 +161,13 @@ export async function compactHistory(input: {
   return { messages: next, before, after };
 }
 
-/** 上游错误是不是上下文超长。 */
+/** 上游错误是不是上下文超长 / 请求体过大。 */
 export function isContextOverflow(error: unknown): boolean {
   if (!APICallError.isInstance(error)) return false;
-  return /context length|context window|too long|maximum.*token|exceed/i.test(error.message);
+  // 一些 OpenAI 兼容网关对超长请求直接回 413，不区分 token 还是 body 大小。
+  if (error.statusCode === 413) return true;
+  const text = `${error.message}\n${error.responseBody ?? ''}`;
+  return /context length|context window|too long|maximum.*token|exceed|entity too large|payload too large|request too large/i.test(
+    text
+  );
 }

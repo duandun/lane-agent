@@ -212,6 +212,7 @@ export function stepsFromMessages(messages: SessionMessageInfo[]): Record<string
       streamed: message.time.streamed,
       ended: message.time.completed,
       finish: message.finish,
+      error: typeof message.error === 'string' ? message.error : undefined,
       tokens: message.tokens,
       cost: message.cost,
     };

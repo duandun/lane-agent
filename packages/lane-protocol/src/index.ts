@@ -26,8 +26,21 @@ export {
 export type { SteerRequest } from './api/sessions';
 export { SteerRequestSchema } from './api/sessions';
 
-export type { FileEntry, FileListResponse, FileBytes } from './api/files';
-export { FileEntrySchema, FileListResponseSchema, FileBytesSchema } from './api/files';
+export type {
+  FileEntry,
+  FileListResponse,
+  FileBytes,
+  FileUploadStart,
+  FileUploadChunk,
+  FileUploadComplete,
+} from './api/files';
+export {
+  FileEntrySchema,
+  FileListResponseSchema,
+  FileBytesSchema,
+  FileUploadStartSchema,
+  FileUploadChunkSchema,
+} from './api/files';
 
 export type { SaveSkillRequest, SaveSkillResult, SkillListResponse } from './api/skills';
 export {

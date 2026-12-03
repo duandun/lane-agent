@@ -4,6 +4,7 @@ import type {
   AgentWrite,
   ConfigResponse,
   FileListResponse,
+  FileUploadComplete,
   IdentityResponse,
   InfoResponse,
   LaneFormAnswer,
@@ -54,6 +55,8 @@ export type LaneClient = {
     write(input: { location?: string; path: string; content: string }): Promise<void>;
     list(input?: { location?: string; dir?: string }): Promise<FileListResponse>;
     writeBytes(input: { location?: string; path: string; data: Uint8Array }): Promise<void>;
+    /** 分片写入工作区；大文件不会撑爆单次请求体。 */
+    upload(input: { location?: string; path: string; data: Uint8Array }): Promise<FileUploadComplete>;
   };
   config: {
     read(input?: { location?: string; layer?: 'global' | 'project' }): Promise<ConfigResponse>;
@@ -151,6 +154,31 @@ export function createLaneClient(opts: { baseUrl: string; token: string }): Lane
           withQuery('/v1/files/bytes', { location: input.location, path: input.path }),
           { data: toBase64(input.data) }
         ),
+      upload: async (input) => {
+        const uploadPath = (id: string) => `/v1/files/uploads/${encodeURIComponent(id)}`;
+        const started = await request<{ uploadId: string }>(
+          'POST',
+          withQuery('/v1/files/uploads', { location: input.location }),
+          { path: input.path }
+        );
+        try {
+          const chunkBytes = 4 * 1024 * 1024;
+          let index = 0;
+          for (let offset = 0; offset < input.data.length; offset += chunkBytes, index++) {
+            await request<void>('POST', `${uploadPath(started.uploadId)}/chunks`, {
+              index,
+              data: toBase64(input.data.subarray(offset, offset + chunkBytes)),
+            });
+          }
+          return await request<FileUploadComplete>(
+            'POST',
+            `${uploadPath(started.uploadId)}/complete`
+          );
+        } catch (error) {
+          await request<void>('DELETE', uploadPath(started.uploadId)).catch(() => {});
+          throw error;
+        }
+      },
     },
     config: {
       read: (input = {}) =>

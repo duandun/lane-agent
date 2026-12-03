@@ -9,6 +9,8 @@ export type LaneMessageMetadata = {
   steps?: LaneStep[];
   context?: string[];
   skills?: Array<{ id: string; name: string }>;
+  /** 随消息上传到工作区的文件名，渲染为用户消息顶部的文件标签。 */
+  files?: string[];
   compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
   stoppedByLimit?: boolean;
   output?: unknown;

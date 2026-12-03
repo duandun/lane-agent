@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { CheckCircleFilled, CloseCircleFilled, FileTextOutlined } from '@ant-design/icons';
+import { CheckCircleFilled, CloseCircleFilled } from '@ant-design/icons';
+import FileTypeIcon from './FileTypeIcon';
 import type { ToolStatus } from '../lib/blocks';
 import { wordDiff, type FileDiff, type Segment } from '../lib/diff';
 
@@ -13,7 +14,7 @@ export default function FileChange({ diff, status }: { diff: FileDiff; status: T
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-(--line) bg-(--panel)">
       <div className="flex items-center gap-2 border-b border-(--line) px-3.5 py-2.5 text-[13px]">
-        <FileTextOutlined className="shrink-0 text-(--muted)" />
+        <FileTypeIcon name={diff.path} className="shrink-0 text-[14px]" />
         <span className="min-w-0 flex-1 truncate font-mono text-(--text)" title={diff.path}>
           {name}
         </span>

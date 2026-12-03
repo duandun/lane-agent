@@ -33,6 +33,7 @@ import type { SessionInfo, SkillInfo } from '@lane/lane-protocol';
 import type { PhoneForm } from '@lane/protocol';
 import AgentPicker from '@core/components/AgentPicker';
 import ModelPicker from '@core/components/ModelPicker';
+import AttachmentButton from '@core/components/AttachmentButton';
 import Companion, { type CompanionState } from '@core/components/companion';
 import Messages from '@core/components/Messages';
 import PermissionModal from '@core/components/PermissionModal';
@@ -42,6 +43,7 @@ import SaveSkillModal from '@core/components/SaveSkillModal';
 import SessionList from '@core/components/SessionList';
 import SkillPicker from '@core/components/SkillPicker';
 import TrajectoryView from '@core/components/TrajectoryView';
+import { useAttachments } from '@core/hooks/useAttachments';
 import { useLaneSession } from '@core/hooks/useLaneSession';
 import { usePhoneSync } from '@core/hooks/usePhoneSync';
 import { useWorkspaces } from '@core/hooks/useWorkspaces';
@@ -177,6 +179,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const [saveSkillOpen, setSaveSkillOpen] = useState(false);
   const [view, setView] = useState<'chat' | 'trajectory'>('chat');
   const { message } = AntdApp.useApp();
+  const attachments = useAttachments({
+    client,
+    location: conn.directory,
+    disabled: !sessionID,
+  });
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [selectedSkill, setSelectedSkill] = useState<SkillInfo | null>(null);
   const canSaveSkill = useMemo(() => hasTurnOperation(blocks), [blocks]);
@@ -184,23 +191,36 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   async function submit(text: string) {
     const value = text.trim();
     if (!value) return;
+    // 附件在发送时统一写入工作区；文件名作为消息首行的文件清单。
+    let files: string[] = [];
+    try {
+      files = await attachments.commit();
+    } catch (cause) {
+      message.error(cause instanceof Error ? cause.message : '附件上传失败');
+      return;
+    }
+    const fileLine = files.length
+      ? `已上传到工作目录：${files.map((name) => `\`${name}\``).join('、')}`
+      : '';
     historyRef.current = [value, ...historyRef.current.filter((item) => item !== value)].slice(
       0,
       10
     );
     setHistoryIndex(-1);
     if (busy) {
-      // 运行中不新开一轮，把追问注入当前 agent 循环。
-      if (await steer(value)) {
+      // 运行中不新开一轮，把追问注入当前 agent 循环；追问没有 metadata，文件行直接写进正文。
+      if (await steer(fileLine ? `${fileLine}\n\n${value}` : value)) {
         setDraft('');
         setSelectedSkill(null);
+        attachments.clear();
       }
       return;
     }
     const skillTags = selectedSkill ? [{ id: selectedSkill.id, name: selectedSkill.name }] : [];
     setDraft('');
     setSelectedSkill(null);
-    await send(value, skillTags);
+    attachments.clear();
+    await send(value, skillTags, files);
   }
 
   // 光标在开头（或正在翻历史）时，上下箭头浏览已发送内容，避免干扰正常的光标移动。
@@ -571,6 +591,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                     : '正在创建会话…'
                 }
                 autoSize={{ minRows: 2, maxRows: 2 }}
+                header={attachments.header}
                 skill={
                   selectedSkill
                     ? {
@@ -583,6 +604,10 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 footer={
                   <Flex align="center" justify="space-between" gap={8}>
                     <Flex align="center" gap={6}>
+                      <AttachmentButton
+                        onClick={attachments.open}
+                        disabled={!sessionID}
+                      />
                       <SkillPicker
                         skills={skills}
                         selected={selectedSkill}

@@ -1,7 +1,7 @@
 import { useRef, useState, type ComponentRef } from 'react';
 import type { UploadFile } from 'antd';
 import { Attachments } from '@ant-design/x';
-import { saveAttachments, type AttachmentUpload } from '../lib/attachments';
+import { MAX_ATTACHMENT_BYTES, saveAttachments, type AttachmentUpload } from '../lib/attachments';
 import type { Client } from '../lib/client';
 
 /**
@@ -32,13 +32,16 @@ export function useAttachments({
     />
   );
 
-  /** 发送时把附件写入工作目录，返回要追加到 prompt 末尾的文件清单。 */
-  async function commit(): Promise<string> {
+  /** 发送时把附件写入工作目录，返回最终落盘的文件名。 */
+  async function commit(): Promise<string[]> {
     const pending: AttachmentUpload[] = [];
     for (const item of files) {
       if (savedNames.current.has(item.uid)) continue;
       const file = item.originFileObj;
       if (!file) continue;
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(`文件 ${file.name} 超过 100MB`);
+      }
       pending.push({
         uid: item.uid,
         name: file.name,
@@ -46,10 +49,7 @@ export function useAttachments({
       });
     }
     await saveAttachments({ client, location, files: pending, saved: savedNames.current });
-    const saved = files.flatMap((item) => savedNames.current.get(item.uid) ?? []);
-    return saved.length
-      ? `\n\n已上传到工作目录：${saved.map((name) => `\`${name}\``).join('、')}`
-      : '';
+    return files.flatMap((item) => savedNames.current.get(item.uid) ?? []);
   }
 
   function clear() {
@@ -60,6 +60,7 @@ export function useAttachments({
   return {
     header,
     open: () => attachmentsRef.current?.select({ multiple: true }),
+    count: files.length,
     commit,
     clear,
   };

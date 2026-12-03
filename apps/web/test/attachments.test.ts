@@ -8,7 +8,7 @@ function fakeClient(entries: { name: string; path: string; dir: boolean }[] = []
     read: vi.fn(async () => ''),
     write: vi.fn(async () => undefined),
     list: vi.fn(async () => ({ entries })),
-    writeBytes: vi.fn(async () => undefined),
+    upload: vi.fn(async () => ({ path: '', size: 0 })),
   };
   return { client: { file } as unknown as Client, file };
 }
@@ -25,7 +25,7 @@ describe('uniqueName', () => {
 });
 
 describe('saveAttachments', () => {
-  it('列目录后通过 client.file.writeBytes 写入二进制', async () => {
+  it('列目录后通过分片上传写入二进制', async () => {
     const { client, file } = fakeClient([{ name: 'a.txt', path: 'a.txt', dir: false }]);
     const saved = new Map<string, string>();
     const data = new Uint8Array([1, 2, 3]);
@@ -38,7 +38,7 @@ describe('saveAttachments', () => {
     });
 
     expect(file.list).toHaveBeenCalledWith({ location: '/work' });
-    expect(file.writeBytes).toHaveBeenCalledWith({
+    expect(file.upload).toHaveBeenCalledWith({
       location: '/work',
       path: 'a (1).txt',
       data,
@@ -57,6 +57,6 @@ describe('saveAttachments', () => {
     });
 
     expect(file.list).toHaveBeenCalledWith(undefined);
-    expect(file.writeBytes).toHaveBeenCalledWith({ path: 'b.bin', data });
+    expect(file.upload).toHaveBeenCalledWith({ path: 'b.bin', data });
   });
 });

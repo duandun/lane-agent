@@ -131,6 +131,31 @@ describe('isContextOverflow', () => {
     });
     expect(isContextOverflow(api)).toBe(true);
     expect(isContextOverflow(new Error('context length exceeded'))).toBe(false);
+    // 部分 OpenAI 兼容网关用 413 / Request Entity Too Large 表示超长。
+    expect(
+      isContextOverflow(
+        new APICallError({
+          message: 'code=413, message=Request Entity Too Large',
+          url: 'http://x',
+          requestBodyValues: {},
+          statusCode: 413,
+          responseBody: '{"error":{"code":413,"message":"Request Entity Too Large"}}',
+          isRetryable: false,
+        })
+      )
+    ).toBe(true);
+    expect(
+      isContextOverflow(
+        new APICallError({
+          message: 'bad gateway',
+          url: 'http://x',
+          requestBodyValues: {},
+          statusCode: 502,
+          responseBody: '',
+          isRetryable: false,
+        })
+      )
+    ).toBe(false);
     expect(
       isContextOverflow(
         new APICallError({

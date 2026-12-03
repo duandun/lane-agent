@@ -1130,7 +1130,7 @@ describe('文件、生成与 CORS', () => {
     await expect(readFile(join(root, 'nested/deep/bin.dat'))).resolves.toEqual(bytes);
   });
 
-  it('files/bytes 拒绝 ../ 与超过 10MB 的请求', async () => {
+  it('files/bytes 拒绝 ../，单请求 10MB 级文件可写入', async () => {
     const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
     for (const bad of ['../x.bin', '/etc/x.bin']) {
       const res = await fetch(
@@ -1154,8 +1154,48 @@ describe('文件、生成与 CORS', () => {
         body: JSON.stringify({ data: oversize }),
       }
     );
-    expect(tooBig.status).toBe(400);
-    expect(await tooBig.json()).toMatchObject({ code: 'invalid-request' });
+    expect(tooBig.status).toBe(200);
+    expect(await tooBig.json()).toEqual({ ok: true });
+  });
+
+  it('files/uploads 分片拼接后写入工作区，乱序 400', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
+    const startRes = await fetch(
+      `${baseUrl}/v1/files/uploads?location=${encodeURIComponent(root)}`,
+      {
+        method: 'POST',
+        headers: jsonHeaders(token),
+        body: JSON.stringify({ path: 'uploads/big.txt' }),
+      }
+    );
+    expect(startRes.status).toBe(200);
+    const { uploadId } = await startRes.json();
+
+    const chunk = (index: number, text: string) =>
+      fetch(`${baseUrl}/v1/files/uploads/${uploadId}/chunks`, {
+        method: 'POST',
+        headers: jsonHeaders(token),
+        body: JSON.stringify({ index, data: Buffer.from(text).toString('base64') }),
+      });
+
+    expect((await chunk(0, 'hello ')).status).toBe(200);
+    expect((await chunk(2, '!')).status).toBe(400); // 跳片拒绝
+    expect((await chunk(1, 'world')).status).toBe(200);
+    const done = await fetch(`${baseUrl}/v1/files/uploads/${uploadId}/complete`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+    });
+    expect(done.status).toBe(200);
+    const completed = await done.json();
+    expect(completed.size).toBe(11);
+    expect(completed.path.endsWith('uploads/big.txt')).toBe(true);
+    await expect(readFile(join(root, 'uploads/big.txt'), 'utf8')).resolves.toBe('hello world');
+    // 任务已结束，重复 complete 404
+    const again = await fetch(`${baseUrl}/v1/files/uploads/${uploadId}/complete`, {
+      method: 'POST',
+      headers: jsonHeaders(token),
+    });
+    expect(again.status).toBe(404);
   });
 
   it('/v1/generate 选模型并返回 text，非法参数 400', async () => {

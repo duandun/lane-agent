@@ -90,7 +90,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - 运行完成/失败/中断由 `useChat` 的 status 与 assistant `metadata.output/error` 表达。单轮 step 上限由角色的 `steps` 配置决定，默认不限制；配置后达到上限会写 `metadata.stoppedByLimit` 并追加一条 system notice，用户输入「继续」可接着处理。
 - 权限：AI SDK `toolApproval`。`permissionMode` 三档：`read-only`（write/edit/bash 审批）、`workspace`（write/edit 免审批，bash 仍审批）、`full`（全部免审批）。审批结果是单次布尔；弹窗在允许/拒绝之外提供「切换完全权限」，同时批准本次并让后续调用不再询问；手机端不能审批。
 - 表单：`question` 工具的 `execute` 在服务端内存注册表里挂起，客户端用 `POST /v1/sessions/:id/forms/:formID/reply` 回答或取消；服务重启后未回答的表单丢失。
-- 工具：read/grep/glob 只读；write/edit/bash 需审批；bash 在 workspace root 执行、10s 超时；`web_search` 优先用 `lane.json` 的 `exaApiKey` 或环境变量 `EXA_API_KEY` 走 Exa，模型属于官方 `api.deepseek.com` provider 时改用 DeepSeek 独立 Search API（`/v1/tools/search`，按次计费），都没有时才走 Exa 匿名免费层。
+- 工具：read/grep/glob 只读；`read` 支持 `offset`/`limit` 按行分页，单次正文上限 100k 字符（整文件读取时截断并返回 `truncated`/`totalLength`）；write/edit/bash 需审批；bash 在 workspace root 执行、10s 超时；`web_search` 优先用 `lane.json` 的 `exaApiKey` 或环境变量 `EXA_API_KEY` 走 Exa，模型属于官方 `api.deepseek.com` provider 时改用 DeepSeek 独立 Search API（`/v1/tools/search`，按次计费），都没有时才走 Exa 匿名免费层。
 - 模型：`/v1/models?location=` 从合并后的 `lane.json` providers 构建；每个请求重新读配置、建模型，没有 reload。模型元数据优先级：模型配置 → 静态表 → 保守默认（text only、200k context、cost 0）。
 - 角色：`/v1/agents?location=` 读 `lane.json` 的 `agents`（过滤 `mode: subagent` / `hidden`）；`/v1/chat` 的 `agent` 随请求发送。角色写入走 `PUT/DELETE /v1/config/agents/:id` 和 `POST /v1/config/agents/seed`，只写项目 `.lane/lane.json`。instructions 顺序：`SYSTEM` → 配置 `instructions` 文件 → 角色 `system` → 选中技能正文。
 - 技能：读取 `~/.agents/skills/*/SKILL.md`（列表 `GET /v1/skills`，保存 `POST /v1/skills`）；选中技能的正文注入本轮 instructions，不做模型可调技能工具。
@@ -143,7 +143,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - 旧 `opencode.db` / `opencode.json` 不导入也不读取；`lane.db` 从空库开始，供应商和角色要在 `lane.json` 重新填。
 - 审批默认单次允许/拒绝，权限弹窗可切到完全权限；手机端不能审批 write/bash。挂起审批和表单只存在内存，服务重启后丢失。
 - 运行中追问只在 step 边界生效：模型单步输出、工具执行和审批等待期间不会立即打断，等该 step 结束后的下一步才注入；本轮提前结束时未送达的追问由渲染端补发为普通消息。
-- 附件 UI 在 M3 未接线（`AttachmentButton` / `useAttachments` 仍在，但 `Chat` 没有渲染）。
+- 附件在发送时由 `useAttachments.commit()` 写入工作区根目录（同名自动加序号，单文件上限 100MB）。上传走分片接口：`POST /v1/files/uploads` 建任务，`/chunks` 每片 4MB base64（避免单次请求体过大），`/complete` 临时文件原子落到工作区；文件名清单作为 user 消息的第一个 text part（`providerMetadata.lane.kind = 'files'`，界面隐藏）放在正文首行给模型看，`metadata.files` 渲染成消息顶部的文件标签。
 - 没有 git 根归并：同一仓库的父子目录会显示为两个工作区；工作区重命名只存本地 localStorage，不跨设备同步。
 - 浏览器版必须手动启动内核并填 token；`packages/kernel/src/main.ts` 的 CORS 写死 `http://localhost:5173` / `http://127.0.0.1:5173`，部署到公网域名需要改 CORS 或用同源反向代理。
 - 中继 `apps/server` 的连接码保存在内存，2 小时过期，服务重启后失效；`packages/protocol` 与 server 的事件名/限额两份定义必须一起改。

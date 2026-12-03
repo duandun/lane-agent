@@ -221,3 +221,45 @@ describe('sanitizeJson', () => {
     });
   });
 });
+
+describe('失败消息的轨迹状态', () => {
+  it('未完成的 step、正文、思考和工具标记为 error，而不是运行中', () => {
+    const failed = [
+      { type: 'user', id: 'uf', time: { created: 4000 }, text: '问' },
+      {
+        type: 'assistant',
+        id: 'af',
+        time: { created: 4100 },
+        error: '模型调用失败',
+        tokens: tokens(1, 1),
+        cost: 0,
+        content: [
+          { type: 'text', text: '半截', time: { created: 4100 } },
+          { type: 'reasoning', text: '想', time: { created: 4100 } },
+          {
+            type: 'tool',
+            id: 'tf',
+            name: 'read',
+            state: { status: 'running', input: {} },
+            time: { created: 4100 },
+          },
+        ],
+      },
+    ] as never;
+    const failedTrajectory = buildTrajectory({
+      messages: failed,
+      steps: stepsFromMessages(failed),
+      liveBlocks: [],
+    });
+    expect(failedTrajectory.records.find((record) => record.id === 'step:af')?.status).toBe('error');
+    expect(failedTrajectory.records.find((record) => record.id === 'text:af:0')?.status).toBe(
+      'error'
+    );
+    expect(failedTrajectory.records.find((record) => record.id === 'reasoning:af:1')?.status).toBe(
+      'error'
+    );
+    expect(failedTrajectory.records.find((record) => record.id === 'tool:af:tf')?.status).toBe(
+      'error'
+    );
+  });
+});

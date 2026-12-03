@@ -162,3 +162,28 @@ describe('stepsFromUIMessages / toSessionMessageInfo', () => {
     }
   });
 });
+
+describe('用户消息的文件标签', () => {
+  it('隐藏给模型看的文件清单 part，并用 metadata.files 生成标签', () => {
+    const message: LaneMessage = {
+      id: 'u2',
+      role: 'user',
+      metadata: { created: 5, files: ['a.md', 'b.pdf'] },
+      parts: [
+        {
+          type: 'text',
+          text: '已上传到工作目录：`a.md`、`b.pdf`',
+          providerMetadata: { lane: { kind: 'files' } },
+        },
+        { type: 'text', text: '总结这两个文件' },
+      ],
+    };
+    const blocks = blocksFromUIMessages([message]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      kind: 'user',
+      text: '总结这两个文件',
+      files: ['a.md', 'b.pdf'],
+    });
+  });
+});

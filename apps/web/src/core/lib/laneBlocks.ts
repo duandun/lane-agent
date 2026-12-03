@@ -42,16 +42,23 @@ export function blocksFromUIMessages(messages: LaneMessage[]): Block[] {
   const blocks: Block[] = [];
   for (const message of messages) {
     if (message.role === 'user') {
+      // 文件清单 part 只给模型看；界面用 metadata.files 渲染顶部标签。
       const text = message.parts
         .filter(isTextUIPart)
+        .filter(
+          (part) =>
+            (part.providerMetadata as { lane?: { kind?: string } } | undefined)?.lane?.kind !==
+            'files'
+        )
         .map((part) => part.text)
         .join('\n');
-      if (!text.trim()) continue;
+      if (!text.trim() && !message.metadata?.files?.length) continue;
       blocks.push({
         id: `msg:${message.id}`,
         kind: 'user',
         text,
         skills: message.metadata?.skills,
+        files: message.metadata?.files,
         meta: { at: message.metadata?.created },
       });
       continue;
@@ -164,6 +171,7 @@ export function stepsFromUIMessages(messages: LaneMessage[]): Record<string, Ste
       firstToken: list.find((step) => step.firstToken !== undefined)?.firstToken,
       ended: last.ended,
       finish: last.finish,
+      error: meta?.error?.message,
       tokens: tokensOf(message),
       cost: list.reduce((sum, step) => sum + step.cost, 0),
     };
@@ -287,6 +295,7 @@ export function toSessionMessageInfo(message: LaneMessage): SessionMessageInfo {
     model: meta?.model,
     context: meta?.context,
     finish: last?.finish,
+    error: meta?.error?.message,
     tokens: tokensOf(message),
     cost: list.reduce((sum, step) => sum + step.cost, 0),
     content,

@@ -1,5 +1,8 @@
 import type { Client } from './client';
 
+/** 和内核分片上传的上限保持一致。 */
+export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+
 /** 同名文件已存在时追加序号，避免覆盖工作目录里的现有文件。 */
 export function uniqueName(existing: Set<string>, name: string): string {
   if (!existing.has(name)) return name;
@@ -33,8 +36,11 @@ export async function saveAttachments({
   const entries = (await client.file.list(location ? { location } : undefined)).entries;
   const existing = new Set(entries.map((entry) => entry.name));
   for (const file of files) {
+    if (file.data.byteLength > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`文件 ${file.name} 超过 100MB`);
+    }
     const name = uniqueName(existing, file.name);
-    await client.file.writeBytes({
+    await client.file.upload({
       ...(location ? { location } : {}),
       path: name,
       data: file.data,

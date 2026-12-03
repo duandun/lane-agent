@@ -135,13 +135,27 @@ export function useLaneSession({
     chat.setMessages([]);
   }
 
-  async function send(text: string, skills: Array<{ id: string; name: string }> = []) {
+  async function send(
+    text: string,
+    skills: Array<{ id: string; name: string }> = [],
+    files: string[] = []
+  ) {
     const value = text.trim();
     if (!value || !sessionID || busy) return;
     pending.current = { skills: skills.map((skill) => skill.id) };
+    // 文件清单放在消息的第一个 text part，只给模型看；界面用 metadata.files 渲染标签。
+    const parts: UIMessage['parts'] = [];
+    if (files.length) {
+      parts.push({
+        type: 'text',
+        text: `已上传到工作目录：${files.map((name) => `\`${name}\``).join('、')}`,
+        providerMetadata: { lane: { kind: 'files' } },
+      });
+    }
+    parts.push({ type: 'text', text: value });
     await chat.sendMessage({
-      text: value,
-      metadata: { created: Date.now(), skills },
+      parts,
+      metadata: { created: Date.now(), skills, files },
     });
   }
 

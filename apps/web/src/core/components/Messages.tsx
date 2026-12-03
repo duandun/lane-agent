@@ -14,11 +14,11 @@ import {
   CopyOutlined,
   ExperimentOutlined,
   FileSearchOutlined,
-  PaperClipOutlined,
   RedoOutlined,
   ThunderboltFilled,
   UserOutlined,
 } from '@ant-design/icons';
+import FileTypeIcon from './FileTypeIcon';
 import Markdown from './Markdown';
 import ThinkingText from './ThinkingText';
 import Activity, { type ActivityBlock } from './Activity';
@@ -291,9 +291,10 @@ export default function Messages({
                 {item.files?.map((name, index) => (
                   <span
                     key={`file:${index}`}
+                    title={name}
                     className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-(--line) bg-(--panel-2) px-2 py-1 text-[12px] leading-none text-(--muted)"
                   >
-                    <PaperClipOutlined className="shrink-0 text-[10px]" />
+                    <FileTypeIcon name={name} className="shrink-0 text-[12px]" />
                     <span className="truncate">{name}</span>
                   </span>
                 ))}
@@ -363,7 +364,11 @@ export default function Messages({
         className: 'group',
         styles: { footer: { marginBlockStart: 2 } },
         content: (
-          <Markdown text={item.text} streaming={busy && item.key === lastTextID} directory={directory} />
+          <Markdown
+            text={item.text}
+            streaming={busy && item.key === lastTextID}
+            directory={directory}
+          />
         ),
         footer: (
           <div className="pointer-events-none flex items-center gap-2 opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100">

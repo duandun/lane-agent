@@ -62,6 +62,48 @@ describe('makeFileTools', () => {
     ).rejects.toThrow(/越界/);
   });
 
+  it('read 截断超大文件，避免把模型请求体撑爆', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-'));
+    const tools = makeFileTools(root);
+    await writeFile(join(root, 'big.html'), 'x'.repeat(120_000));
+    const result = (await tools.read.execute({ path: 'big.html' })) as {
+      content: string;
+      truncated?: boolean;
+      totalLength?: number;
+    };
+    expect(result.content.length).toBe(100_000);
+    expect(result.truncated).toBe(true);
+    expect(result.totalLength).toBe(120_000);
+  });
+
+  it('read 支持 offset/limit 按行分页', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-'));
+    const tools = makeFileTools(root);
+    await writeFile(join(root, 'lines.txt'), '1\n2\n3\n4\n5');
+
+    const page = (await tools.read.execute({ path: 'lines.txt', offset: 2, limit: 2 })) as {
+      content: string;
+      startLine: number;
+      endLine: number;
+      totalLines: number;
+      hasMore: boolean;
+    };
+    expect(page).toMatchObject({ content: '2\n3', startLine: 2, endLine: 3, totalLines: 5 });
+    expect(page.hasMore).toBe(true);
+
+    const tail = (await tools.read.execute({ path: 'lines.txt', offset: 4 })) as {
+      content: string;
+      hasMore: boolean;
+    };
+    expect(tail).toMatchObject({ content: '4\n5', hasMore: false });
+
+    const beyond = (await tools.read.execute({ path: 'lines.txt', offset: 9, limit: 2 })) as {
+      content: string;
+      hasMore: boolean;
+    };
+    expect(beyond).toMatchObject({ content: '', hasMore: false });
+  });
+
   it('glob 支持递归通配符 ** 并命中嵌套文件', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lane-'));
     const tools = makeFileTools(root);

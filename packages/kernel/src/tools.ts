@@ -16,6 +16,9 @@ export type KernelTool = {
   execute(input: unknown, ctx?: ToolContext): Promise<unknown>;
 };
 
+/** read 单次返回字符上限；超过时截断，避免单个大文件把模型请求体撑爆。 */
+const READ_MAX_CHARS = 100_000;
+
 /** Windows 下盘符与大小写都可能不一致，比较前统一折叠。 */
 function fold(p: string): string {
   return process.platform === 'win32' ? p.toLowerCase() : p;
@@ -122,7 +125,13 @@ export async function runShell(
 const toPosix = (p: string) => p.split(path.sep).join('/');
 const IGNORE = ['**/node_modules/**', '**/.git/**'];
 
-const readSchema = z.object({ path: z.string() });
+const readSchema = z.object({
+  path: z.string(),
+  /** 起始行号，从 1 开始；不传表示从第一行开始。 */
+  offset: z.number().int().min(1).optional(),
+  /** 最多读取的行数；不传表示读到文件末尾。 */
+  limit: z.number().int().min(1).max(5000).optional(),
+});
 const writeSchema = z.object({ path: z.string(), content: z.string() });
 const editSchema = z.object({ path: z.string(), oldString: z.string(), newString: z.string() });
 const bashSchema = z.object({ command: z.string() });
@@ -136,12 +145,40 @@ export function makeFileTools(
   return {
     read: {
       name: 'read',
-      description: 'Read the content of a text file in the workspace',
+      description:
+        'Read a text file. Use offset (1-based line) and limit to page through large files; without them the first 100k characters are returned.',
       schema: readSchema,
       requiresPermission: false,
       async execute(input) {
-        const { path: p } = readSchema.parse(input);
+        const { path: p, offset, limit } = readSchema.parse(input);
         const content = await readFile(await resolveWithin(root, p), 'utf8');
+        if (offset !== undefined || limit !== undefined) {
+          const lines = content.split(/\r?\n/);
+          const start = Math.min(Math.max(offset ?? 1, 1), lines.length + 1);
+          const end =
+            limit === undefined ? lines.length : Math.min(start + limit - 1, lines.length);
+          const selected = lines.slice(start - 1, end).join('\n');
+          // 单行可能极长（压缩后的 JS/HTML），区间内也要再按字符兜底。
+          const clipped = selected.slice(0, READ_MAX_CHARS);
+          return {
+            path: p,
+            content: clipped,
+            startLine: start,
+            endLine: end,
+            totalLines: lines.length,
+            hasMore: end < lines.length,
+            ...(clipped.length < selected.length ? { truncated: true } : {}),
+          };
+        }
+        // 不传区间时整文件读取；超过上限截断，避免把下一次模型请求撑爆（413）。
+        if (content.length > READ_MAX_CHARS) {
+          return {
+            path: p,
+            content: content.slice(0, READ_MAX_CHARS),
+            truncated: true,
+            totalLength: content.length,
+          };
+        }
         return { path: p, content };
       },
     },

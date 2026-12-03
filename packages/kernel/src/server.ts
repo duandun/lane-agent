@@ -1,9 +1,14 @@
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { appendFile, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import { experimental_createSteering, createUIMessageStreamResponse, safeValidateUIMessages } from 'ai';
+import {
+  experimental_createSteering,
+  createUIMessageStreamResponse,
+  safeValidateUIMessages,
+} from 'ai';
 import type {
   FileEntry,
   LaneErrorBody,
@@ -14,6 +19,8 @@ import type {
 import {
   AgentWriteSchema,
   FileBytesSchema,
+  FileUploadChunkSchema,
+  FileUploadStartSchema,
   LaneFormAnswerSchema,
   ModelPatchSchema,
   ModelWriteSchema,
@@ -108,6 +115,12 @@ export function createLaneServer(opts: LaneServerOptions): Express {
   const db: Database = openDatabase(opts.databasePath);
   const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents', 'skills');
   const running = new Map<string, Running>();
+  /** 分片上传任务：uploadId → 目标路径与临时文件。 */
+  const uploads = new Map<
+    string,
+    { target: string; temp: string; size: number; nextIndex: number }
+  >();
+  const UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
   /** 挂起的表单：toolCallId → 等待中的 Promise。 */
   const forms = new Map<string, { sessionID: string; resolve: (answer: LaneFormAnswer) => void }>();
   const settledForms = new Map<string, string>();
@@ -440,8 +453,8 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         return fail(res, 400, 'invalid-request', '缺少 path 或 data');
       }
       const body = Buffer.from(parsed.data.data, 'base64');
-      if (body.byteLength > 10 * 1024 * 1024) {
-        return fail(res, 400, 'invalid-request', '文件超过 10MB');
+      if (body.byteLength > 100 * 1024 * 1024) {
+        return fail(res, 400, 'invalid-request', '文件超过 100MB');
       }
       let target: string;
       try {
@@ -451,6 +464,86 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       }
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, body);
+      res.json({ ok: true });
+    })
+  );
+
+  // 分片上传：临时文件放系统临时目录，complete 后再原子落到工作区。
+  app.post(
+    '/v1/files/uploads',
+    route(async (req, res) => {
+      const location = await locationOf(req.query.location);
+      const parsed = FileUploadStartSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, 'invalid-request', '缺少 path');
+      let target: string;
+      try {
+        target = await resolveWithin(location, parsed.data.path);
+      } catch {
+        return fail(res, 400, 'invalid-request', '路径越界');
+      }
+      const id = randomUUID();
+      const temp = join(tmpdir(), 'lane-uploads', `${id}.part`);
+      await mkdir(dirname(temp), { recursive: true });
+      await writeFile(temp, Buffer.alloc(0));
+      uploads.set(id, { target, temp, size: 0, nextIndex: 0 });
+      res.json({ uploadId: id });
+    })
+  );
+
+  app.post(
+    '/v1/files/uploads/:id/chunks',
+    route(async (req, res) => {
+      const id = String(req.params.id);
+      const upload = uploads.get(id);
+      if (!upload) return fail(res, 404, 'not-found', '上传任务不存在');
+      const parsed = FileUploadChunkSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, 'invalid-request', 'chunk 格式不合法');
+      if (parsed.data.index !== upload.nextIndex) {
+        return fail(res, 400, 'invalid-request', '分片顺序不合法');
+      }
+      const chunk = Buffer.from(parsed.data.data, 'base64');
+      if (upload.size + chunk.byteLength > UPLOAD_MAX_BYTES) {
+        uploads.delete(id);
+        await rm(upload.temp, { force: true });
+        return fail(res, 400, 'invalid-request', '文件超过 100MB');
+      }
+      await appendFile(upload.temp, chunk);
+      upload.size += chunk.byteLength;
+      upload.nextIndex += 1;
+      res.json({ ok: true });
+    })
+  );
+
+  app.post(
+    '/v1/files/uploads/:id/complete',
+    route(async (req, res) => {
+      const id = String(req.params.id);
+      const upload = uploads.get(id);
+      if (!upload) return fail(res, 404, 'not-found', '上传任务不存在');
+      // 先摘掉任务，避免并发的第二次 complete 和清理过程抢同一个临时文件。
+      uploads.delete(id);
+      await mkdir(dirname(upload.target), { recursive: true });
+      const partial = `${upload.target}.${randomUUID()}.part`;
+      try {
+        await copyFile(upload.temp, partial);
+        await rename(partial, upload.target);
+        res.json({ path: upload.target, size: upload.size });
+      } finally {
+        await rm(upload.temp, { force: true });
+        await rm(partial, { force: true });
+      }
+    })
+  );
+
+  app.delete(
+    '/v1/files/uploads/:id',
+    route(async (req, res) => {
+      const id = String(req.params.id);
+      const upload = uploads.get(id);
+      if (upload) {
+        uploads.delete(id);
+        await rm(upload.temp, { force: true });
+      }
       res.json({ ok: true });
     })
   );
@@ -690,8 +783,13 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         const history = listAllMessages(db, sessionID);
         if (sessionInfo(sessionID)!.title === '新会话') {
           const first = history.find((message) => message.role === 'user');
-          const text = first?.parts.find((p) => p.type === 'text') as
-            { text?: unknown } | undefined;
+          // 跳过用于模型的首行文件清单，标题取用户真正输入的文字。
+          const text = first?.parts.find(
+            (p) =>
+              p.type === 'text' &&
+              (p.providerMetadata as { lane?: { kind?: string } } | undefined)?.lane?.kind !==
+                'files'
+          ) as { text?: unknown } | undefined;
           if (typeof text?.text === 'string' && text.text) {
             updateSessionTitle(db, sessionID, text.text.slice(0, 30));
           }

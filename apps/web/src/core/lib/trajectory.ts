@@ -208,6 +208,7 @@ export function buildTrajectory({
         streamed: message.time.streamed,
         ended: message.time.completed,
         finish: message.finish,
+        error: typeof message.error === 'string' ? message.error : undefined,
         tokens: message.tokens,
         cost: message.cost,
       };
@@ -253,7 +254,7 @@ export function buildTrajectory({
               kind: 'text',
               title: '回复',
               preview: preview(part.text),
-              status: end ? 'ok' : 'running',
+              status: message.error ? 'error' : end ? 'ok' : 'running',
               turn: ensureTurn().index,
               at,
               end,
@@ -276,7 +277,7 @@ export function buildTrajectory({
               kind: 'reasoning',
               title: '思考',
               preview: preview(part.text),
-              status: end ? 'ok' : 'running',
+              status: message.error ? 'error' : end ? 'ok' : 'running',
               turn: ensureTurn().index,
               at,
               end,
@@ -297,7 +298,9 @@ export function buildTrajectory({
               ? 'error'
               : part.state?.status === 'completed'
                 ? 'ok'
-                : 'running';
+                : message.error
+                  ? 'error'
+                  : 'running';
           const command =
             typeof part.state?.input?.command === 'string' ? part.state.input.command.trim() : '';
           const output = toolText(part.state);
