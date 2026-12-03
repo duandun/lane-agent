@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App as AntdApp, Button, Flex, Input, Modal, Typography } from 'antd';
 import { styled } from 'styled-components';
-import { appBridge, type SaveSkillResult } from '../lib/bridge';
 import type { Block } from '../lib/blocks';
-import type { Conn } from '../lib/client';
+import type { Client, Conn } from '../lib/client';
 import { errorText } from '../lib/error';
 import { useLaneCompletion } from '../hooks/useLaneChat';
 import { draftSkill, parseSkill, transcript } from '../lib/skillDraft';
@@ -42,6 +41,7 @@ const GradientButton = styled(Button)`
 export default function SaveSkillModal({
   open,
   blocks,
+  client,
   conn,
   location,
   model,
@@ -50,6 +50,7 @@ export default function SaveSkillModal({
 }: {
   open: boolean;
   blocks: Block[];
+  client: Client;
   conn?: Conn;
   location?: string;
   model?: SavedModel | null;
@@ -143,8 +144,8 @@ export default function SaveSkillModal({
     setError(null);
 
     // 装好 agent-desktop 时用绝对路径，和内置 skill 的命令重写保持一致。
-    void appBridge?.skills
-      .info()
+    void client.skill
+      .list(location ? { location } : undefined)
       .then((info) => {
         binRef.current = info.agentDesktopBin ?? undefined;
         if (cancelled || touchedRef.current || !info.agentDesktopBin) return;
@@ -170,7 +171,6 @@ export default function SaveSkillModal({
   }
 
   async function save(overwrite = false) {
-    if (!appBridge) return;
     if (!NAME_RE.test(name)) {
       setError('名称只能是 kebab-case：小写字母、数字和 -');
       return;
@@ -178,7 +178,7 @@ export default function SaveSkillModal({
     setSaving(true);
     setError(null);
     try {
-      const result: SaveSkillResult = await appBridge.skills.save({
+      const result = await client.skill.save({
         name,
         description,
         body,
@@ -216,7 +216,7 @@ export default function SaveSkillModal({
       cancelText="取消"
       width={720}
       confirmLoading={saving}
-      okButtonProps={{ disabled: !appBridge || rewriting }}
+      okButtonProps={{ disabled: rewriting }}
       onCancel={onClose}
       onOk={() => void save()}
       mask={{ closable: false }}

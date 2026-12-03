@@ -8,7 +8,7 @@ import favicon from '@assets/favicon.svg';
 import Companion from '@core/components/companion';
 import { useThemeMode } from '@core/hooks/useThemeMode';
 import { appBridge } from '@core/lib/bridge';
-import { DEFAULT_CONN } from '@core/lib/client';
+import { DEFAULT_CONN, makeClient } from '@core/lib/client';
 import { useAppStore } from '@core/lib/store';
 import { darkTheme, lightTheme } from '@core/lib/theme';
 
@@ -29,26 +29,31 @@ export default function App() {
   const { resolved } = useThemeMode();
 
   // 桌面端凭据不落盘：启动时向主进程要内嵌服务的最新地址和密码，只从本地存储恢复目录。
-  // 没有保存过目录时，用 app 启动时的工作目录作为默认值。
+  // 没有保存过目录时，用内核启动时的工作目录作为默认值。
   const [ready, setReady] = useState(!appBridge);
   const [cwd, setCwd] = useState('');
   useEffect(() => {
     if (!appBridge) return;
     let alive = true;
-    Promise.all([
-      appBridge.localService().catch(() => null),
-      appBridge.info().catch(() => null),
-    ]).then(([service, info]) => {
-      if (!alive) return;
-      setCwd(info?.cwd ?? '');
-      const saved = useAppStore.getState().directory;
-      if (service && saved) {
-        connect({ baseUrl: service.url, token: service.token, directory: saved });
-      } else {
-        disconnect();
-      }
-      setReady(true);
-    });
+    appBridge
+      .localService()
+      .catch(() => null)
+      .then(async (service) => {
+        const info = service
+          ? await makeClient({ baseUrl: service.url, token: service.token, directory: '' })
+              .info()
+              .catch(() => null)
+          : null;
+        if (!alive) return;
+        setCwd(info?.cwd ?? '');
+        const saved = useAppStore.getState().directory;
+        if (service && saved) {
+          connect({ baseUrl: service.url, token: service.token, directory: saved });
+        } else {
+          disconnect();
+        }
+        setReady(true);
+      });
     return () => {
       alive = false;
     };

@@ -91,20 +91,9 @@ export async function stopLanAgent(): Promise<void> {
   }
 }
 
-// 浏览器里 /health 同样被 CORS 拦，Electron 走主进程请求。
-function health(): Promise<{ status?: string } | null> {
-  return appBridge
-    ? appBridge.serverHealth(BASE_URL)
-    : fetch(`${BASE_URL}/health`).then((res) => res.json());
-}
-
-// connect 只说明握手成功，再用 /health 确认服务端可用。
+// connect 只说明握手成功；断线重连后重新加入当前连接码的房间。
 relay.on('connect', () => {
-  // 断线重连后重新加入当前连接码的房间。
   joinPhoneRoom();
-  health()
-    .then((data) => console.log('socket.io 已连接，health:', data?.status))
-    .catch((error) => console.error('socket.io 已连接，但 health 检查失败：', error));
 });
 
 /**
