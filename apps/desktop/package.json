@@ -36,12 +36,12 @@
       "dist/**/*",
       "dist-electron/**/*"
     ],
+    "afterPack": "./scripts/prune-runtime.mjs",
     "extraResources": [
       {
         "from": ".npm-bundle",
         "to": ".",
         "filter": [
-          "npm/**/*",
           "agent-desktop/**/*"
         ]
       },
@@ -63,7 +63,6 @@
   },
   "dependencies": {
     "@lane/protocol": "workspace:*",
-    "redis": "^6.4.0",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {

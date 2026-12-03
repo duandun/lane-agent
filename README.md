@@ -281,7 +281,7 @@ nginx 需要：
 - `selectDirectory()` / `openPath(path)`：系统文件夹选择器和文件管理器打开路径。
 - `lan.start()` / `lan.setCode(code)` / `lan.stop()`：手机局域网直连端点。
 
-附件写入走内核 `POST /v1/files/bytes`，路径由内核 `resolveWithin` 限制在工作目录内；`useAttachments` 仍在代码里，但聊天输入框还没有附件入口。打包时 `apps/desktop/scripts/bundle-runtime.mjs` 会把 npm 和 agent-desktop 复制到 `apps/desktop/.npm-bundle/`，再由 electron-builder 作为 extraResources 带进安装包。
+附件写入走内核 `POST /v1/files/bytes`，路径由内核 `resolveWithin` 限制在工作目录内；`useAttachments` 仍在代码里，但聊天输入框还没有附件入口。打包时 `apps/desktop/scripts/bundle-runtime.mjs` 会把 agent-desktop 复制到 `apps/desktop/.npm-bundle/`，再由 electron-builder 作为 extraResources 带进安装包；`scripts/prune-runtime.mjs` 在打完包后只保留当前平台/架构的二进制。
 
 ## agent-desktop
 
@@ -368,7 +368,8 @@ apps/
       icon.png             打包图标
       agent-desktop-skill/ 内置的 agent-desktop SKILL.md 和 references
     scripts/
-      bundle-runtime.mjs     把 npm / agent-desktop 复制到 .npm-bundle
+      bundle-runtime.mjs     把 agent-desktop 复制到 .npm-bundle
+      prune-runtime.mjs      afterPack 时裁掉非当前平台的二进制
       embedded.check.mjs     内嵌内核集成检查
       phone-lan.check.ts     手机局域网端点检查
     dist/、dist-electron/  构建产物（不提交）
