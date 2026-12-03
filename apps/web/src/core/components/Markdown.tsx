@@ -176,6 +176,7 @@ function Link({
   domNode,
   streamStatus: _streamStatus,
   directory,
+  className,
   ...rest
 }: MarkdownComponentProps & { directory?: string }) {
   const href = (domNode as { attribs?: Record<string, string> }).attribs?.href;
@@ -189,7 +190,7 @@ function Link({
   }
 
   return (
-    <a {...rest} href={href} onClick={onClick} title={href}>
+    <a {...rest} className={className} href={href} onClick={onClick} title={href}>
       {children}
     </a>
   );
