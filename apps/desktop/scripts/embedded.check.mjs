@@ -1,7 +1,23 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { app } from 'electron';
 import { stopEmbeddedService } from '../dist-electron/embedded.js';
 import { ensureLocalService } from '../dist-electron/service.js';
+
+// preload 只暴露桌面例外通道，文件/配置/技能已迁到内核 HTTP 接口。
+function checkPreloadSurface() {
+  const preload = readFileSync(new URL('../src/preload.cts', import.meta.url), 'utf8');
+  const removed = [
+    'app:ping',
+    'app:info',
+    'app:serverHealth',
+    'fs:',
+    'exec:',
+    'skills:',
+    'config:',
+  ];
+  const leaked = removed.filter((channel) => preload.includes(`'${channel}`));
+  if (leaked.length) throw new Error(`preload 仍暴露已删除通道: ${leaked.join(', ')}`);
+}
 
 const dataDir = '/tmp/lane-embedded-poc';
 const userData = '/tmp/lane-embedded-check';
@@ -16,6 +32,7 @@ const timeout = setTimeout(() => {
 app
   .whenReady()
   .then(async () => {
+    checkPreloadSurface();
     const info = await ensureLocalService();
     if (!info) throw new Error('本地服务启动失败');
     console.log('url', info.url);
@@ -36,7 +53,9 @@ app
       await fetch(`${info.url}/v1/sessions/${session.id}/messages?limit=10`, { headers })
     ).json();
     console.log('client messages', messages.data.length);
-    const skills = await (await fetch(`${info.url}/v1/skills?location=${encodeURIComponent(dataDir)}`, { headers })).json();
+    const skills = await (
+      await fetch(`${info.url}/v1/skills?location=${encodeURIComponent(dataDir)}`, { headers })
+    ).json();
     console.log('client skills', skills.data.length);
 
     // 健康进程要复用，不能每次 IPC 都起新进程。
