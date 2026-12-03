@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { AgentTemplate } from '@lane/lane-protocol';
 import type { Client } from '@core/lib/client';
 import {
   deleteAgentConfig,
+  mergeAgentTemplates,
   saveAgentConfig,
   seedDefaultAgents,
   seedLaneIdentity,
@@ -101,5 +103,55 @@ describe('deleteAgentConfig', () => {
     await deleteAgentConfig(client, '/work', 'reviewer');
 
     expect(config.deleteAgent).toHaveBeenCalledWith({ location: '/work', id: 'reviewer' });
+  });
+});
+
+describe('mergeAgentTemplates', () => {
+  const templates: AgentTemplate[] = [
+    {
+      id: 'code-reviewer',
+      name: '代码审查员',
+      description: '审查改动',
+      system: '你是审查员',
+    },
+    { id: 'tech-writer', name: '技术写手', description: '写文档', system: '你是写手' },
+  ];
+
+  it('内核播种的角色 name 为 id，用模板名和描述显示', () => {
+    const merged = mergeAgentTemplates(
+      [{ id: 'code-reviewer', name: 'code-reviewer', description: '审查改动' }],
+      templates
+    );
+
+    expect(merged.map((agent) => agent.id)).toEqual(['code-reviewer', 'tech-writer']);
+    expect(merged[0]).toMatchObject({
+      id: 'code-reviewer',
+      name: '代码审查员',
+      description: '审查改动',
+    });
+  });
+
+  it('自定义角色保留自身 name，模板列表里没有的不被覆盖', () => {
+    const merged = mergeAgentTemplates(
+      [{ id: 'reviewer', name: '我的审查员', description: '自定义' }],
+      templates
+    );
+
+    expect(merged.find((agent) => agent.id === 'reviewer')).toMatchObject({
+      name: '我的审查员',
+      description: '自定义',
+    });
+  });
+
+  it('角色已有自己的描述时优先保留，模板只补名字', () => {
+    const merged = mergeAgentTemplates(
+      [{ id: 'code-reviewer', name: 'code-reviewer', description: '改过的描述' }],
+      templates
+    );
+
+    expect(merged[0]).toMatchObject({
+      name: '代码审查员',
+      description: '改过的描述',
+    });
   });
 });
