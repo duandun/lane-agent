@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { LaneErrorBody, ModelPatch, ModelWrite } from '@lane/lane-protocol';
+import type { AgentWrite, LaneErrorBody, ModelPatch, ModelWrite } from '@lane/lane-protocol';
 import { mergeAgents, mergeProviders, type LaneConfig } from './config';
+import { DEFAULT_AGENTS, LANE_IDENTITY } from './defaults';
 
 type JsonObject = Record<string, unknown>;
 
@@ -159,4 +160,70 @@ export function deleteModel(configPath: string, providerID: string, modelID: str
   }
   config.providers = providers;
   writeAtomic(configPath, config);
+}
+
+const AGENT_FIELDS = ['description', 'system', 'model'] as const;
+
+/** 项目层角色写入：previousID 改名，null 删除字段，未提供字段保留。 */
+export function writeAgent(location: string, id: string, input: AgentWrite): void {
+  const path = join(location, '.lane', 'lane.json');
+  const config = readLayer(path);
+  const agents = isObject(config.agents) ? { ...config.agents } : {};
+  if (input.previousID && input.previousID !== id) delete agents[input.previousID];
+
+  const entry: JsonObject = { ...(isObject(agents[id]) ? agents[id] : {}), mode: 'primary' };
+  for (const field of AGENT_FIELDS) {
+    const value = input[field];
+    if (value === undefined) continue;
+    if (value === null) delete entry[field];
+    else entry[field] = value;
+  }
+  agents[id] = entry;
+  config.agents = agents;
+  writeAtomic(path, config);
+}
+
+/** 删除项目角色；default_agent 指向它时一并清除。 */
+export function deleteAgent(location: string, id: string): void {
+  const path = join(location, '.lane', 'lane.json');
+  const config = readLayer(path);
+  const agents = isObject(config.agents) ? { ...config.agents } : {};
+  delete agents[id];
+  if (Object.keys(agents).length > 0) config.agents = agents;
+  else delete config.agents;
+  if (config.default_agent === id) delete config.default_agent;
+  writeAtomic(path, config);
+}
+
+/** 项目层只补缺失的内置角色，返回写入数量。 */
+export function seedAgents(location: string): number {
+  const path = join(location, '.lane', 'lane.json');
+  const config = readLayer(path);
+  const agents = isObject(config.agents) ? { ...config.agents } : {};
+  const missing = DEFAULT_AGENTS.filter((agent) => !isObject(agents[agent.id]));
+  if (missing.length === 0) return 0;
+
+  for (const agent of missing) {
+    agents[agent.id] = { mode: 'primary', description: agent.description, system: agent.system };
+  }
+  config.agents = agents;
+  writeAtomic(path, config);
+  return missing.length;
+}
+
+/** 身份文件放全局配置同目录；已存在不覆盖，instructions 只追加一次绝对路径。 */
+export function ensureIdentity(configPath: string): string {
+  const identityPath = join(dirname(configPath), 'lane-identity.md');
+  if (!existsSync(identityPath)) {
+    mkdirSync(dirname(identityPath), { recursive: true });
+    writeFileSync(identityPath, LANE_IDENTITY, 'utf8');
+  }
+
+  const config = readLayer(configPath);
+  const instructions = Array.isArray(config.instructions) ? config.instructions : [];
+  if (!instructions.includes(identityPath)) {
+    config.instructions = [...instructions, identityPath];
+    writeAtomic(configPath, config);
+  }
+  return identityPath;
 }

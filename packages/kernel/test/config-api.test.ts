@@ -4,7 +4,17 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createLaneServer, issueToken } from '../src/server';
-import { deleteModel, patchModel, readConfigLayers, writeModel } from '../src/configApi';
+import {
+  deleteAgent,
+  deleteModel,
+  ensureIdentity,
+  patchModel,
+  readConfigLayers,
+  seedAgents,
+  writeAgent,
+  writeModel,
+} from '../src/configApi';
+import { DEFAULT_AGENTS, LANE_IDENTITY } from '../src/defaults';
 
 async function setup() {
   const base = await mkdtemp(join(tmpdir(), 'lane-config-api-'));
@@ -150,6 +160,93 @@ describe('模型写入', () => {
   });
 });
 
+describe('角色写入', () => {
+  it('seed 只写入缺失角色，不覆盖已有 id，返回写入数量', async () => {
+    const { location } = await setup();
+    const projectPath = join(location, '.lane', 'lane.json');
+    await writeFile(
+      projectPath,
+      JSON.stringify({
+        agents: {
+          'code-reviewer': { mode: 'primary', description: '自定义', system: '自定义' },
+          custom: { mode: 'primary', system: 'x' },
+        },
+      })
+    );
+
+    expect(seedAgents(location)).toBe(DEFAULT_AGENTS.length - 1);
+    const config = await readJson(projectPath);
+    expect(config.agents['code-reviewer']).toEqual({
+      mode: 'primary',
+      description: '自定义',
+      system: '自定义',
+    });
+    expect(config.agents.custom).toEqual({ mode: 'primary', system: 'x' });
+    for (const template of DEFAULT_AGENTS.filter((agent) => agent.id !== 'code-reviewer')) {
+      expect(config.agents[template.id]).toEqual({
+        mode: 'primary',
+        description: template.description,
+        system: template.system,
+      });
+    }
+    expect(seedAgents(location)).toBe(0);
+  });
+
+  it('PUT 角色支持 previousID 改名、null 删字段，删除默认角色时清理 default_agent', async () => {
+    const { location } = await setup();
+    const projectPath = join(location, '.lane', 'lane.json');
+    await writeFile(
+      projectPath,
+      JSON.stringify({
+        default_agent: 'old',
+        agents: { old: { mode: 'primary', description: '旧', system: '旧' } },
+      })
+    );
+
+    writeAgent(location, 'new', { previousID: 'old', description: '新', system: '新', model: 'p/m' });
+    let config = await readJson(projectPath);
+    expect(config.agents.old).toBeUndefined();
+    expect(config.agents.new).toEqual({
+      mode: 'primary',
+      description: '新',
+      system: '新',
+      model: 'p/m',
+    });
+    expect(config.default_agent).toBe('old');
+
+    writeAgent(location, 'new', { description: null });
+    config = await readJson(projectPath);
+    expect(config.agents.new).toEqual({ mode: 'primary', system: '新', model: 'p/m' });
+
+    await writeFile(
+      projectPath,
+      JSON.stringify({
+        default_agent: 'other',
+        agents: { new: { mode: 'primary' }, other: { mode: 'primary' } },
+      })
+    );
+    deleteAgent(location, 'other');
+    config = await readJson(projectPath);
+    expect(config.agents.other).toBeUndefined();
+    expect(config.agents.new).toEqual({ mode: 'primary' });
+    expect(config.default_agent).toBeUndefined();
+  });
+
+  it('identity 幂等：文件存在不覆盖，instructions 不重复追加', async () => {
+    const { configPath } = await setup();
+    const identityPath = join(dirname(configPath), 'lane-identity.md');
+
+    expect(ensureIdentity(configPath)).toBe(identityPath);
+    expect(await readFile(identityPath, 'utf8')).toBe(LANE_IDENTITY);
+    expect((await readJson(configPath)).instructions).toEqual([identityPath]);
+
+    await writeFile(identityPath, '自定义身份');
+    expect(ensureIdentity(configPath)).toBe(identityPath);
+    expect(await readFile(identityPath, 'utf8')).toBe('自定义身份');
+    expect((await readJson(configPath)).instructions).toEqual([identityPath]);
+  });
+});
+
 describe('配置路由', () => {
   async function start() {
     const { base, configPath, location } = await setup();
@@ -228,6 +325,59 @@ describe('配置路由', () => {
       const body = await res.json();
       expect(body.code).toBe('invalid-request');
       expect(body.message).toBe('模型不存在');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('角色与身份路由：模板、seed、PUT/DELETE、identity', async () => {
+    const { server, baseUrl, token, location, configPath } = await start();
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const q = `?location=${encodeURIComponent(location)}`;
+    try {
+      const templates = await (await fetch(`${baseUrl}/v1/agents/templates`, { headers })).json();
+      expect(templates.data).toHaveLength(DEFAULT_AGENTS.length);
+      expect(templates.data[0]).toMatchObject({ id: 'code-reviewer', name: '代码审查员' });
+
+      const seeded = await (
+        await fetch(`${baseUrl}/v1/config/agents/seed${q}`, { method: 'POST', headers })
+      ).json();
+      expect(seeded.seeded).toBe(DEFAULT_AGENTS.length);
+
+      const put = await fetch(`${baseUrl}/v1/config/agents/custom${q}`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ description: 'D', system: 'S' }),
+      });
+      expect(put.status).toBe(200);
+      const project = await (
+        await fetch(`${baseUrl}/v1/config?layer=project${q}`, { headers })
+      ).json();
+      expect(project.config.agents.custom).toEqual({ mode: 'primary', description: 'D', system: 'S' });
+
+      const bad = await fetch(`${baseUrl}/v1/config/agents/custom${q}`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ description: 1 }),
+      });
+      expect(bad.status).toBe(400);
+
+      const del = await fetch(`${baseUrl}/v1/config/agents/custom${q}`, {
+        method: 'DELETE',
+        headers,
+      });
+      expect(del.status).toBe(200);
+      const after = await (
+        await fetch(`${baseUrl}/v1/config?layer=project${q}`, { headers })
+      ).json();
+      expect(after.config.agents.custom).toBeUndefined();
+
+      const identity = await fetch(`${baseUrl}/v1/config/identity`, {
+        method: 'POST',
+        headers,
+      });
+      expect(identity.status).toBe(200);
+      expect((await identity.json()).path).toBe(join(dirname(configPath), 'lane-identity.md'));
     } finally {
       server.close();
     }

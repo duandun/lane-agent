@@ -5,12 +5,28 @@ import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { createUIMessageStreamResponse, safeValidateUIMessages } from 'ai';
 import type { LaneErrorBody, LaneFormAnswer, LaneMessage, SessionInfo } from '@lane/lane-protocol';
-import { LaneFormAnswerSchema, ModelPatchSchema, ModelWriteSchema } from '@lane/lane-protocol';
+import {
+  AgentWriteSchema,
+  LaneFormAnswerSchema,
+  ModelPatchSchema,
+  ModelWriteSchema,
+} from '@lane/lane-protocol';
 import { generateTextFor, startChat, streamGenerateFor, type Summarizer } from './agent';
 import { listAgents } from './agents';
 import { requireToken } from './auth';
 import { loadLaneConfig } from './config';
-import { ConfigApiError, deleteModel, patchModel, readConfigLayers, writeModel } from './configApi';
+import {
+  ConfigApiError,
+  deleteAgent,
+  deleteModel,
+  ensureIdentity,
+  patchModel,
+  readConfigLayers,
+  seedAgents,
+  writeAgent,
+  writeModel,
+} from './configApi';
+import { DEFAULT_AGENTS } from './defaults';
 import {
   createSession,
   deleteSession,
@@ -188,6 +204,10 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     })
   );
 
+  app.get('/v1/agents/templates', (_req, res) => {
+    res.json({ data: DEFAULT_AGENTS });
+  });
+
   /** 配置写操作的业务错误按状态码回给客户端；其它异常交给全局错误中间件。 */
   const configResult = (res: Response, run: () => void): void => {
     try {
@@ -251,6 +271,41 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       );
     })
   );
+
+  app.put(
+    '/v1/config/agents/:id',
+    route(async (req, res) => {
+      const parsed = AgentWriteSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, 'invalid-request', '角色配置不合法');
+      const location = await locationOf(req.query.location);
+      configResult(res, () => writeAgent(location, String(req.params.id), parsed.data));
+    })
+  );
+
+  app.delete(
+    '/v1/config/agents/:id',
+    route(async (req, res) => {
+      const location = await locationOf(req.query.location);
+      configResult(res, () => deleteAgent(location, String(req.params.id)));
+    })
+  );
+
+  app.post(
+    '/v1/config/agents/seed',
+    route(async (req, res) => {
+      const location = await locationOf(req.query.location);
+      res.json({ seeded: seedAgents(location) });
+    })
+  );
+
+  app.post('/v1/config/identity', (_req, res) => {
+    try {
+      res.json({ path: ensureIdentity(opts.configPath) });
+    } catch (err) {
+      if (err instanceof ConfigApiError) return fail(res, err.status, err.code, err.message);
+      throw err;
+    }
+  });
 
   app.get(
     '/v1/skills',
