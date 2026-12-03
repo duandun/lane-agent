@@ -44,6 +44,8 @@ export type Block =
       text: string;
       skills?: SkillTag[];
       files?: string[];
+      /** 运行中注入的追问，和普通用户消息区分展示。 */
+      steered?: boolean;
       meta?: BlockMeta;
     }
   | { id: string; kind: 'text'; text: string; meta?: BlockMeta }

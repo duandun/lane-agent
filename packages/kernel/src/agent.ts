@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   APICallError,
   convertToModelMessages,
+  experimental_createSteering,
   generateText,
   isDynamicToolUIPart,
   isToolUIPart,
@@ -18,6 +19,7 @@ import type {
   InferUIMessageChunk,
   LanguageModel,
   ModelMessage,
+  Experimental_Steering,
   TextStreamPart,
   ToolSet,
   UIMessage,
@@ -208,6 +210,8 @@ export type RunChatInput = {
   askForm?: AskForm;
   onError?: (error: unknown) => void;
   abortSignal?: AbortSignal;
+  /** 运行中追问；在下个 step 边界注入。 */
+  steering?: Experimental_Steering;
 };
 
 function finishText(reason: unknown): string | undefined {
@@ -240,6 +244,7 @@ function withoutIncompleteTools(messages: LaneMessage[]): LaneMessage[] {
       (part) =>
         part.type === 'text' ||
         part.type === 'reasoning' ||
+        part.type === 'steering-message' ||
         isToolUIPart(part) ||
         isDynamicToolUIPart(part)
     );
@@ -322,6 +327,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   const result = await agent.stream({
     messages: history,
     abortSignal: input.abortSignal,
+    ...(input.steering ? { experimental_steering: input.steering } : {}),
     ...(input.modelInfo.reasoningEffort
       ? {
           providerOptions: {
@@ -423,6 +429,9 @@ export type Summarizer = (input: {
   signal?: AbortSignal;
 }) => Promise<string>;
 
+/** 运行中追问的持有者；overflow 重试会换新对象，服务端通过它拿到当前 generation 的 Steering。 */
+export type SteeringHolder = { current: Experimental_Steering };
+
 export type StartChatInput = {
   sessionID: string;
   config: LaneConfig;
@@ -441,6 +450,8 @@ export type StartChatInput = {
   abortSignal: AbortSignal;
   /** 压缩后把新历史写回存储。 */
   persistHistory: (messages: LaneMessage[]) => void;
+  /** 运行中追问；服务端持有，overflow 重试时会更新 current。 */
+  steering?: SteeringHolder;
 };
 
 export type ChatSetupFailure = {
@@ -462,6 +473,7 @@ const failure = (
 
 /** 解析角色/模型/技能、组装 instructions，并处理压缩与上游超长重试。 */
 export async function startChat(input: StartChatInput): Promise<StartChatResult> {
+  const steering = input.steering ?? { current: experimental_createSteering() };
   const agent = resolveAgent(input.config, input.agentID);
   if (input.agentID && !agent) {
     return failure(400, 'invalid-request', '角色不存在');
@@ -539,7 +551,8 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   let lastError: unknown;
   function startRun(
     messages: LaneMessage[],
-    compaction?: { reason: 'auto' | 'overflow'; before: number; after: number }
+    compaction: { reason: 'auto' | 'overflow'; before: number; after: number } | undefined,
+    runSteering: Experimental_Steering
   ): Promise<ChatRun> {
     return runChat({
       sessionID: input.sessionID,
@@ -563,34 +576,44 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
         lastError = error;
       },
       abortSignal: input.abortSignal,
+      steering: runSteering,
     });
   }
 
   let run: ChatRun;
   try {
-    run = await startRun(history, compactionInfo);
+    run = await startRun(history, compactionInfo, steering.current);
     const reader = run.stream.getReader();
     const buffered: unknown[] = [];
     let overflow = false;
+    // 本地 token 估算可能偏小，上游仍会拒绝超长上下文。先探测流的前缀：
+    // 模型还没输出内容就报 context overflow 时，压缩历史后重跑；否则原样放行。
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      // 正常路径要把已读的 chunk 拼回去，不能丢开头。
       buffered.push(value);
       const type = (value as { type?: string }).type;
+      // error chunk 里的文案已脱敏，真实原因在 onError 记录的 lastError 里。
       if (type === 'error' && isContextOverflow(lastError)) {
         overflow = true;
         break;
       }
+      // start / start-step 只是元数据；出现真实内容说明本轮正常，停止探测。
       if (type !== 'start' && type !== 'start-step') break;
     }
     if (overflow) {
+      // 已缓冲的 start 直接丢弃，压缩后重新跑一轮。
       await reader.cancel();
       const result = await compact(history, 'overflow');
       history = result.messages;
       compactionInfo = { reason: 'overflow', before: result.before, after: result.after };
       lastError = undefined;
-      run = await startRun(history, compactionInfo);
+      // Steering 对象只能用于一次 generation；重试必须换新的，服务端同步更新 holder。
+      steering.current = experimental_createSteering();
+      run = await startRun(history, compactionInfo, steering.current);
     } else {
+      // 把探测时读走的 chunk 接回前面，再继续转发剩余流，客户端仍能实时收到完整流。
       const prefixed = new ReadableStream({
         async start(controller) {
           for (const chunk of buffered) controller.enqueue(chunk);

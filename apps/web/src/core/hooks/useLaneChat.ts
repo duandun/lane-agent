@@ -1,4 +1,3 @@
-import { useMemo, useRef } from 'react';
 import { useChat, useCompletion } from '@ai-sdk/react';
 import {
   DefaultChatTransport,
@@ -84,18 +83,8 @@ export function useLaneCompletion({
 
 /** useChat 的薄封装：审批响应后自动补发本轮。 */
 export function useLaneChat({ baseUrl, token, sessionID, getRequest, onFinish }: LaneChatOptions) {
-  const request = useRef(getRequest);
-  request.current = getRequest;
-  const transport = useMemo(
-    () =>
-      createLaneChatTransport({
-        baseUrl,
-        token,
-        sessionID,
-        getRequest: () => request.current?.() ?? {},
-      }),
-    [baseUrl, token, sessionID]
-  );
+  // transport 每次渲染重建、useChat 发送时取最新实例，直接传当前 getRequest 即可。
+  const transport = createLaneChatTransport({ baseUrl, token, sessionID, getRequest });
   return useChat({
     transport,
     onFinish,

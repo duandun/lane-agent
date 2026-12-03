@@ -23,6 +23,9 @@ export {
   IdentityResponseSchema,
 } from './api/config';
 
+export type { SteerRequest } from './api/sessions';
+export { SteerRequestSchema } from './api/sessions';
+
 export type { FileEntry, FileListResponse, FileBytes } from './api/files';
 export { FileEntrySchema, FileListResponseSchema, FileBytesSchema } from './api/files';
 

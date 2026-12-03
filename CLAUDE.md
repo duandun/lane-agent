@@ -85,6 +85,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 
 - `useLaneSession` 是聊天状态的唯一来源：内部 `useLaneChat`（`useChat` + `DefaultChatTransport`）向 `POST /v1/chat` 发完整 UIMessage 历史，REST 负责打开/分页/表单。消费的是 AI SDK UI message stream，没有自研 SSE 信封，也没有旧的 `session.execution.*` 事件。
 - `/v1/chat` 不整段替换历史：先按 id `mergeMessages(clientHistory)`，`truncateAfter` 用于重新生成（删除目标消息之后的回答）；随后从 DB 读完整历史作为本轮输入。结束时把 `run.messages` 按 id 写回；压缩会用 `replaceMessages` 丢掉更早的历史。自动标题取 DB 里第一条 user 文本的前 30 字。
+- 运行中追问：`POST /v1/sessions/:id/steer` 把文本交给当前 run 的 `experimental_createSteering()`，在下一个 step 边界注入。追问以 `steering-message` part 出现在 assistant 消息里，随 `run.messages` 落库，下一轮由 `convertToModelMessages` 还原成 user 消息；渲染端运行中 `Sender` 不再 loading，送达失败时在本轮结束后按普通消息补发。
 - 运行完成/失败/中断由 `useChat` 的 status 与 assistant `metadata.output/error` 表达。单轮 step 上限由角色的 `steps` 配置决定，默认不限制；配置后达到上限会写 `metadata.stoppedByLimit` 并追加一条 system notice，用户输入「继续」可接着处理。
 - 权限：AI SDK `toolApproval`。`permissionMode` 三档：`read-only`（write/edit/bash 审批）、`workspace`（write/edit 免审批，bash 仍审批）、`full`（全部免审批）。审批结果是单次布尔；弹窗在允许/拒绝之外提供「切换完全权限」，同时批准本次并让后续调用不再询问；手机端不能审批。
 - 表单：`question` 工具的 `execute` 在服务端内存注册表里挂起，客户端用 `POST /v1/sessions/:id/forms/:formID/reply` 回答或取消；服务重启后未回答的表单丢失。
@@ -140,6 +141,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - 技能只读 `~/.agents/skills`；旧 `~/.config/opencode/skills` 的自定义技能不会自动迁移，项目级技能目录不再读取。
 - 旧 `opencode.db` / `opencode.json` 不导入也不读取；`lane.db` 从空库开始，供应商和角色要在 `lane.json` 重新填。
 - 审批默认单次允许/拒绝，权限弹窗可切到完全权限；手机端不能审批 write/bash。挂起审批和表单只存在内存，服务重启后丢失。
+- 运行中追问只在 step 边界生效：模型单步输出、工具执行和审批等待期间不会立即打断，等该 step 结束后的下一步才注入；本轮提前结束时未送达的追问由渲染端补发为普通消息。
 - 附件 UI 在 M3 未接线（`AttachmentButton` / `useAttachments` 仍在，但 `Chat` 没有渲染）。
 - 没有 git 根归并：同一仓库的父子目录会显示为两个工作区；工作区重命名只存本地 localStorage，不跨设备同步。
 - 浏览器版必须手动启动内核并填 token；`packages/kernel/src/main.ts` 的 CORS 写死 `http://localhost:5173` / `http://127.0.0.1:5173`，部署到公网域名需要改 CORS 或用同源反向代理。

@@ -30,7 +30,15 @@ import laneIconMark from '@assets/lane-agent-mark.svg';
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
 
 type ViewItem =
-  | { key: string; role: 'user'; text: string; skills?: SkillTag[]; files?: string[]; at?: number }
+  | {
+      key: string;
+      role: 'user';
+      text: string;
+      skills?: SkillTag[];
+      files?: string[];
+      steered?: boolean;
+      at?: number;
+    }
   | { key: string; role: 'ai'; text: string; at?: number }
   | { key: string; role: 'activity'; blocks: ActivityBlock[] }
   | { key: string; role: 'change'; block: ToolBlock }
@@ -160,6 +168,7 @@ function toViewItems(blocks: Block[]): ViewItem[] {
         text: block.text,
         skills: block.skills,
         files: block.files,
+        steered: block.steered,
         at: block.meta?.at,
       });
       continue;
@@ -286,6 +295,13 @@ export default function Messages({
                 ))}
               </div>
               {item.text && <span>{item.text}</span>}
+            </div>
+          ) : item.steered ? (
+            <div className="flex flex-col items-end gap-1">
+              <span className="inline-flex items-center rounded-full border border-(--accent)/25 bg-(--accent)/10 px-2 py-0.5 text-[11px] leading-none text-(--accent)">
+                追问
+              </span>
+              <span>{item.text}</span>
             </div>
           ) : (
             item.text

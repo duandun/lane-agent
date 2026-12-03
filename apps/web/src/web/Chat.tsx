@@ -104,6 +104,8 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     error,
     clearError,
     send,
+    steer,
+    pendingSteerTexts,
     selectSession,
     newSession,
     renameSession,
@@ -180,17 +182,25 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const canSaveSkill = useMemo(() => hasTurnOperation(blocks), [blocks]);
   const senderRef = useRef<ComponentRef<typeof Sender>>(null);
   async function submit(text: string) {
-    if (text.trim()) {
-      historyRef.current = [text, ...historyRef.current.filter((item) => item !== text)].slice(
-        0,
-        10
-      );
-    }
+    const value = text.trim();
+    if (!value) return;
+    historyRef.current = [value, ...historyRef.current.filter((item) => item !== value)].slice(
+      0,
+      10
+    );
     setHistoryIndex(-1);
+    if (busy) {
+      // 运行中不新开一轮，把追问注入当前 agent 循环。
+      if (await steer(value)) {
+        setDraft('');
+        setSelectedSkill(null);
+      }
+      return;
+    }
     const skillTags = selectedSkill ? [{ id: selectedSkill.id, name: selectedSkill.name }] : [];
     setDraft('');
     setSelectedSkill(null);
-    await send(text, skillTags);
+    await send(value, skillTags);
   }
 
   // 光标在开头（或正在翻历史）时，上下箭头浏览已发送内容，避免干扰正常的光标移动。
@@ -516,6 +526,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
             />
           ) : (
             <div className={busy ? 'sender-glow' : undefined}>
+              {pendingSteerTexts.length > 0 && (
+                <Typography.Text type="secondary" className="mb-1.5 block text-xs!">
+                  已排队 {pendingSteerTexts.length} 条追问，将在本轮下一步生效
+                </Typography.Text>
+              )}
               <Sender
                 ref={senderRef}
                 className={busy ? 'thinking' : undefined}
@@ -523,11 +538,22 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 onChange={setDraft}
                 onKeyDown={handleHistoryKey}
                 onSubmit={(text) => void submit(text)}
-                loading={busy}
-                onCancel={() => void stop()}
+                loading={busy && !draft.trim()}
+                onCancel={() => {
+                  void stop().then((leftover) => {
+                    if (!leftover.length) return;
+                    setDraft((current) =>
+                      current ? `${current}\n\n${leftover.join('\n\n')}` : leftover.join('\n\n')
+                    );
+                  });
+                }}
                 disabled={!sessionID}
                 placeholder={
-                  sessionID ? '描述你要 Lane 做的事，Enter 发送，Shift+Enter 换行' : '正在创建会话…'
+                  sessionID
+                    ? busy
+                      ? '输入追问，Enter 注入当前轮，Shift+Enter 换行'
+                      : '描述你要 Lane 做的事，Enter 发送，Shift+Enter 换行'
+                    : '正在创建会话…'
                 }
                 autoSize={{ minRows: 2, maxRows: 2 }}
                 skill={
