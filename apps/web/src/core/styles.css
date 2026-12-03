@@ -466,13 +466,25 @@ code {
   100% {
     color: var(--muted);
   }
-  50% {
+  15% {
     color: var(--accent);
+  }
+  32% {
+    color: #fb923c;
+  }
+  49% {
+    color: #f5c542;
+  }
+  66% {
+    color: var(--ok);
+  }
+  83% {
+    color: #38bdf8;
   }
 }
 
 .thinking-text {
-  animation: thinking-color 6s ease-in-out infinite;
+  animation: thinking-color 10s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
