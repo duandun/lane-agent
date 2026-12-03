@@ -1023,6 +1023,80 @@ describe('文件、生成与 CORS', () => {
     expect(big.status).toBe(400);
   });
 
+  it('files/list 列目录、目录优先排序，越界 400', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
+    await mkdir(join(root, 'sandbox', 'zdir'), { recursive: true });
+    await mkdir(join(root, 'sandbox', 'adir'));
+    await writeFile(join(root, 'sandbox', 'b.txt'), 'b');
+    await writeFile(join(root, 'sandbox', 'a.txt'), 'a');
+
+    const res = await fetch(
+      `${baseUrl}/v1/files/list?location=${encodeURIComponent(root)}&dir=sandbox`,
+      { headers: auth(token) }
+    );
+    expect(res.status).toBe(200);
+    const { entries } = await res.json();
+    expect(entries).toEqual([
+      { name: 'adir', path: 'sandbox/adir', dir: true },
+      { name: 'zdir', path: 'sandbox/zdir', dir: true },
+      { name: 'a.txt', path: 'sandbox/a.txt', dir: false },
+      { name: 'b.txt', path: 'sandbox/b.txt', dir: false },
+    ]);
+
+    for (const bad of ['../', '/etc']) {
+      const escaped = await fetch(
+        `${baseUrl}/v1/files/list?location=${encodeURIComponent(root)}&dir=${encodeURIComponent(bad)}`,
+        { headers: auth(token) }
+      );
+      expect(escaped.status).toBe(400);
+      expect(await escaped.json()).toMatchObject({ code: 'invalid-request' });
+    }
+  });
+
+  it('files/bytes 写入二进制并可读回，base64 解码正确', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
+    const bytes = Buffer.from([0, 1, 2, 127, 128, 255, 254, 10, 13]);
+    const res = await fetch(
+      `${baseUrl}/v1/files/bytes?location=${encodeURIComponent(root)}&path=${encodeURIComponent('nested/deep/bin.dat')}`,
+      {
+        method: 'POST',
+        headers: jsonHeaders(token),
+        body: JSON.stringify({ data: bytes.toString('base64') }),
+      }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    await expect(readFile(join(root, 'nested/deep/bin.dat'))).resolves.toEqual(bytes);
+  });
+
+  it('files/bytes 拒绝 ../ 与超过 10MB 的请求', async () => {
+    const { baseUrl, token, root } = await start(mockModel([[jsonReply('好')]]));
+    for (const bad of ['../x.bin', '/etc/x.bin']) {
+      const res = await fetch(
+        `${baseUrl}/v1/files/bytes?location=${encodeURIComponent(root)}&path=${encodeURIComponent(bad)}`,
+        {
+          method: 'POST',
+          headers: jsonHeaders(token),
+          body: JSON.stringify({ data: Buffer.from('x').toString('base64') }),
+        }
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: 'invalid-request' });
+    }
+
+    const oversize = Buffer.alloc(10 * 1024 * 1024 + 1).toString('base64');
+    const tooBig = await fetch(
+      `${baseUrl}/v1/files/bytes?location=${encodeURIComponent(root)}&path=big.bin`,
+      {
+        method: 'POST',
+        headers: jsonHeaders(token),
+        body: JSON.stringify({ data: oversize }),
+      }
+    );
+    expect(tooBig.status).toBe(400);
+    expect(await tooBig.json()).toMatchObject({ code: 'invalid-request' });
+  });
+
   it('/v1/generate 选模型并返回 text，非法参数 400', async () => {
     const model = new MockLanguageModelV4({
       provider: 'test',

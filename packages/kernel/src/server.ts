@@ -1,12 +1,19 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { createUIMessageStreamResponse, safeValidateUIMessages } from 'ai';
-import type { LaneErrorBody, LaneFormAnswer, LaneMessage, SessionInfo } from '@lane/lane-protocol';
+import type {
+  FileEntry,
+  LaneErrorBody,
+  LaneFormAnswer,
+  LaneMessage,
+  SessionInfo,
+} from '@lane/lane-protocol';
 import {
   AgentWriteSchema,
+  FileBytesSchema,
   LaneFormAnswerSchema,
   ModelPatchSchema,
   ModelWriteSchema,
@@ -349,6 +356,54 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         return fail(res, 400, 'invalid-request', '文件超过 1MB');
       }
       res.json({ content });
+    })
+  );
+
+  app.get(
+    '/v1/files/list',
+    route(async (req, res) => {
+      const location = await locationOf(req.query.location);
+      const dir = typeof req.query.dir === 'string' && req.query.dir ? req.query.dir : '.';
+      let target: string;
+      try {
+        target = await resolveWithin(location, dir);
+      } catch {
+        return fail(res, 400, 'invalid-request', '路径越界');
+      }
+      const dirents = await readdir(target, { withFileTypes: true });
+      const entries: FileEntry[] = dirents
+        .map((entry) => ({
+          name: entry.name,
+          path: relative(location, join(target, entry.name)).split(sep).join('/'),
+          dir: entry.isDirectory(),
+        }))
+        .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+      res.json({ entries });
+    })
+  );
+
+  app.post(
+    '/v1/files/bytes',
+    route(async (req, res) => {
+      const location = await locationOf(req.query.location);
+      const path = typeof req.query.path === 'string' ? req.query.path : '';
+      const parsed = FileBytesSchema.safeParse(req.body);
+      if (!path || !parsed.success) {
+        return fail(res, 400, 'invalid-request', '缺少 path 或 data');
+      }
+      const body = Buffer.from(parsed.data.data, 'base64');
+      if (body.byteLength > 10 * 1024 * 1024) {
+        return fail(res, 400, 'invalid-request', '文件超过 10MB');
+      }
+      let target: string;
+      try {
+        target = await resolveWithin(location, path);
+      } catch {
+        return fail(res, 400, 'invalid-request', '路径越界');
+      }
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, body);
+      res.json({ ok: true });
     })
   );
 
