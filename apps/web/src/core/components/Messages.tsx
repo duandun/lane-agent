@@ -20,6 +20,7 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import Markdown from './Markdown';
+import ThinkingText from './ThinkingText';
 import Activity, { type ActivityBlock } from './Activity';
 import FileChange from './FileChange';
 import type { Block, SkillTag } from '../lib/blocks';
@@ -113,6 +114,7 @@ const ROLES = {
     ),
   },
   system: { placement: 'start' as const, variant: 'outlined' as const },
+  thinking: { placement: 'start' as const, variant: 'borderless' as const },
 };
 
 const SUGGESTIONS: PromptsItemType[] = [
@@ -239,6 +241,8 @@ export default function Messages({
     const views = toViewItems(blocks);
     const lastView = views[views.length - 1];
     const activityRunning = busy && lastView?.role === 'activity';
+    // 已经在这条回答里输出正文时，不再显示思考提示。
+    const textStreaming = busy && lastView?.role === 'ai' && lastView.key === lastTextID;
     const lastAIIndex = views.reduce(
       (last, view, index) => (view.role === 'ai' ? index : last),
       -1
@@ -358,7 +362,9 @@ export default function Messages({
         role: 'ai',
         className: 'group',
         styles: { footer: { marginBlockStart: 2 } },
-        content: <Markdown text={item.text} streaming={busy && item.key === lastTextID} />,
+        content: (
+          <Markdown text={item.text} streaming={busy && item.key === lastTextID} directory={directory} />
+        ),
         footer: (
           <div className="pointer-events-none flex items-center gap-2 opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
             <Actions items={actions} />
@@ -385,8 +391,8 @@ export default function Messages({
       });
     }
 
-    if (busy) {
-      items.push({ key: 'working', role: 'ai', content: '', loading: true });
+    if (busy && !textStreaming) {
+      items.push({ key: 'working', role: 'thinking', content: <ThinkingText /> });
     }
 
     return items;

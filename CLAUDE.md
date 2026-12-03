@@ -85,6 +85,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 
 - `useLaneSession` 是聊天状态的唯一来源：内部 `useLaneChat`（`useChat` + `DefaultChatTransport`）向 `POST /v1/chat` 发完整 UIMessage 历史，REST 负责打开/分页/表单。消费的是 AI SDK UI message stream，没有自研 SSE 信封，也没有旧的 `session.execution.*` 事件。
 - `/v1/chat` 不整段替换历史：先按 id `mergeMessages(clientHistory)`，`truncateAfter` 用于重新生成（删除目标消息之后的回答）；随后从 DB 读完整历史作为本轮输入。结束时把 `run.messages` 按 id 写回；压缩会用 `replaceMessages` 丢掉更早的历史。自动标题取 DB 里第一条 user 文本的前 30 字。
+- 开发模式下（Electron 带 `--dev`，或手动内核 `NODE_ENV !== 'production'`）模型调用失败会把上游原始错误（含响应体，截断 2KB）写进 UI stream，直接显示在聊天页的错误 Alert；生产环境仍返回「模型调用失败」的脱敏文案。
 - 运行中追问：`POST /v1/sessions/:id/steer` 把文本交给当前 run 的 `experimental_createSteering()`，在下一个 step 边界注入。追问以 `steering-message` part 出现在 assistant 消息里，随 `run.messages` 落库，下一轮由 `convertToModelMessages` 还原成 user 消息；渲染端运行中 `Sender` 不再 loading，送达失败时在本轮结束后按普通消息补发。
 - 运行完成/失败/中断由 `useChat` 的 status 与 assistant `metadata.output/error` 表达。单轮 step 上限由角色的 `steps` 配置决定，默认不限制；配置后达到上限会写 `metadata.stoppedByLimit` 并追加一条 system notice，用户输入「继续」可接着处理。
 - 权限：AI SDK `toolApproval`。`permissionMode` 三档：`read-only`（write/edit/bash 审批）、`workspace`（write/edit 免审批，bash 仍审批）、`full`（全部免审批）。审批结果是单次布尔；弹窗在允许/拒绝之外提供「切换完全权限」，同时批准本次并让后续调用不再询问；手机端不能审批。

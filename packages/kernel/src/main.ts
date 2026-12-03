@@ -13,6 +13,7 @@ async function main(): Promise<void> {
     configPath: CONFIG_PATH,
     cors: ['http://localhost:5173', 'http://127.0.0.1:5173'],
     defaultLocation: process.cwd(),
+    dev: process.env.NODE_ENV !== 'production',
   });
   console.log(host.url);
   console.log(`token: ${host.token}`);

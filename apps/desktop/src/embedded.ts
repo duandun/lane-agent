@@ -69,6 +69,7 @@ export async function startEmbeddedService(
         dataDir,
         cors,
         defaultLocation: process.cwd(),
+        dev,
       });
     });
   })().then((value) => {
