@@ -8,7 +8,7 @@ const resolve = (dir: string) => path.resolve(import.meta.dirname, dir);
 
 export default defineConfig({
   root: 'src/web',
-  plugins: [react(), tailwindcss()],
+  plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), tailwindcss()],
   server: {
     port: 5173,
     strictPort: true,

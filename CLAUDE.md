@@ -45,12 +45,14 @@ bun run bundle:runtime   # 复制 agent-desktop 到 apps/desktop/.npm-bundle/
 bun run test             # vitest run（注意不是 bun test）
 bun run format           # Prettier（apps/mobile、apps/server、apps/welcome 在 .prettierignore 里）
 bun run format:check
+bun run lint             # 根目录 ESLint（apps/web、apps/desktop、packages/*）
+bun run lint:fix
 
 # 手动启动内核（浏览器版）
 bun run build:main && node dist/kernel.mjs   # 打印 URL 和 token
 ```
 
-单元测试用根目录 vitest（`vitest.config.ts` 配了 `@core/*`、`@lane/kernel`、`@lane/lane-protocol` 别名），用例在 `apps/web/test/`、`packages/kernel/test/`、`packages/lane-protocol/test/`。`apps/desktop` 里需要 Electron 的集成检查在 `apps/desktop` 目录跑 `bun run check:embedded`、`bun run check:phone-lan`。没有 lint 脚本。类型检查：
+单元测试用根目录 vitest（`vitest.config.ts` 配了 `@core/*`、`@lane/kernel`、`@lane/lane-protocol` 别名），用例在 `apps/web/test/`、`packages/kernel/test/`、`packages/lane-protocol/test/`。`apps/desktop` 里需要 Electron 的集成检查在 `apps/desktop` 目录跑 `bun run check:embedded`、`bun run check:phone-lan`。lint 用根目录 `eslint.config.js`（`typescript-eslint` + web 端的 react-hooks / react-compiler），`apps/welcome` 用自己的配置，`apps/mobile`、`apps/server` 暂不纳入。类型检查：
 
 ```bash
 npx tsc -p apps/web/tsconfig.json
@@ -145,4 +147,4 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - `node:sqlite` 需要较新的 Node（22.5+，部分 22.x 仍需 `--experimental-sqlite`）；Electron 自带运行时已满足。
 - 部署脚本：`apps/mobile/upload.sh` 上传源码 + `dist` 到 `/opt/lane-serve/web`；`apps/server/upload.sh` 上传源码到 `/opt/lane-serve/server`，服务器上仍用 `npm ci` + `pm2 restart lane-serve-api`。
 - Vercel 部署两个独立项目：Root Directory 分别设 `apps/welcome`（TanStack Start，Nitro）和 `apps/web`（Vite 静态站，`apps/web/vercel.json` 固定框架和 `dist` 输出）；两边构建命令都是 `bun run build`，Vercel 会在仓库根安装 workspace 依赖。
-- 没有 lint 脚本（只有 `apps/welcome` 配了 ESLint）；`bun run test` 不是 `bun test`。
+- 根目录 ESLint 覆盖 `apps/web`、`apps/desktop`、`packages/*`；`apps/mobile`、`apps/server` 未纳入，`apps/welcome` 用自己的配置。`bun run test` 不是 `bun test`。

@@ -5,7 +5,6 @@ import { formatClock, formatDuration } from '../lib/trajectory';
 
 const WIDTH = 18;
 const HEIGHT = 14;
-const GAP = 4;
 
 const KIND_LABEL: Record<TrajectoryRecord['kind'], string> = {
   user: '用户',

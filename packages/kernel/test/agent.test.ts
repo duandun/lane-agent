@@ -6,7 +6,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import type { LanguageModel } from 'ai';
 import type { LaneMessage } from '@lane/lane-protocol';
 import { makeFileTools, type KernelTool } from '../src/tools';
-import { buildAgentTools, runChat, SYSTEM } from '../src/agent';
+import { buildAgentTools, runChat } from '../src/agent';
 
 describe('makeFileTools', () => {
   it('read/write/edit/grep/glob 拒绝越界路径与绝对路径', async () => {
@@ -158,6 +158,7 @@ describe('runChat 普通文本回复', () => {
       instructions: [],
     });
     for await (const _chunk of run.stream) {
+      // 排空流式输出
     }
     const messages = await run.messages;
     const assistant = messages!.find((m) => m.role === 'assistant')!;
@@ -215,6 +216,7 @@ describe('runChat system 提示', () => {
       instructions: [],
     });
     for await (const _chunk of run.stream) {
+      // 排空流式输出
     }
     await expect(run.messages).resolves.toBeDefined();
   });
@@ -280,6 +282,7 @@ describe('runChat 中断恢复', () => {
       instructions: [],
     });
     for await (const _chunk of run.stream) {
+      // 排空流式输出
     }
     expect(prompt).not.toContain('orphan-call');
     expect(prompt).toContain('先看看');
@@ -333,6 +336,7 @@ describe('runChat 轮次上限', () => {
       maxSteps: 3,
     });
     for await (const _chunk of run.stream) {
+      // 排空流式输出
     }
     const messages = await run.messages;
     const assistant = messages!.find((m) => m.role === 'assistant')!;
@@ -400,6 +404,7 @@ describe('runChat 轮次上限', () => {
       instructions: [],
     });
     for await (const _chunk of run.stream) {
+      // 排空流式输出
     }
     const messages = await run.messages;
     const assistant = messages!.find((m) => m.role === 'assistant')!;

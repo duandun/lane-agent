@@ -30,10 +30,19 @@
     "upload:server": "cd apps/server && ./upload.sh",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "clean": "node -e \"const fs=require('node:fs'),g=(d,n)=>fs.readdirSync(d).map(x=>d+'/'+x+'/'+n),names=['node_modules','dist','dist-electron','.output','release','.npm-bundle'];for(const n of names)for(const p of [n,...g('apps',n),...g('packages',n)])fs.rmSync(p,{recursive:true,force:true})\""
   },
   "devDependencies": {
+    "@eslint/js": "^9",
+    "eslint": "^9",
+    "eslint-plugin-react-compiler": "^19.1.0-rc.2",
+    "eslint-plugin-react-hooks": "^6",
+    "globals": "^17.15.0",
     "prettier": "^3.10.1",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"
   }
 }

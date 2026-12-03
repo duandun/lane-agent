@@ -18,7 +18,14 @@ const codeTheme = {
 const STREAMING = { hasNextChunk: true, incremental: true } as const;
 const DONE = false;
 
-function Code({ children, lang, block, domNode, streamStatus, ...rest }: MarkdownComponentProps) {
+function Code({
+  children,
+  lang,
+  block,
+  domNode: _domNode,
+  streamStatus: _streamStatus,
+  ...rest
+}: MarkdownComponentProps) {
   if (!block) {
     return <code {...rest}>{children}</code>;
   }
