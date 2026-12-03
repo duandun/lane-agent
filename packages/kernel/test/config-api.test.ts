@@ -203,7 +203,12 @@ describe('角色写入', () => {
       })
     );
 
-    writeAgent(location, 'new', { previousID: 'old', description: '新', system: '新', model: 'p/m' });
+    writeAgent(location, 'new', {
+      previousID: 'old',
+      description: '新',
+      system: '新',
+      model: 'p/m',
+    });
     let config = await readJson(projectPath);
     expect(config.agents.old).toBeUndefined();
     expect(config.agents.new).toEqual({
@@ -353,7 +358,11 @@ describe('配置路由', () => {
       const project = await (
         await fetch(`${baseUrl}/v1/config?layer=project${q}`, { headers })
       ).json();
-      expect(project.config.agents.custom).toEqual({ mode: 'primary', description: 'D', system: 'S' });
+      expect(project.config.agents.custom).toEqual({
+        mode: 'primary',
+        description: 'D',
+        system: 'S',
+      });
 
       const bad = await fetch(`${baseUrl}/v1/config/agents/custom${q}`, {
         method: 'PUT',
