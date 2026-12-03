@@ -31,6 +31,8 @@ type AppState = {
   themeMode: ThemeMode;
   /** 左下角的智能伙伴形象。 */
   companion: CompanionKind;
+  /** 智能伙伴是否显示；关闭后保留一个小按钮随时打开。 */
+  companionVisible: boolean;
   /** 选中的模型偏好；不在当前目录模型列表里时会被清掉。 */
   model: SavedModel | null;
   /** 本轮权限模式：只读审批 / 工作区内修改 / 完全权限。 */
@@ -54,6 +56,7 @@ type AppActions = {
   disconnect: () => void;
   setThemeMode: (mode: ThemeMode) => void;
   setCompanion: (kind: CompanionKind) => void;
+  setCompanionVisible: (visible: boolean) => void;
   setModel: (model: SavedModel | null) => void;
   setPermissionMode: (mode: PermissionMode) => void;
   saveCustomModel: (model: CustomModel, previous?: CustomModel) => void;
@@ -74,6 +77,7 @@ export const useAppStore = create<AppState & AppActions>()(
       directory: '',
       themeMode: 'auto',
       companion: 'eagle',
+      companionVisible: true,
       model: null,
       permissionMode: 'read-only',
       customModels: [],
@@ -86,6 +90,7 @@ export const useAppStore = create<AppState & AppActions>()(
       disconnect: () => set({ conn: null }),
       setThemeMode: (themeMode) => set({ themeMode }),
       setCompanion: (companion) => set({ companion }),
+      setCompanionVisible: (companionVisible) => set({ companionVisible }),
       setModel: (model) => set({ model }),
       setPermissionMode: (permissionMode) => set({ permissionMode }),
       // 一个 Provider 下可以有任意多个模型；编辑时把旧条目一并替换掉。
@@ -146,6 +151,7 @@ export const useAppStore = create<AppState & AppActions>()(
         directory,
         themeMode,
         companion,
+        companionVisible,
         model,
         permissionMode,
         customModels,
@@ -159,6 +165,7 @@ export const useAppStore = create<AppState & AppActions>()(
         directory,
         themeMode,
         companion,
+        companionVisible,
         model,
         permissionMode,
         customModels,
