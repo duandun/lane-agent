@@ -87,14 +87,18 @@ function upsertModel(
   const provider = isObject(providers[providerID]) ? providers[providerID] : {};
   const models = isObject(provider.models) ? { ...provider.models } : {};
 
+  // 改名时以旧条目为合并底，未显式覆盖的模型字段随新 id 保留。
+  let renamedFrom: JsonObject | undefined;
   if ('previousModelID' in input && input.previousModelID && input.previousModelID !== modelID) {
+    const previous = models[input.previousModelID];
+    if (isObject(previous)) renamedFrom = previous;
     delete models[input.previousModelID];
   }
   if (requireExisting && !isObject(models[modelID])) {
     throw new ConfigApiError(400, 'invalid-request', '模型不存在');
   }
 
-  const existing = isObject(models[modelID]) ? models[modelID] : {};
+  const existing = isObject(models[modelID]) ? models[modelID] : (renamedFrom ?? {});
   models[modelID] = mergeWrite(existing, input.model ?? {});
   providers[providerID] = { ...mergeWrite(provider, input.provider ?? {}), models };
   config.providers = providers;
