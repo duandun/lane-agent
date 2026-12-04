@@ -1,0 +1,507 @@
+import { z } from 'zod';
+
+/** 宿主支持的插件 API 主版本；manifest 必须与它一致。 */
+export const PLUGIN_API_VERSION = '1';
+
+/** 插件可以声明的能力权限；目前只做校验和展示，尚未在调用时强制。 */
+export const PermissionSchema = z.enum([
+  'fs.read',
+  'fs.write',
+  'shell',
+  'net',
+  'credentials',
+  'payment',
+]);
+export type Permission = z.infer<typeof PermissionSchema>;
+
+/** 插件类型，决定它能注册哪种能力。 */
+export const PluginKindSchema = z.enum([
+  'tool',
+  'model',
+  'view',
+  'policy',
+  'skill-source',
+  'storage',
+  'domain',
+]);
+export type PluginKind = z.infer<typeof PluginKindSchema>;
+
+const ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+const RANGE_PATTERN = /^(\*|(\^|~|=)?\d+\.\d+\.\d+)$/;
+
+/** 插件 manifest 的运行时校验；类型由 schema 推导。 */
+export const PluginManifestSchema = z.object({
+  /** 全局唯一 id，只允许小写字母、数字、点、下划线、短横线。 */
+  id: z.string().regex(ID_PATTERN, '插件 id 不合法'),
+  /** 插件自身版本，x.y.z，用于依赖范围判断。 */
+  version: z.string().regex(VERSION_PATTERN, '插件版本不是 x.y.z'),
+  /** 宿主插件 API 主版本；不匹配时拒绝加载。 */
+  apiVersion: z.string(),
+  /** 插件类型。 */
+  kind: PluginKindSchema,
+  /** 插件声明的能力权限。 */
+  permissions: z.array(PermissionSchema).optional(),
+  /** 插件配置的 zod schema；加载时用它校验 config。 */
+  configSchema: z
+    .custom<z.ZodType>(
+      (value) => typeof (value as { safeParse?: unknown } | null)?.safeParse === 'function',
+      'configSchema 必须是 zod schema'
+    )
+    .optional(),
+  /** 依赖的插件 id 和 semver 范围（支持 * / 精确 / ^ / ~）。 */
+  dependencies: z.record(z.string(), z.string()).optional(),
+});
+export type PluginManifest = z.infer<typeof PluginManifestSchema>;
+
+/** 插件日志出口；宿主默认用 console。 */
+export type Logger = {
+  debug(...args: unknown[]): void;
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+};
+
+/** 撤销一次注册（工具、事件监听等）的函数；可重复调用。 */
+export type Disposer = () => void;
+
+/** 工具执行上下文；与内核 KernelTool 的形状一致。 */
+export type ToolContext = {
+  /** 当前工具调用 id；question 等工具需要。 */
+  toolCallId?: string;
+  /** 调用方取消信号；长任务应透传。 */
+  abortSignal?: AbortSignal;
+};
+
+/** 工具统一形状：schema 供模型生成参数，execute 接收已解析的参数。 */
+export type PluginTool = {
+  /** 工具名，会被模型看到；同一宿主内全局唯一。 */
+  name: string;
+  /** 给模型看的工具说明。 */
+  description: string;
+  /** 输入参数的 zod schema，宿主/内核负责校验。 */
+  schema: z.ZodType;
+  /** 是否需要在执行前进入用户审批。 */
+  requiresPermission: boolean;
+  /** 执行工具；抛错会变成一次失败的 tool result。 */
+  execute(input: unknown, ctx?: ToolContext): Promise<unknown>;
+};
+
+/** 每次解析工具时的运行上下文；工具工厂按 root/session 创建实际工具。 */
+export type ToolRuntimeContext = {
+  /** 当前工作区根目录。 */
+  root: string;
+  /** 当前会话 id；按会话变化的工具会用到。 */
+  sessionID?: string;
+};
+
+/** 一次工具注册：宿主按运行时上下文调用 create 得到实际工具。 */
+export type ToolRegistration = {
+  /** 注册名，必须与 create 返回的工具 name 一致。 */
+  name: string;
+  create(context: ToolRuntimeContext): PluginTool;
+};
+
+/** 一种能力的注册表；register 返回撤销函数。 */
+type Registry<T> = {
+  register(item: T): Disposer;
+  list(): T[];
+};
+
+/** 插件在 setup 期间拿到的宿主上下文。 */
+export type PluginContext = {
+  /** 工具注册表；工具名在同一宿主内唯一。 */
+  tools: Registry<ToolRegistration>;
+  /** 模型适配器注册表；后续 ticket 使用。 */
+  models: Registry<unknown>;
+  /** 视图描述符/渲染器注册表；后续 ticket 使用。 */
+  views: Registry<unknown>;
+  /** 权限策略注册表；后续 ticket 使用。 */
+  policy: Registry<unknown>;
+  /** 技能来源注册表；后续 ticket 使用。 */
+  skills: Registry<unknown>;
+  /** 存储提供者注册表；后续 ticket 使用。 */
+  storage: Registry<unknown>;
+  /** 宿主事件总线；监听会随插件卸载撤销。 */
+  events: {
+    on(name: string, handler: (...args: unknown[]) => void): Disposer;
+  };
+  /** 按 manifest.configSchema 校验后的配置。 */
+  config: unknown;
+  /** 插件日志出口。 */
+  logger: Logger;
+  /** manifest 声明的权限副本。 */
+  permissions: readonly Permission[];
+};
+
+/** 一个可加载的 Lane 插件。 */
+export type LanePlugin = {
+  /** 插件元数据和能力声明。 */
+  manifest: PluginManifest;
+  /** 注册能力；当前只支持同步 setup，返回 Promise 会被拒绝并回滚。 */
+  setup(ctx: PluginContext, config: unknown): void | Promise<void>;
+  /** 卸载时清理插件自身资源；宿主的注册会先撤销。 */
+  dispose?(): void;
+};
+
+/** load 的结果；失败时 error 带可读原因。 */
+export type PluginLoadResult = { ok: true } | { ok: false; error: Error };
+
+/** 插件在宿主里的状态。 */
+export type PluginStatus = 'loaded' | 'failed';
+
+/** 诊断快照里的单个插件。 */
+export type PluginSnapshotEntry = {
+  id: string;
+  version: string;
+  kind: PluginKind;
+  status: PluginStatus;
+  /** 加载失败原因；loaded 时没有。 */
+  error?: string;
+  /** 能力分组 → 已注册项名称。 */
+  registrations: Record<string, string[]>;
+};
+
+/** /v1/plugins 返回的诊断快照。 */
+export type PluginSnapshot = {
+  /** 宿主实现的插件 API 版本。 */
+  apiVersion: string;
+  plugins: PluginSnapshotEntry[];
+};
+
+/** 插件宿主；按 id 加载/卸载，支持诊断和按请求解析工具。 */
+export type PluginHost = {
+  /** 加载插件并校验 manifest/config/依赖；失败不会影响其他插件。 */
+  load(plugin: LanePlugin, config?: unknown): PluginLoadResult;
+  /** 卸载插件并撤销它的全部注册；id 不存在时返回 false。 */
+  unload(id: string): boolean;
+  /** 只读诊断快照。 */
+  snapshot(): PluginSnapshot;
+  /** 按 root/session 解析所有已加载插件的工具。 */
+  resolveTools(context: ToolRuntimeContext): Record<string, PluginTool>;
+  /** 触发宿主事件；监听异常会被隔离。 */
+  emit(name: string, ...args: unknown[]): void;
+};
+
+const defaultLogger: Logger = console;
+
+type Entry = {
+  plugin: LanePlugin;
+  status: PluginStatus;
+  error?: Error;
+  tools: ToolRegistration[];
+  models: unknown[];
+  views: unknown[];
+  policies: unknown[];
+  skills: unknown[];
+  storages: unknown[];
+  disposers: Disposer[];
+  /** setup 是否真正执行过；校验失败的条目不应调用 dispose。 */
+  setupAttempted: boolean;
+  disposed: boolean;
+};
+
+type Handler = (...args: unknown[]) => void;
+
+function failure(message: string): PluginLoadResult {
+  return { ok: false, error: new Error(message) };
+}
+
+function parseVersion(version: string): [number, number, number] | undefined {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (!match) return undefined;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareVersion(a: [number, number, number], b: [number, number, number]): number {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+/** 最小 semver 范围：精确版本、^、~、*；不引入额外依赖。 */
+function satisfies(version: string, range: string): boolean {
+  if (range === '*' || range === '') return true;
+  const actual = parseVersion(version);
+  if (!actual) return false;
+  const trimmed = range.trim();
+  const operator = trimmed.startsWith('^') ? '^' : trimmed.startsWith('~') ? '~' : '=';
+  const wanted = parseVersion(operator === '=' ? trimmed : trimmed.slice(1));
+  if (!wanted) return false;
+  const cmp = compareVersion(actual, wanted);
+  if (operator === '=') return cmp === 0;
+  if (cmp < 0) return false;
+  if (operator === '~') return actual[0] === wanted[0] && actual[1] === wanted[1];
+  // ^：主版本一致；0.x 时要求次版本一致。
+  if (wanted[0] > 0) return actual[0] === wanted[0];
+  return actual[0] === 0 && actual[1] === wanted[1];
+}
+
+function validateManifest(manifest: PluginManifest): Error | undefined {
+  const parsed = PluginManifestSchema.safeParse(manifest);
+  if (!parsed.success) {
+    return new Error(parsed.error.issues[0]?.message ?? '插件 manifest 不合法');
+  }
+  if (manifest.apiVersion !== PLUGIN_API_VERSION) {
+    return new Error(`插件 API 版本不兼容：需要 ${PLUGIN_API_VERSION}`);
+  }
+  for (const range of Object.values(manifest.dependencies ?? {})) {
+    // 当前只支持 *、精确版本、^ 和 ~；其他语法在加载时明确拒绝。
+    if (!RANGE_PATTERN.test(range)) {
+      return new Error(`不支持的依赖版本范围：${range}`);
+    }
+  }
+  return undefined;
+}
+
+function labelOf(item: unknown, index: number): string {
+  if (typeof item === 'string') return item;
+  if (item && typeof item === 'object') {
+    const record = item as Record<string, unknown>;
+    for (const key of ['id', 'name', 'kind']) {
+      if (typeof record[key] === 'string') return record[key];
+    }
+  }
+  return String(index);
+}
+
+export function createPluginHost(options: { logger?: Logger } = {}): PluginHost {
+  // 宿主日志出口；默认 console，测试可注入静默 logger。
+  const logger = options.logger ?? defaultLogger;
+  // 已加载/失败的插件条目，按插件 id 索引；失败条目保留用于诊断和重试。
+  const entries = new Map<string, Entry>();
+  // 事件名 → 监听器集合；注册时包一层 wrapper，卸载时按插件撤销。
+  const listeners = new Map<string, Set<Handler>>();
+
+  function emit(name: string, ...args: unknown[]): void {
+    for (const handler of listeners.get(name) ?? []) {
+      try {
+        handler(...args);
+      } catch (error) {
+        logger.error(`[plugin] 事件 ${name} 监听失败`, error);
+      }
+    }
+  }
+
+  function disposePlugin(entry: Entry): void {
+    if (!entry.setupAttempted || entry.disposed) return;
+    entry.disposed = true;
+    try {
+      entry.plugin.dispose?.();
+    } catch (error) {
+      logger.error(`[plugin] ${entry.plugin.manifest.id} dispose 失败`, error);
+    }
+  }
+
+  function removeEntry(id: string): void {
+    const entry = entries.get(id);
+    if (!entry) return;
+    for (const dispose of entry.disposers.splice(0).reverse()) dispose();
+    disposePlugin(entry);
+    entries.delete(id);
+  }
+
+  function makeEntry(plugin: LanePlugin, status: PluginStatus, error?: Error): Entry {
+    return {
+      plugin,
+      status,
+      ...(error ? { error } : {}),
+      tools: [],
+      models: [],
+      views: [],
+      policies: [],
+      skills: [],
+      storages: [],
+      disposers: [],
+      setupAttempted: false,
+      disposed: false,
+    };
+  }
+
+  function registry<T>(entry: Entry, items: T[]): Registry<T> {
+    return {
+      register: (item) => {
+        if (entry.status !== 'loaded' || entry.disposed) {
+          throw new Error('插件已卸载，不能继续注册');
+        }
+        items.push(item);
+        let active = true;
+        const dispose = () => {
+          if (!active) return;
+          active = false;
+          const index = items.indexOf(item);
+          if (index >= 0) items.splice(index, 1);
+          const disposerIndex = entry.disposers.indexOf(dispose);
+          if (disposerIndex >= 0) entry.disposers.splice(disposerIndex, 1);
+        };
+        entry.disposers.push(dispose);
+        return dispose;
+      },
+      list: () => [...items],
+    };
+  }
+
+  function load(plugin: LanePlugin, config?: unknown): PluginLoadResult {
+    const manifest = plugin.manifest;
+    const existing = entries.get(manifest.id);
+    if (existing?.status === 'loaded') return failure(`插件已加载：${manifest.id}`);
+    // 失败条目允许重试；重试前先清掉上次残留。
+    if (existing) removeEntry(manifest.id);
+
+    const invalid = validateManifest(manifest);
+    if (invalid) {
+      entries.set(manifest.id, makeEntry(plugin, 'failed', invalid));
+      return { ok: false, error: invalid };
+    }
+
+    for (const [id, range] of Object.entries(manifest.dependencies ?? {})) {
+      const dependency = entries.get(id);
+      if (!dependency || dependency.status !== 'loaded') {
+        const error = new Error(`缺少依赖插件：${id}`);
+        entries.set(manifest.id, makeEntry(plugin, 'failed', error));
+        return { ok: false, error };
+      }
+      if (!satisfies(dependency.plugin.manifest.version, range)) {
+        const error = new Error(`依赖版本不满足：${id}@${range}`);
+        entries.set(manifest.id, makeEntry(plugin, 'failed', error));
+        return { ok: false, error };
+      }
+    }
+
+    let resolvedConfig = config;
+    if (manifest.configSchema) {
+      const parsed = manifest.configSchema.safeParse(config ?? {});
+      if (!parsed.success) {
+        const error = new Error(`插件配置不合法：${manifest.id}`);
+        entries.set(manifest.id, makeEntry(plugin, 'failed', error));
+        return { ok: false, error };
+      }
+      resolvedConfig = parsed.data;
+    }
+
+    const entry = makeEntry(plugin, 'loaded');
+    entries.set(manifest.id, entry);
+
+    const toolsRegistry = registry(entry, entry.tools);
+    const context: PluginContext = {
+      tools: {
+        register: (tool) => {
+          if (entry.tools.some((item) => item.name === tool.name)) {
+            throw new Error(`工具重复注册：${tool.name}`);
+          }
+          const owner = [...entries.values()].find((other) =>
+            other.tools.some((item) => item.name === tool.name)
+          );
+          if (owner && owner !== entry) throw new Error(`工具重复注册：${tool.name}`);
+          return toolsRegistry.register(tool);
+        },
+        list: () => toolsRegistry.list(),
+      },
+      models: registry(entry, entry.models),
+      views: registry(entry, entry.views),
+      policy: registry(entry, entry.policies),
+      skills: registry(entry, entry.skills),
+      storage: registry(entry, entry.storages),
+      events: {
+        on(name, handler) {
+          if (entry.status !== 'loaded' || entry.disposed) {
+            throw new Error('插件已卸载，不能继续注册');
+          }
+          let set = listeners.get(name);
+          if (!set) {
+            set = new Set();
+            listeners.set(name, set);
+          }
+          // 每个插件注册独立 wrapper，避免两个插件共用同一函数时互相删除。
+          const registered = (...args: unknown[]) => handler(...args);
+          set.add(registered);
+          let active = true;
+          const dispose = () => {
+            if (!active) return;
+            active = false;
+            set!.delete(registered);
+            const index = entry.disposers.indexOf(dispose);
+            if (index >= 0) entry.disposers.splice(index, 1);
+          };
+          entry.disposers.push(dispose);
+          return dispose;
+        },
+      },
+      config: resolvedConfig,
+      logger,
+      permissions: manifest.permissions ?? [],
+    };
+
+    entry.setupAttempted = true;
+    try {
+      const result = plugin.setup(context, resolvedConfig);
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        // 宿主当前不支持异步 setup；吞掉 rejection，避免 unhandled。
+        void Promise.resolve(result).catch((error) => {
+          logger.error(`[plugin] ${manifest.id} 异步 setup 失败`, error);
+        });
+        throw new Error('插件 setup 暂不支持异步');
+      }
+      emit('plugin/loaded', manifest.id);
+      return { ok: true };
+    } catch (cause) {
+      const error = cause instanceof Error ? cause : new Error(String(cause));
+      for (const dispose of entry.disposers.splice(0).reverse()) dispose();
+      entry.status = 'failed';
+      entry.error = error;
+      disposePlugin(entry);
+      logger.error(`[plugin] ${manifest.id} 加载失败`, error);
+      emit('plugin/failed', manifest.id, error);
+      return { ok: false, error };
+    }
+  }
+
+  function unload(id: string): boolean {
+    if (!entries.has(id)) return false;
+    removeEntry(id);
+    emit('plugin/unloaded', id);
+    return true;
+  }
+
+  function snapshot(): PluginSnapshot {
+    return {
+      apiVersion: PLUGIN_API_VERSION,
+      plugins: [...entries.values()].map((entry) => ({
+        id: entry.plugin.manifest.id,
+        version: entry.plugin.manifest.version,
+        kind: entry.plugin.manifest.kind,
+        status: entry.status,
+        ...(entry.error ? { error: entry.error.message } : {}),
+        registrations: {
+          tools: entry.tools.map((item) => item.name),
+          models: entry.models.map(labelOf),
+          views: entry.views.map(labelOf),
+          policies: entry.policies.map(labelOf),
+          skills: entry.skills.map(labelOf),
+          storages: entry.storages.map(labelOf),
+        },
+      })),
+    };
+  }
+
+  function resolveTools(context: ToolRuntimeContext): Record<string, PluginTool> {
+    const resolved: Record<string, PluginTool> = {};
+    for (const entry of entries.values()) {
+      if (entry.status !== 'loaded') continue;
+      for (const registration of entry.tools) {
+        try {
+          resolved[registration.name] = registration.create(context);
+        } catch (error) {
+          logger.error(
+            `[plugin] ${entry.plugin.manifest.id} 工具 ${registration.name} 创建失败`,
+            error
+          );
+        }
+      }
+    }
+    return resolved;
+  }
+
+  return { load, unload, snapshot, resolveTools, emit };
+}

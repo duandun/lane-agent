@@ -5,17 +5,12 @@ import fg from 'fast-glob';
 import { z } from 'zod';
 import { extractDocumentText } from './documents';
 
-/** 工具执行上下文：表单工具需要 toolCallId，长任务需要 abortSignal。 */
-export type ToolContext = { toolCallId?: string; abortSignal?: AbortSignal };
+import type { PluginTool, ToolContext } from '@lane/lane-plugin';
 
-/** 工具统一形状：schema 供模型生成参数，execute 接收已解析的参数。 */
-export type KernelTool = {
-  name: string;
-  description: string;
-  schema: z.ZodType;
-  requiresPermission: boolean;
-  execute(input: unknown, ctx?: ToolContext): Promise<unknown>;
-};
+export type { ToolContext };
+
+/** 工具统一形状由插件契约定义；内核保留别名，避免大面积改调用点。 */
+export type KernelTool = PluginTool;
 
 /** read 单次返回字符上限；超过时截断，避免单个大文件把模型请求体撑爆。 */
 const READ_MAX_CHARS = 100_000;
@@ -72,7 +67,12 @@ export async function resolveWithin(root: string, p: string): Promise<string> {
 
 type ShellResult = { code: number; stdout: string; stderr: string; missing?: boolean };
 
-function spawnShell(file: string, args: string[], cwd: string): Promise<ShellResult> {
+function spawnShell(
+  file: string,
+  args: string[],
+  cwd: string,
+  timeoutMs: number
+): Promise<ShellResult> {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -90,9 +90,10 @@ function spawnShell(file: string, args: string[], cwd: string): Promise<ShellRes
       return;
     }
     const timer = setTimeout(() => {
-      stderr += '\n命令超时（10s）';
+      const label = timeoutMs % 1000 === 0 ? `${timeoutMs / 1000}s` : `${timeoutMs}ms`;
+      stderr += `\n命令超时（${label}）`;
       child.kill();
-    }, 10_000);
+    }, timeoutMs);
     child.stdout?.on('data', (chunk) => (stdout += String(chunk)));
     child.stderr?.on('data', (chunk) => (stderr += String(chunk)));
     child.on('error', (err: NodeJS.ErrnoException) => {
@@ -106,18 +107,19 @@ function spawnShell(file: string, args: string[], cwd: string): Promise<ShellRes
   });
 }
 
-/** 10s 超时的命令执行；Windows 优先 pwsh，缺失时回退 cmd。 */
+/** 默认 10s 超时的命令执行；Windows 优先 pwsh，缺失时回退 cmd。 */
 export async function runShell(
   command: string,
-  opts: { cwd: string }
+  opts: { cwd: string; timeoutMs?: number }
 ): Promise<{ code: number; stdout: string; stderr: string }> {
+  const timeoutMs = opts.timeoutMs ?? 10_000;
   const run = async (): Promise<ShellResult> => {
     if (process.platform !== 'win32') {
-      return spawnShell('sh', ['-c', command], opts.cwd);
+      return spawnShell('sh', ['-c', command], opts.cwd, timeoutMs);
     }
-    const pwsh = await spawnShell('pwsh', ['-NoProfile', '-Command', command], opts.cwd);
+    const pwsh = await spawnShell('pwsh', ['-NoProfile', '-Command', command], opts.cwd, timeoutMs);
     if (!pwsh.missing) return pwsh;
-    return spawnShell('cmd', ['/d', '/s', '/c', command], opts.cwd);
+    return spawnShell('cmd', ['/d', '/s', '/c', command], opts.cwd, timeoutMs);
   };
   const { code, stdout, stderr } = await run();
   return { code, stdout, stderr };

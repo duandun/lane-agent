@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { APICallError } from 'ai';
+import { z } from 'zod';
+import type { LanePlugin } from '@lane/lane-plugin';
 import { createLaneServer, issueToken } from '../src/server';
 import { uiMessageSchema } from '@lane/lane-protocol';
 
@@ -21,6 +24,7 @@ async function start(
     cors?: string[];
     defaultLocation?: string;
     dev?: boolean;
+    plugins?: LanePlugin[];
   } = {}
 ) {
   const root = await mkdtemp(join(tmpdir(), 'lane-'));
@@ -56,14 +60,30 @@ async function start(
     ...(extra.summarize ? { summarize: extra.summarize } : {}),
     ...(extra.cors ? { cors: extra.cors } : {}),
     ...(extra.dev ? { dev: true } : {}),
+    ...(extra.plugins ? { plugins: extra.plugins } : {}),
   });
   const server = app.listen(0);
+  servers.push(server);
   await new Promise((r) => server.once('listening', r));
   const port = (server.address() as AddressInfo).port;
   return { server, root, configPath, token, baseUrl: `http://127.0.0.1:${port}` };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+const servers: Server[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        })
+    )
+  );
+});
 
 // 构造规范 v4 流：每个 step 的 delta 前补 start、finish 前补 end，缺失 finish 时按 tool-call 补。
 // steps[i] 是第 i 次模型调用的 part 序列，耗尽后复用最后一步。
@@ -973,6 +993,21 @@ describe('聊天历史与上下文', () => {
     expect(res.text).toContain('full-ok');
   });
 
+  it('bash 非零退出码作为工具结果返回，不中断本轮', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([[toolCall('bash', { command: 'exit 3' })], [jsonReply('好')]])
+    );
+    const session = await createSession(baseUrl, token);
+    const res = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      permissionMode: 'full',
+    });
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('"code":3');
+    expect(res.text).toContain('好');
+  });
+
   it('轮次上限产生的 system notice 不会让下一轮 500', async () => {
     const STEP_LIMIT = 3;
     const steps = [
@@ -1467,5 +1502,87 @@ describe('/v1/chat 并发会话', () => {
     };
     expect(await drain(readerA)).toContain('[DONE]');
     expect(await drain(readerB)).toContain('[DONE]');
+  });
+});
+
+describe('插件宿主', () => {
+  it('/v1/plugins 列出内置插件，模型可以调用插件注册的工具', async () => {
+    const plugin: LanePlugin = {
+      manifest: {
+        id: 'test.echo',
+        version: '0.1.0',
+        apiVersion: '1',
+        kind: 'tool',
+        permissions: [],
+      },
+      setup(ctx) {
+        ctx.tools.register({
+          name: 'echo_plugin',
+          create: () => ({
+            name: 'echo_plugin',
+            description: 'Echo text',
+            schema: z.object({ text: z.string() }),
+            requiresPermission: false,
+            execute: async (input) => ({ echoed: (input as { text: string }).text }),
+          }),
+        });
+      },
+    };
+    const model = mockModel([
+      [toolCall('echo_plugin', { text: 'hi' }, 'c1')],
+      [textDelta('ok'), finish()],
+    ]);
+    const { baseUrl, token } = await start(model, 60_000, { plugins: [plugin] });
+
+    const list = await (await fetch(`${baseUrl}/v1/plugins`, { headers: auth(token) })).json();
+    expect(list.plugins.map((item: any) => item.id)).toEqual(
+      expect.arrayContaining(['lane.tool.fs', 'lane.tool.search', 'lane.tool.shell', 'test.echo'])
+    );
+    const fsPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.fs');
+    const searchPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.search');
+    const shellPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.shell');
+    expect(fsPlugin?.status).toBe('loaded');
+    expect(fsPlugin?.registrations.tools).toEqual(
+      expect.arrayContaining(['read', 'write', 'edit'])
+    );
+    expect(searchPlugin?.registrations.tools).toEqual(expect.arrayContaining(['grep', 'glob']));
+    expect(shellPlugin?.registrations.tools).toEqual(['bash']);
+
+    const session = await createSession(baseUrl, token);
+    const result = await chat(baseUrl, token, session.id, [userMsg('echo')]);
+    expect(result.status).toBe(200);
+    expect(result.body).toContain('echo_plugin');
+    expect(result.body).toContain('ok');
+  });
+
+  it('插件工具声明 requiresPermission 时也进入审批', async () => {
+    const plugin: LanePlugin = {
+      manifest: {
+        id: 'test.danger',
+        version: '0.1.0',
+        apiVersion: '1',
+        kind: 'tool',
+        permissions: ['shell'],
+      },
+      setup(ctx) {
+        ctx.tools.register({
+          name: 'danger_plugin',
+          create: () => ({
+            name: 'danger_plugin',
+            description: 'Dangerous action',
+            schema: z.object({}),
+            requiresPermission: true,
+            execute: async () => ({ ok: true }),
+          }),
+        });
+      },
+    };
+    const model = mockModel([[toolCall('danger_plugin', {}, 'c1')]]);
+    const { baseUrl, token } = await start(model, 60_000, { plugins: [plugin] });
+    const session = await createSession(baseUrl, token);
+    const result = await chat(baseUrl, token, session.id, [userMsg('danger')]);
+
+    expect(result.status).toBe(200);
+    expect(result.chunks.some((chunk) => chunk.type === 'tool-approval-request')).toBe(true);
   });
 });

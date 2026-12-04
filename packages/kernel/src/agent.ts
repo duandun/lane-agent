@@ -52,7 +52,7 @@ import {
   type ModelFactory,
 } from './models';
 import { resolveSkills, SkillNotFoundError } from './skills';
-import { makeFileTools, type KernelTool } from './tools';
+import type { KernelTool } from './tools';
 import { isDeepSeekBaseURL, makeWebSearchTool } from './websearch';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
@@ -218,6 +218,8 @@ export type RunChatInput = {
   context?: string[];
   compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
   askForm?: AskForm;
+  /** 插件注册的工具；按名字覆盖内置默认工具。 */
+  tools?: Record<string, KernelTool>;
   onError?: (error: unknown) => void;
   abortSignal?: AbortSignal;
   /** 运行中追问；在下个 step 边界注入。 */
@@ -266,9 +268,7 @@ function withoutIncompleteTools(messages: LaneMessage[]): LaneMessage[] {
 
 /** /v1/chat 的唯一运行入口：装配模型/工具/审批，跑 agent 并返回 UI stream 与折叠后的 assistant。 */
 export async function runChat(input: RunChatInput): Promise<ChatRun> {
-  const fileTools = makeFileTools(input.root);
   const kernelTools: Record<string, KernelTool> = {
-    ...fileTools,
     web_search: makeWebSearchTool({
       apiKey: input.webSearchKey,
       deepseekApiKey: input.deepseekSearchKey,
@@ -277,6 +277,8 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   if (input.askForm) {
     kernelTools.question = makeQuestionTool(input.sessionID, input.askForm);
   }
+  // 插件工具最后合并，允许覆盖同名内置工具。
+  Object.assign(kernelTools, input.tools);
   const tools = buildAgentTools(kernelTools);
   const steps: LaneStep[] = [];
   const context = input.context ?? ['system', ...(input.agentID ? [`agent:${input.agentID}`] : [])];
@@ -318,7 +320,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     stopWhen: input.maxSteps ? stepCountIs(input.maxSteps) : () => false,
     maxRetries: 0,
     maxOutputTokens: outputBudget(input.modelInfo.limit),
-    toolApproval: approvalConfig(fileTools, input.permissionMode ?? 'read-only'),
+    toolApproval: approvalConfig(kernelTools, input.permissionMode ?? 'read-only'),
     prepareStep: ({ messages }) => {
       if (JSON.stringify(messages).length / 2 <= budget) return undefined;
       return {
@@ -459,6 +461,8 @@ export type StartChatInput = {
   modelFactory?: ModelFactory;
   summarize?: Summarizer;
   askForm?: AskForm;
+  /** 插件注册的工具；按名字覆盖内置默认工具。 */
+  tools?: Record<string, KernelTool>;
   abortSignal: AbortSignal;
   /** 压缩后把新历史写回存储。 */
   persistHistory: (messages: LaneMessage[]) => void;
@@ -586,6 +590,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       context,
       ...(compaction ? { compaction } : {}),
       askForm: input.askForm,
+      tools: input.tools,
       onError: (error) => {
         lastError = error;
       },

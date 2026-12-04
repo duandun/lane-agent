@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createPluginHost } from '@lane/lane-plugin';
+import {
+  createFileToolsPlugin,
+  createSearchToolsPlugin,
+  createShellToolsPlugin,
+} from '../src/builtinPlugins';
+
+describe('内置工具插件', () => {
+  it('注册文件/搜索工具，卸载一个插件不影响另一个', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-plugins-'));
+    const host = createPluginHost();
+    expect(host.load(createFileToolsPlugin()).ok).toBe(true);
+    expect(host.load(createSearchToolsPlugin()).ok).toBe(true);
+
+    const tools = host.resolveTools({ root });
+    expect(Object.keys(tools).sort()).toEqual(['edit', 'glob', 'grep', 'read', 'write']);
+    expect(tools.write.requiresPermission).toBe(true);
+    expect(tools.edit.requiresPermission).toBe(true);
+    expect(tools.read.requiresPermission).toBe(false);
+    expect(tools.grep.requiresPermission).toBe(false);
+    expect(tools.glob.requiresPermission).toBe(false);
+
+    host.unload('lane.tool.fs');
+    expect(Object.keys(host.resolveTools({ root })).sort()).toEqual(['glob', 'grep']);
+    host.unload('lane.tool.search');
+    expect(host.resolveTools({ root })).toEqual({});
+  });
+
+  it('shell 插件注册 bash，需要审批，卸载后消失', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-shell-'));
+    const host = createPluginHost();
+    expect(host.load(createShellToolsPlugin()).ok).toBe(true);
+
+    const tools = host.resolveTools({ root });
+    expect(Object.keys(tools)).toEqual(['bash']);
+    expect(tools.bash.requiresPermission).toBe(true);
+
+    host.unload('lane.tool.shell');
+    expect(host.resolveTools({ root })).toEqual({});
+  });
+});
