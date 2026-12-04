@@ -13,6 +13,8 @@
   --accent: #4f8cff;
   --ok: #35c48a;
   --err: #ef5b5b;
+  --warn: #f0b429;
+  --info: #38bdf8;
   --bar: rgba(22, 26, 33, 0.9);
   --composer-bg: #0b0d12;
   --user-bubble: #1e3252;
@@ -35,6 +37,8 @@
   --accent: #2f6fed;
   --ok: #1f9d6b;
   --err: #dc4a4a;
+  --warn: #b7791f;
+  --info: #0369a1;
   --bar: rgba(250, 251, 252, 0.9);
   --composer-bg: #eceef2;
   --user-bubble: #e3ecff;
