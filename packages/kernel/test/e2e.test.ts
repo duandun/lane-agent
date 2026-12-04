@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createLaneServer, issueToken } from '../src/server';
-import { appendMessage, createSession, listMessages, openDatabase, type Database } from '../src/db';
+import { DatabaseSync } from 'node:sqlite';
+import { openSqliteStorage } from '../src/storage/sqlite';
 
 const usage = () => ({ inputTokens: { total: 1 }, outputTokens: { total: 1 } });
 
@@ -87,6 +88,13 @@ const userMsg = (text: string, id = 'u1') => ({
   parts: [{ type: 'text', text }],
 });
 
+async function openStore(dbPath: string) {
+  return openSqliteStorage({
+    dataDir: dirname(dbPath),
+    config: { path: dbPath },
+  });
+}
+
 async function createSessionHttp(baseUrl: string, token: string): Promise<{ id: string }> {
   const res = await fetch(`${baseUrl}/v1/sessions`, {
     method: 'POST',
@@ -164,9 +172,9 @@ describe('持久化', () => {
     ).toBe(404);
     await s.close();
 
-    const db = openDatabase(dbPath);
-    expect(listMessages(db, session.id, { limit: 10 }).data).toHaveLength(0);
-    db.close();
+    const store = await openStore(dbPath);
+    expect((await store.listMessages(session.id, { limit: 10 })).data).toHaveLength(0);
+    await store.close();
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -196,11 +204,14 @@ describe('持久化', () => {
     const dbPath = join(dir, 'kernel.db');
     // 预置触发器：append 的 assistant（seq=2）写入即失败，模拟落库异常；
     // 客户端历史（seq=1）仍正常写，走的是运行结束后的异步写回路径。
-    const db = openDatabase(dbPath);
-    db.exec(
+    // 先用 provider 建表，再用原始 SQL 安装触发器。
+    const setup = await openStore(dbPath);
+    await setup.close();
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(
       "CREATE TRIGGER fail_assistant BEFORE INSERT ON message WHEN NEW.seq >= 2 BEGIN SELECT RAISE(ABORT, 'forced'); END"
     );
-    db.close();
+    raw.close();
 
     const s = await start(dbPath);
     const session = await createSessionHttp(s.baseUrl, s.token);
@@ -257,12 +268,12 @@ describe('分页与过滤', () => {
   it('消息列表 limit+cursor 分页，页内按时间序', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lane-e2e-'));
     const dbPath = join(dir, 'kernel.db');
-    const db: Database = openDatabase(dbPath);
-    const session = createSession(db, { location: '/w', title: 'x' });
-    ['一', '二', '三'].forEach((text, i) =>
-      appendMessage(db, session.id, userMsg(text, `m${i}`) as any)
-    );
-    db.close();
+    const store = await openStore(dbPath);
+    const session = await store.createSession({ location: '/w', title: 'x' });
+    for (const [i, text] of ['一', '二', '三'].entries()) {
+      await store.appendMessage(session.id, userMsg(text, `m${i}`) as any);
+    }
+    await store.close();
 
     const s = await start(dbPath);
     const page1 = await (
@@ -288,11 +299,13 @@ describe('分页与过滤', () => {
   it('默认排除归档，archived=1 只返回归档', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lane-e2e-'));
     const dbPath = join(dir, 'kernel.db');
-    const db = openDatabase(dbPath);
-    const active = createSession(db, { location: '/w', title: 'active' });
-    const archived = createSession(db, { location: '/w', title: 'archived' });
-    db.prepare('UPDATE session SET archived = ? WHERE id = ?').run(Date.now(), archived.id);
-    db.close();
+    const store = await openStore(dbPath);
+    const active = await store.createSession({ location: '/w', title: 'active' });
+    const archived = await store.createSession({ location: '/w', title: 'archived' });
+    await store.close();
+    const raw = new DatabaseSync(dbPath);
+    raw.prepare('UPDATE session SET archived = ? WHERE id = ?').run(Date.now(), archived.id);
+    raw.close();
 
     const s = await start(dbPath);
     const def = await (await fetch(`${s.baseUrl}/v1/sessions`, { headers: auth(s.token) })).json();
