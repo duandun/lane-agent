@@ -18,11 +18,17 @@ const MAX_IDLE_SESSIONS = 20;
 
 export type SessionRunState = {
   phase: 'idle' | 'running' | 'error';
+  /** 是否有等待用户决定的工具审批。 */
+  hasApproval: boolean;
+  /** 是否有等待用户回答的 question 表单。 */
+  hasForm: boolean;
   pendingSteerTexts: readonly string[];
 };
 
 export const IDLE_RUN_STATE: SessionRunState = {
   phase: 'idle',
+  hasApproval: false,
+  hasForm: false,
   pendingSteerTexts: [],
 };
 
@@ -118,6 +124,8 @@ export function runPhaseOf(
 function sameRunState(a: SessionRunState, b: SessionRunState): boolean {
   return (
     a.phase === b.phase &&
+    a.hasApproval === b.hasApproval &&
+    a.hasForm === b.hasForm &&
     a.pendingSteerTexts.length === b.pendingSteerTexts.length &&
     a.pendingSteerTexts.every((text, index) => text === b.pendingSteerTexts[index])
   );
@@ -127,18 +135,35 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** 这条消息里是否有等待用户的审批或 question 表单。 */
-function hasPendingInteraction(messages: LaneMessage[]): boolean {
+/** 是否有等待用户允许/拒绝的工具审批。 */
+export function hasApprovalRequest(messages: LaneMessage[]): boolean {
+  return messages.some(
+    (message) =>
+      message.role === 'assistant' &&
+      message.parts.some(
+        (part) =>
+          (isToolUIPart(part) || isDynamicToolUIPart(part)) && part.state === 'approval-requested'
+      )
+  );
+}
+
+/** 是否有等待用户回答的 question 表单。 */
+export function hasFormRequest(messages: LaneMessage[]): boolean {
   return messages.some(
     (message) =>
       message.role === 'assistant' &&
       message.parts.some(
         (part) =>
           (isToolUIPart(part) || isDynamicToolUIPart(part)) &&
-          (part.state === 'approval-requested' ||
-            (getToolName(part) === 'question' && part.state === 'input-available'))
+          getToolName(part) === 'question' &&
+          part.state === 'input-available'
       )
   );
+}
+
+/** 这条消息里是否有等待用户的审批或 question 表单。 */
+function hasPendingInteraction(messages: LaneMessage[]): boolean {
+  return hasApprovalRequest(messages) || hasFormRequest(messages);
 }
 
 /**
@@ -185,6 +210,8 @@ export function createSessionStore(conn: Conn, client: Client): StoreApi<Session
       const phase = runPhaseOf(chat.status);
       const next: SessionRunState = {
         phase,
+        hasApproval: hasApprovalRequest(chat.messages),
+        hasForm: hasFormRequest(chat.messages),
         pendingSteerTexts: meta.pendingSteers.map((item) => item.text),
       };
       // 消息回调会节流触发，阶段和待送达追问都没变就不写 store。

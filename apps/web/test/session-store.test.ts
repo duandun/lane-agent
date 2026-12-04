@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LaneMessage } from '@lane/lane-protocol';
-import { createSessionStore, runPhaseOf } from '@core/lib/sessionStore';
+import {
+  createSessionStore,
+  hasApprovalRequest,
+  hasFormRequest,
+  runPhaseOf,
+} from '@core/lib/sessionStore';
 import { useAppStore } from '@core/lib/store';
 
 // 必须在模块导入前准备好 localStorage，zustand persist 只在创建时取一次。
@@ -75,6 +80,45 @@ describe('createSessionStore', () => {
     expect(runPhaseOf('submitted')).toBe('running');
     expect(runPhaseOf('streaming')).toBe('running');
     expect(runPhaseOf('error')).toBe('error');
+  });
+
+  it('hasApprovalRequest 识别等待审批的工具调用', () => {
+    const messages = (state: string) =>
+      [
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-bash',
+              toolCallId: 't1',
+              state,
+              input: {},
+              approval: { id: 'ap1' },
+            },
+          ],
+        },
+      ] as unknown as LaneMessage[];
+
+    expect(hasApprovalRequest(messages('approval-requested'))).toBe(true);
+    expect(hasApprovalRequest(messages('input-available'))).toBe(false);
+    expect(hasApprovalRequest([])).toBe(false);
+  });
+
+  it('hasFormRequest 识别等待回答的 question 表单', () => {
+    const messages = (type: string, state: string) =>
+      [
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [{ type, toolCallId: 'q1', state, input: {} }],
+        },
+      ] as unknown as LaneMessage[];
+
+    expect(hasFormRequest(messages('tool-question', 'input-available'))).toBe(true);
+    expect(hasFormRequest(messages('tool-question', 'output-available'))).toBe(false);
+    expect(hasFormRequest(messages('tool-bash', 'input-available'))).toBe(false);
+    expect(hasFormRequest([])).toBe(false);
   });
 
   it('运行结束事件在 running→idle 时触发', async () => {

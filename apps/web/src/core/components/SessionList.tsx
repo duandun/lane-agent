@@ -257,7 +257,8 @@ export default function SessionList({
                 <div className="mt-0.5 space-y-0.5 pl-4">
                   {(bucket?.list ?? []).map((session) => {
                     const active = session.id === currentSessionID;
-                    const phase = metas[session.id]?.runState.phase;
+                    const runState = metas[session.id]?.runState;
+                    const phase = runState?.phase;
                     const running = phase === 'running';
                     // 当前会话、悬停、菜单打开时都是选中态。
                     const selected = active || openMenuID === session.id;
@@ -285,7 +286,11 @@ export default function SessionList({
                                   : 'opacity-100 group-hover:opacity-0 max-sm:opacity-0'
                               }`}
                             >
-                              {running ? (
+                              {runState?.hasForm ? (
+                                <span className="text-(--info)">待表单</span>
+                              ) : runState?.hasApproval ? (
+                                <span className="text-(--warn)">待审批</span>
+                              ) : running ? (
                                 <span className="flex items-center gap-1 text-(--accent)">
                                   <span className="size-1.5 animate-pulse rounded-full bg-current" />
                                   运行中
