@@ -3,7 +3,7 @@ import { App as AntdApp, Button, Dropdown, Flex } from 'antd';
 import { DeleteOutlined, DownOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import type { Client } from '../lib/client';
 import { errorText } from '../lib/error';
-import { useAppStore, type CustomModel } from '../lib/store';
+import { useAppStore, type CustomModel, type SavedModel } from '../lib/store';
 import CustomModelModal from './CustomModelModal';
 
 const CUSTOM_ADD_VALUE = '__custom_add__';
@@ -23,19 +23,21 @@ type ModelOption = {
   reasoningEffort?: 'low' | 'medium' | 'high';
 };
 
-/** 模型下拉 + 推理强度 + 自定义模型弹窗；模型偏好存在全局 store。 */
+/** 模型下拉 + 推理强度 + 自定义模型弹窗；模型偏好由调用方（当前会话）读写。 */
 export default function ModelPicker({
   client,
   location,
+  model,
+  setModel,
   onOptionsChange,
 }: {
   client: Client;
   location: string;
+  model: SavedModel | null;
+  setModel: (model: SavedModel | null) => void;
   onOptionsChange?: (options: Array<{ value: string; label: string }>) => void;
 }) {
   const { message } = AntdApp.useApp();
-  const model = useAppStore((state) => state.model);
-  const setModel = useAppStore((state) => state.setModel);
   const customModels = useAppStore((state) => state.customModels);
   const removeCustomModel = useAppStore((state) => state.removeCustomModel);
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);

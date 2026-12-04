@@ -29,10 +29,12 @@ export type LaneChatOptions = {
 };
 
 /** 内核 /v1/chat 使用 UI message stream；用 prepareSendMessagesRequest 附加每轮选择。 */
-export function createLaneChatTransport(opts: LaneChatOptions): DefaultChatTransport<UIMessage> {
+export function createLaneChatTransport<M extends UIMessage = UIMessage>(
+  opts: LaneChatOptions
+): DefaultChatTransport<M> {
   const api = `${opts.baseUrl.replace(/\/+$/, '')}/v1/chat`;
   const headers = { Authorization: `Bearer ${opts.token}` };
-  return new DefaultChatTransport<UIMessage>({
+  return new DefaultChatTransport<M>({
     api,
     headers,
     prepareSendMessagesRequest: ({ messages }) => ({

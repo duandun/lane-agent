@@ -242,8 +242,7 @@ export default function SessionList({
                   <Button
                     type="text"
                     size="small"
-                    title={busy ? '当前这轮还没跑完' : '新建会话'}
-                    disabled={busy}
+                    title="新建会话"
                     icon={<PlusOutlined />}
                     onClick={() => onNew(project)}
                   />
@@ -254,7 +253,6 @@ export default function SessionList({
                 <div className="mt-0.5 space-y-0.5 pl-4">
                   {(bucket?.list ?? []).map((session) => {
                     const active = session.id === currentSessionID;
-                    const locked = busy && !active;
                     // 正在跑的当前会话不能删也不能改名。
                     const actionsDisabled = busy && active;
                     // 当前会话、悬停、菜单打开时都是选中态。
@@ -264,12 +262,10 @@ export default function SessionList({
                         <Button
                           type="text"
                           block
-                          disabled={locked}
-                          title={locked ? '当前这轮还没跑完' : undefined}
                           onClick={() => onSelect(session)}
                           className={`h-auto! rounded-md! py-1.5! pr-2! pl-2! text-left! transition-none! [font:inherit]! ${
                             selected ? 'bg-(--panel-2)!' : 'group-hover:bg-(--panel-2)!'
-                          } ${locked ? 'opacity-50!' : ''}`}
+                          }`}
                         >
                           <span className="flex w-full min-w-0 items-center gap-2">
                             <MarqueeText

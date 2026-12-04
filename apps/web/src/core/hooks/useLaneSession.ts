@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { getToolName, isDynamicToolUIPart, isToolUIPart, type UIMessage } from 'ai';
-import { LaneClientError } from '@lane/lane-client';
-import type { LaneMessage } from '@lane/lane-protocol';
+import { getToolName, isDynamicToolUIPart, isToolUIPart } from 'ai';
 import type { Client, Conn } from '../lib/client';
-import { useAppStore } from '../lib/store';
+import { createSessionStore } from '../lib/sessionStore';
+import { useAppStore, type PermissionMode, type SavedModel } from '../lib/store';
 import { bootAction, displayModel } from '../lib/sessionBootstrap';
 import { blocksFromUIMessages, formsFromUIMessages, stepsFromUIMessages } from '../lib/laneBlocks';
-import { useLaneChat, type LaneChatRequest } from './useLaneChat';
-
-const PAGE_SIZE = 100;
+import { useActiveSessionID, useSessionChat, useSessionMeta } from './useSessionChats';
 
 export type ApprovalRequest = {
   id: string;
@@ -17,7 +14,7 @@ export type ApprovalRequest = {
   input: unknown;
 };
 
-/** 渲染端会话状态：useChat 负责流，REST 负责打开/分页/表单。 */
+/** 渲染端会话状态：每个 session 一个常驻 Chat，当前会话由 store 的 activeID 订阅。 */
 export function useLaneSession({
   client,
   conn,
@@ -28,75 +25,49 @@ export function useLaneSession({
   location: string;
 }) {
   const loc = location || undefined;
-  const [sessionID, setSessionID] = useState<string | null>(null);
-  const [olderCursor, setOlderCursor] = useState<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [agentID, setAgentID] = useState<string | null>(null);
-  const selectedModel = useAppStore((state) => state.model);
-  const permissionMode = useAppStore((state) => state.permissionMode);
-  const setModel = useAppStore((state) => state.setModel);
+  const defaultModel = useAppStore((state) => state.model);
+  const defaultPermissionMode = useAppStore((state) => state.permissionMode);
 
-  const pending = useRef<Pick<LaneChatRequest, 'skills' | 'truncateAfter'>>({});
-  async function refreshMessages() {
-    if (!sessionID) return;
-    const page = await client.session.messages(sessionID, { limit: PAGE_SIZE });
-    chat.setMessages(page.data as UIMessage[]);
-    setOlderCursor(page.next);
-  }
+  const [sessionStore] = useState(() => createSessionStore(conn, client));
+  useEffect(() => () => sessionStore.getState().disposeAll(), [sessionStore]);
 
-  const chat = useLaneChat({
-    baseUrl: conn.baseUrl,
-    token: conn.token,
-    sessionID: sessionID ?? '',
-    onFinish: ({ message, isAbort, isError }) => {
-      if (isAbort || isError) return;
-      if ((message.metadata as { stoppedByLimit?: boolean })?.stoppedByLimit) {
-        void refreshMessages();
-      }
-    },
-    getRequest: () => ({
-      ...(selectedModel ? { model: selectedModel } : {}),
-      ...(agentID ? { agent: agentID } : {}),
-      ...(pending.current.skills ? { skills: pending.current.skills } : {}),
-      ...(pending.current.truncateAfter ? { truncateAfter: pending.current.truncateAfter } : {}),
-      permissionMode,
-    }),
-  });
-
-  const messages = chat.messages as LaneMessage[];
+  const sessionID = useActiveSessionID(sessionStore);
+  const meta = useSessionMeta(sessionStore, sessionID);
+  const chat = useSessionChat(sessionStore, sessionID);
+  const messages = chat.messages;
   const busy = chat.status === 'submitted' || chat.status === 'streaming';
-  const busyRef = useRef(busy);
-  useEffect(() => {
-    busyRef.current = busy;
-  }, [busy]);
-  const [pendingSteers, setPendingSteers] = useState<Array<{ id: string; text: string }>>([]);
-  /** 已经作为 steering-message part 出现在消息里的追问 id。 */
-  const seenSteerIds = useRef(new Set<string>());
+  const openSeq = useRef(0);
 
-  async function open(id: string) {
-    const page = await client.session.messages(id, { limit: PAGE_SIZE });
-    setSessionID(id);
-    setOlderCursor(page.next);
-    chat.setMessages(page.data as UIMessage[]);
+  async function open(id: string, owner?: string) {
+    const seq = ++openSeq.current;
+    sessionStore.getState().ensure(id, owner);
+    await sessionStore.getState().hydrate(id);
+    if (seq !== openSeq.current) return;
+    sessionStore.getState().setActive(id);
   }
 
-  const store = useAppStore.getState();
+  const pendingOpen = useAppStore((state) => state.pending);
+  const setPending = useAppStore((state) => state.setPending);
+  const pendingRef = useRef(pendingOpen);
+  useEffect(() => {
+    pendingRef.current = pendingOpen;
+  }, [pendingOpen]);
 
   useEffect(() => {
     let cancelled = false;
     setBootError(null);
     async function bootstrap() {
       try {
-        const action = bootAction(store.pending);
-        if (store.pending) store.setPending(null);
+        const action = bootAction(pendingRef.current);
+        if (pendingRef.current) setPending(null);
         if (action.kind === 'open') {
-          await open(action.sessionID);
+          await open(action.sessionID, loc);
           return;
         }
         if (action.kind === 'create') {
           const session = await client.session.create(loc ? { location: loc } : {});
-          if (!cancelled) await open(session.id);
+          if (!cancelled) await open(session.id, loc);
           return;
         }
         const page = await client.session.list({
@@ -105,10 +76,10 @@ export function useLaneSession({
           archived: false,
         });
         if (cancelled) return;
-        if (page.data[0]) await open(page.data[0].id);
+        if (page.data[0]) await open(page.data[0].id, loc);
         else {
           const session = await client.session.create(loc ? { location: loc } : {});
-          if (!cancelled) await open(session.id);
+          if (!cancelled) await open(session.id, loc);
         }
       } catch (cause) {
         if (!cancelled) {
@@ -120,19 +91,17 @@ export function useLaneSession({
     return () => {
       cancelled = true;
     };
-  }, [client, location]);
+  }, [client, location, sessionStore, setPending]);
 
-  async function selectSession(id: string) {
-    if (busy) return;
-    await open(id);
+  async function selectSession(id: string, owner?: string) {
+    await open(id, owner);
   }
 
   async function newSession() {
-    if (busy) return;
     const session = await client.session.create(loc ? { location: loc } : {});
-    setSessionID(session.id);
-    setOlderCursor(null);
-    chat.setMessages([]);
+    sessionStore.getState().ensure(session.id, session.location || loc);
+    sessionStore.getState().markHydrated(session.id);
+    sessionStore.getState().setActive(session.id);
   }
 
   async function send(
@@ -140,68 +109,24 @@ export function useLaneSession({
     skills: Array<{ id: string; name: string }> = [],
     files: string[] = []
   ) {
-    const value = text.trim();
-    if (!value || !sessionID || busy) return;
-    pending.current = { skills: skills.map((skill) => skill.id) };
-    // 文件清单放在消息的第一个 text part，只给模型看；界面用 metadata.files 渲染标签。
-    const parts: UIMessage['parts'] = [];
-    if (files.length) {
-      parts.push({
-        type: 'text',
-        text: `已上传到工作目录：${files.map((name) => `\`${name}\``).join('、')}`,
-        providerMetadata: { lane: { kind: 'files' } },
-      });
-    }
-    parts.push({ type: 'text', text: value });
-    await chat.sendMessage({
-      parts,
-      metadata: { created: Date.now(), skills, files },
-    });
+    const active = sessionStore.getState().activeID;
+    if (active) await sessionStore.getState().send(active, text, skills, files);
   }
 
-  /**
-   * 运行中追问：写入当前 generation 的下一个 step。
-   * 409 多数是 /steer 比 /v1/chat 先到，用同一个 id 短暂重试（服务端按 id 幂等）。
-   */
   async function steer(text: string): Promise<boolean> {
-    const value = text.trim();
-    if (!value || !sessionID || !busyRef.current) return false;
-    const id = crypto.randomUUID();
-    setPendingSteers((current) => [...current, { id, text: value }]);
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await client.session.steer(sessionID, { id, text: value });
-        return true;
-      } catch (error) {
-        const retryable = error instanceof LaneClientError && error.retryable;
-        if (!retryable || attempt >= 3 || !busyRef.current) break;
-        await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
-      }
-    }
-    setPendingSteers((current) => current.filter((item) => item.id !== id));
-    return false;
+    const active = sessionStore.getState().activeID;
+    return active ? sessionStore.getState().steer(active, text) : false;
   }
 
   async function regenerate(userMessageID: string) {
-    if (!sessionID || busy) return;
-    const index = messages.findIndex((message) => message.id === userMessageID);
-    if (index < 0) return;
-    chat.setMessages(messages.slice(0, index + 1));
-    pending.current = { truncateAfter: userMessageID };
-    await chat.sendMessage();
+    const active = sessionStore.getState().activeID;
+    if (active) await sessionStore.getState().regenerate(active, userMessageID);
   }
 
   /** 停止本轮；返回尚未送达的追问文本，由调用方放回输入框。 */
   async function stop(): Promise<string[]> {
-    const leftovers = pendingSteers
-      .filter((item) => !seenSteerIds.current.has(item.id))
-      .map((item) => item.text);
-    // 主动停止后不再补发：id 标记为已处理，避免 busy→idle 的兜底逻辑再次发送。
-    for (const item of pendingSteers) seenSteerIds.current.add(item.id);
-    setPendingSteers([]);
-    await chat.stop();
-    if (sessionID) await client.session.interrupt(sessionID).catch(() => {});
-    return leftovers;
+    const active = sessionStore.getState().activeID;
+    return active ? sessionStore.getState().stop(active) : [];
   }
 
   async function renameSession(id: string, title: string) {
@@ -210,23 +135,28 @@ export function useLaneSession({
 
   async function deleteSession(id: string) {
     await client.session.delete(id);
+    sessionStore.getState().dispose(id);
     if (id !== sessionID) return;
     await newSession();
   }
 
   async function loadOlderMessages() {
-    if (!sessionID || !olderCursor || loadingOlder) return;
-    setLoadingOlder(true);
-    try {
-      const page = await client.session.messages(sessionID, {
-        limit: PAGE_SIZE,
-        cursor: olderCursor,
-      });
-      chat.setMessages([...(page.data as UIMessage[]), ...chat.messages]);
-      setOlderCursor(page.next);
-    } finally {
-      setLoadingOlder(false);
-    }
+    const active = sessionStore.getState().activeID;
+    if (active) await sessionStore.getState().loadOlder(active);
+  }
+
+  /** 改当前会话的模型，同时记成全局默认，供新建会话初始化。 */
+  function selectModel(model: SavedModel | null) {
+    const active = sessionStore.getState().activeID;
+    if (active) sessionStore.getState().setModel(active, model);
+    useAppStore.getState().setModel(model);
+  }
+
+  /** 改当前会话的权限模式，同时记成全局默认。 */
+  function selectPermissionMode(mode: PermissionMode) {
+    const active = sessionStore.getState().activeID;
+    if (active) sessionStore.getState().setPermissionMode(active, mode);
+    useAppStore.getState().setPermissionMode(mode);
   }
 
   const queue: ApprovalRequest[] = messages.flatMap((message) => {
@@ -251,11 +181,9 @@ export function useLaneSession({
 
   function reply(decision: 'once' | 'always' | 'reject') {
     const request = queue[0];
-    if (!request) return;
-    void chat.addToolApprovalResponse({
-      id: request.id,
-      approved: decision !== 'reject',
-    });
+    const active = sessionStore.getState().activeID;
+    if (!request || !active) return;
+    sessionStore.getState().replyApproval(active, request.id, decision !== 'reject');
   }
 
   async function replyForm(answer: Record<string, unknown>) {
@@ -271,41 +199,6 @@ export function useLaneSession({
   }
 
   const forms = formsFromUIMessages(messages);
-
-  // 送达后从 pending 里移除：steering part 会出现在 assistant 消息中。
-  useEffect(() => {
-    if (!pendingSteers.length) return;
-    const pendingIDs = new Set(pendingSteers.map((item) => item.id));
-    for (let i = messages.length - 1; i >= 0 && pendingIDs.size > 0; i--) {
-      const message = messages[i];
-      if (message.role !== 'assistant') continue;
-      for (const part of message.parts) {
-        if (part.type === 'steering-message' && pendingIDs.delete(part.id)) {
-          seenSteerIds.current.add(part.id);
-        }
-      }
-    }
-    if (pendingIDs.size !== pendingSteers.length) {
-      setPendingSteers((current) => current.filter((item) => !seenSteerIds.current.has(item.id)));
-    }
-  }, [messages, pendingSteers]);
-
-  // 本轮结束仍有没送达的追问：合并成一条普通消息补发，避免内容丢失。
-  const wasBusy = useRef(false);
-  useEffect(() => {
-    const previous = wasBusy.current;
-    wasBusy.current = busy;
-    if (!previous || busy) return;
-    // 审批/表单暂停不算本轮结束，补发会打乱挂起的工具调用。
-    if (queue.length > 0 || forms.length > 0) return;
-    const leftovers = pendingSteers.filter((item) => !seenSteerIds.current.has(item.id));
-    if (!leftovers.length) return;
-    const ids = new Set(leftovers.map((item) => item.id));
-    for (const id of ids) seenSteerIds.current.add(id);
-    setPendingSteers((current) => current.filter((item) => !ids.has(item.id)));
-    void send(leftovers.map((item) => item.text).join('\n\n'));
-  }, [busy, pendingSteers, queue.length, forms.length, send]);
-
   const status = chat.error || bootError ? 'offline' : sessionID ? 'online' : 'connecting';
 
   return {
@@ -324,9 +217,10 @@ export function useLaneSession({
       chat.clearError();
       setBootError(null);
     },
+    sessionStore,
     send,
     steer,
-    pendingSteerTexts: pendingSteers.map((item) => item.text),
+    pendingSteerTexts: meta?.runState.pendingSteerTexts ?? [],
     selectSession,
     newSession,
     renameSession,
@@ -336,12 +230,17 @@ export function useLaneSession({
     replyForm,
     cancelForm,
     regenerate,
-    hasOlderMessages: olderCursor !== null,
-    loadingOlderMessages: loadingOlder,
+    hasOlderMessages: meta ? meta.olderCursor !== null : false,
+    loadingOlderMessages: meta?.loadingOlder ?? false,
     loadOlderMessages,
-    model: displayModel(selectedModel, messages),
-    agentID,
-    setModel,
-    setAgent: setAgentID,
+    model: displayModel(meta?.model ?? defaultModel, messages),
+    permissionMode: meta?.permissionMode ?? defaultPermissionMode,
+    agentID: meta?.agentID ?? null,
+    setModel: selectModel,
+    setPermissionMode: selectPermissionMode,
+    setAgent: (id: string | null) => {
+      const active = sessionStore.getState().activeID;
+      if (active) sessionStore.getState().setAgent(active, id);
+    },
   };
 }

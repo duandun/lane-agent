@@ -1398,3 +1398,74 @@ describe('/v1/sessions/:id/steer', () => {
     expect(JSON.stringify(assistant)).toContain('s1');
   });
 });
+
+describe('/v1/chat 并发会话', () => {
+  it('不同 session 可以同时流式运行，同一 session 再次请求 409', async () => {
+    const releases: Array<() => void> = [];
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () => {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        releases.push(release);
+        const id = `t${releases.length}`;
+        return {
+          stream: new ReadableStream({
+            async start(c) {
+              c.enqueue({ type: 'text-start', id });
+              c.enqueue({ type: 'text-delta', id, delta: 'ok' });
+              await gate;
+              c.enqueue({ type: 'text-end', id });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: usage(),
+              });
+              c.close();
+            },
+          }),
+        } as any;
+      },
+    });
+    const { baseUrl, token } = await start(model);
+    const a = await createSession(baseUrl, token);
+    const b = await createSession(baseUrl, token);
+    const headers = { ...auth(token), 'content-type': 'application/json' };
+    // message.id 是全局主键，两个会话要用不同的 id（真实场景由渲染端生成 UUID）。
+    const post = (sessionID: string, messageID: string) =>
+      fetch(`${baseUrl}/v1/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sessionID,
+          messages: [{ id: messageID, role: 'user', parts: [{ type: 'text', text: 'x' }] }],
+        }),
+      });
+
+    const resA = await post(a.id, 'ua');
+    expect(resA.status).toBe(200);
+    const resB = await post(b.id, 'ub');
+    expect(resB.status).toBe(200);
+    expect((await post(a.id, 'ua2')).status).toBe(409);
+
+    const readerA = resA.body!.getReader();
+    const readerB = resB.body!.getReader();
+    expect((await readerA.read()).done).toBe(false);
+    expect((await readerB.read()).done).toBe(false);
+    for (const release of releases) release();
+
+    const drain = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+      const decoder = new TextDecoder();
+      let text = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      return text;
+    };
+    expect(await drain(readerA)).toContain('[DONE]');
+    expect(await drain(readerB)).toContain('[DONE]');
+  });
+});

@@ -118,11 +118,12 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     cancelForm,
     regenerate,
     model,
+    setModel,
+    permissionMode,
+    setPermissionMode,
     setAgent,
   } = useLaneSession({ client, conn, location: conn.directory });
   const projectID = workspaceID;
-  const permissionMode = useAppStore((state) => state.permissionMode);
-  const setPermissionMode = useAppStore((state) => state.setPermissionMode);
   const permissionItem =
     PERMISSION_ITEMS.find((item) => item.key === permissionMode) ?? PERMISSION_ITEMS[0];
   const loadingMessages = !sessionID;
@@ -188,6 +189,20 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const [selectedSkill, setSelectedSkill] = useState<SkillInfo | null>(null);
   const canSaveSkill = useMemo(() => hasTurnOperation(blocks), [blocks]);
   const senderRef = useRef<ComponentRef<typeof Sender>>(null);
+
+  // 切换会话时清空草稿、技能和附件，避免把上一会话的输入带到新会话。
+  const clearAttachmentsRef = useRef(attachments.clear);
+  clearAttachmentsRef.current = attachments.clear;
+  const previousSession = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = previousSession.current;
+    previousSession.current = sessionID;
+    if (previous && previous !== sessionID) {
+      setDraft('');
+      setSelectedSkill(null);
+      clearAttachmentsRef.current();
+    }
+  }, [sessionID]);
   async function submit(text: string) {
     const value = text.trim();
     if (!value) return;
@@ -284,7 +299,6 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
 
   // 点会话：目录不同就先切连接目录，并让新的聊天实例打开这一条。
   function selectWorkspaceSession(session: SessionInfo) {
-    if (busy) return;
     if (session.location !== conn.directory) {
       setPending({ sessionID: session.id });
       connect({ ...conn, directory: session.location });
@@ -294,7 +308,6 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   }
 
   function newWorkspaceSession(project: Workspace) {
-    if (busy) return;
     if (project.id !== projectID) {
       setPending({ create: true });
       connect({ ...conn, directory: project.canonical });
@@ -604,10 +617,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 footer={
                   <Flex align="center" justify="space-between" gap={8}>
                     <Flex align="center" gap={6}>
-                      <AttachmentButton
-                        onClick={attachments.open}
-                        disabled={!sessionID}
-                      />
+                      <AttachmentButton onClick={attachments.open} disabled={!sessionID} />
                       <SkillPicker
                         skills={skills}
                         selected={selectedSkill}
@@ -647,6 +657,8 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                     <ModelPicker
                       client={client}
                       location={conn.directory}
+                      model={model}
+                      setModel={setModel}
                       onOptionsChange={setAgentModelOptions}
                     />
                   </Flex>
