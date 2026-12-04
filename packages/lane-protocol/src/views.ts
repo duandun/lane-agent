@@ -30,6 +30,14 @@ export type TerminalViewProps = {
   code?: number;
 };
 
+/** grep 的单条匹配；路径相对工作区，行号从 1 开始。 */
+export type SearchMatch = { path: string; line: number; text: string };
+
+/** 搜索视图：grep 按文件分组，glob 是路径列表；total 供头部展示。 */
+export type SearchViewProps =
+  | { mode: 'grep'; pattern: string; matches: SearchMatch[]; total: number }
+  | { mode: 'glob'; pattern: string; files: string[]; total: number };
+
 /**
  * write/edit 的纯 presenter：只从工具输入提取路径和前后文本，不读文件、不访问会话。
  * 没有任何改动（例如写空文件）时返回 null，与现有卡片的行为一致。
@@ -73,4 +81,46 @@ export function terminalView(name: string, input: unknown, output: unknown): Vie
     if (typeof value.code === 'number') props.code = value.code;
   }
   return { kind: 'terminal', version: 1, props };
+}
+
+/**
+ * grep/glob 的纯 presenter：结果来自已落库的工具输出，只做结构校验和总计。
+ * 运行中还没有输出时不生成视图，继续走普通活动行。
+ */
+export function searchView(name: string, input: unknown, output: unknown): ViewDescriptor | null {
+  if (!output || typeof output !== 'object') return null;
+  const rawPattern =
+    input && typeof input === 'object' ? (input as { pattern?: unknown }).pattern : undefined;
+  if (typeof rawPattern !== 'string' || !rawPattern) return null;
+  const pattern = rawPattern;
+
+  if (name === 'grep') {
+    const raw = (output as { matches?: unknown }).matches;
+    if (!Array.isArray(raw)) return null;
+    const matches: SearchMatch[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const value = item as Record<string, unknown>;
+      if (typeof value.path !== 'string' || typeof value.line !== 'number') continue;
+      matches.push({ path: value.path, line: value.line, text: String(value.text ?? '') });
+    }
+    return {
+      kind: 'search',
+      version: 1,
+      props: { mode: 'grep', pattern, matches, total: matches.length },
+    };
+  }
+
+  if (name === 'glob') {
+    const raw = (output as { files?: unknown }).files;
+    if (!Array.isArray(raw)) return null;
+    const files = raw.filter((item): item is string => typeof item === 'string');
+    return {
+      kind: 'search',
+      version: 1,
+      props: { mode: 'glob', pattern, files, total: files.length },
+    };
+  }
+
+  return null;
 }

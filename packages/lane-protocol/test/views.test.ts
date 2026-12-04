@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileDiffView, terminalView, ViewDescriptorSchema } from '@lane/lane-protocol';
+import { fileDiffView, searchView, terminalView, ViewDescriptorSchema } from '@lane/lane-protocol';
 
 describe('ViewDescriptorSchema', () => {
   it('接受 kind/version/props/actions', () => {
@@ -63,5 +63,54 @@ describe('terminalView presenter', () => {
     });
     expect(terminalView('write', { command: 'ls' }, undefined)).toBeNull();
     expect(terminalView('bash', {}, undefined)).toBeNull();
+  });
+});
+
+describe('searchView presenter', () => {
+  it('grep 保留路径/行号/文本并给出总数', () => {
+    expect(
+      searchView(
+        'grep',
+        { pattern: 'beta' },
+        {
+          matches: [
+            { path: 'a.ts', line: 2, text: 'beta' },
+            { path: 'a.ts', line: 5, text: 'beta2' },
+            { path: 'b.ts', line: 1, text: 'beta' },
+          ],
+        }
+      )
+    ).toEqual({
+      kind: 'search',
+      version: 1,
+      props: {
+        mode: 'grep',
+        pattern: 'beta',
+        matches: [
+          { path: 'a.ts', line: 2, text: 'beta' },
+          { path: 'a.ts', line: 5, text: 'beta2' },
+          { path: 'b.ts', line: 1, text: 'beta' },
+        ],
+        total: 3,
+      },
+    });
+  });
+
+  it('glob 给出路径列表和文件数；空结果也生成视图', () => {
+    expect(searchView('glob', { pattern: '*.ts' }, { files: ['a.ts', 'b.ts'] })).toEqual({
+      kind: 'search',
+      version: 1,
+      props: { mode: 'glob', pattern: '*.ts', files: ['a.ts', 'b.ts'], total: 2 },
+    });
+    expect(searchView('glob', { pattern: '*.md' }, { files: [] })).toMatchObject({
+      props: { files: [], total: 0 },
+    });
+  });
+
+  it('运行中没有输出、输出不合法或非 grep/glob 时返回 null', () => {
+    expect(searchView('grep', { pattern: 'x' }, undefined)).toBeNull();
+    expect(searchView('grep', { pattern: '' }, { matches: [] })).toBeNull();
+    expect(searchView('grep', { pattern: 'x' }, { files: [] })).toBeNull();
+    expect(searchView('read', { pattern: 'x' }, { matches: [] })).toBeNull();
   });
 });

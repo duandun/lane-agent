@@ -1,5 +1,6 @@
 import type { ViewDescriptor } from '@lane/lane-protocol';
 import FileChange from './FileChange';
+import SearchView from './SearchView';
 import TerminalView from './TerminalView';
 import type { ToolStatus } from '../lib/blocks';
 import { fileDiffFromViewProps } from '../lib/diff';
@@ -29,6 +30,7 @@ function ViewFallback({ descriptor }: { descriptor: ViewDescriptor }) {
 export const viewRegistry = createViewRegistry([
   { kind: 'file-diff', version: 1, component: FileDiffView },
   { kind: 'terminal', version: 1, component: TerminalView },
+  { kind: 'search', version: 1, component: SearchView },
 ]);
 
 export default function ViewRenderer({

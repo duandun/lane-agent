@@ -3,7 +3,7 @@ import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
-import { fileDiffView, terminalView } from '@lane/lane-protocol';
+import { fileDiffView, searchView, terminalView } from '@lane/lane-protocol';
 import { extractDocumentText } from './documents';
 
 import type { PluginTool, ToolContext } from '@lane/lane-plugin';
@@ -252,6 +252,10 @@ export function makeFileTools(
         'Search workspace files line by line with a regex; returns matching files, line numbers, and text',
       schema: grepSchema,
       requiresPermission: false,
+      present(input, output) {
+        const view = searchView('grep', input, output);
+        return view ? [view] : undefined;
+      },
       async execute(input) {
         const { pattern, path: p } = grepSchema.parse(input);
         const target = await resolveWithin(root, p ?? '.');
@@ -285,6 +289,10 @@ export function makeFileTools(
       description: 'List workspace files matching a glob pattern (forward-slash separated)',
       schema: globSchema,
       requiresPermission: false,
+      present(input, output) {
+        const view = searchView('glob', input, output);
+        return view ? [view] : undefined;
+      },
       async execute(input) {
         const { pattern } = globSchema.parse(input);
         // glob 模式含通配段（如 **），不能 realpath，只做词法校验；结果由 fast-glob 以 cwd=root 产出，天然在 root 内。
