@@ -45,7 +45,7 @@ import {
 import { readInstructions, type LaneConfig } from './config';
 import type { AskForm } from './forms';
 import { catalog, defaultModelRef, selectModel, type ModelResolver } from './models';
-import { resolveSkills, SkillNotFoundError } from './skills';
+import { SkillNotFoundError, type ResolvedSkill } from './skills';
 import type { KernelTool } from './tools';
 import { isDeepSeekBaseURL } from './websearch';
 import type { ToolRuntimeContext } from '@lane/lane-plugin';
@@ -128,25 +128,6 @@ export function buildAgentTools(tools: Record<string, KernelTool>): ToolSet {
   return out;
 }
 
-export type PermissionMode = 'read-only' | 'workspace' | 'full';
-
-/**
- * read-only：write/bash 都审批；workspace：工作区内 write 免审批，bash 仍审批；
- * full：全部免审批。read/grep/glob 本身 requiresPermission=false。
- */
-function approvalConfig(
-  tools: Record<string, KernelTool>,
-  mode: PermissionMode
-): Record<string, 'user-approval'> {
-  const approval: Record<string, 'user-approval'> = {};
-  for (const [name, t] of Object.entries(tools)) {
-    if (!t.requiresPermission || mode === 'full') continue;
-    if (mode === 'workspace' && (name === 'write' || name === 'edit')) continue;
-    approval[name] = 'user-approval';
-  }
-  return approval;
-}
-
 /** 透传模型流，并在每步第一个 text/reasoning delta 时记录 firstToken。 */
 function mergeTextStream(
   result: {
@@ -209,7 +190,6 @@ export type RunChatInput = {
   /** 单轮最多模型 step 数；不传表示不限制（模型不再调用工具即结束）。 */
   maxSteps?: number;
   agentID?: string;
-  permissionMode?: PermissionMode;
   context?: string[];
   compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
   askForm?: AskForm;
@@ -217,6 +197,8 @@ export type RunChatInput = {
   tools?: Record<string, KernelTool>;
   /** 按本轮运行上下文解析插件工具；服务端用它提供文件/搜索/shell/web 工具。 */
   toolResolver?: (context: ToolRuntimeContext) => Record<string, KernelTool>;
+  /** 插件策略判断某个工具本次是否需要审批；缺省时 requiresPermission=true 就审批。 */
+  requiresApproval?: (tool: KernelTool) => boolean;
   onError?: (error: unknown) => void;
   abortSignal?: AbortSignal;
   /** 运行中追问；在下个 step 边界注入。 */
@@ -275,6 +257,12 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     askForm: input.askForm,
   });
   Object.assign(kernelTools, resolved, input.tools);
+  const requiresApproval =
+    input.requiresApproval ?? ((tool: KernelTool) => tool.requiresPermission);
+  const toolApproval: Record<string, 'user-approval'> = {};
+  for (const [name, tool] of Object.entries(kernelTools)) {
+    if (requiresApproval(tool)) toolApproval[name] = 'user-approval';
+  }
   const tools = buildAgentTools(kernelTools);
   const steps: LaneStep[] = [];
   const context = input.context ?? ['system', ...(input.agentID ? [`agent:${input.agentID}`] : [])];
@@ -316,7 +304,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     stopWhen: input.maxSteps ? stepCountIs(input.maxSteps) : () => false,
     maxRetries: 0,
     maxOutputTokens: outputBudget(input.modelInfo.limit),
-    toolApproval: approvalConfig(kernelTools, input.permissionMode ?? 'read-only'),
+    toolApproval,
     prepareStep: ({ messages }) => {
       if (JSON.stringify(messages).length / 2 <= budget) return undefined;
       return {
@@ -450,7 +438,6 @@ export type StartChatInput = {
   modelRef?: ModelRef;
   agentID?: string;
   skillIDs: string[];
-  permissionMode?: PermissionMode;
   instructionPaths: string[];
   configPaths: string[];
   skillsRoot: string;
@@ -462,6 +449,10 @@ export type StartChatInput = {
   tools?: Record<string, KernelTool>;
   /** 动态工具：按本轮运行上下文解析插件工具。 */
   toolResolver?: (context: ToolRuntimeContext) => Record<string, KernelTool>;
+  /** 插件策略判断某个工具本次是否需要审批。 */
+  requiresApproval?: (tool: KernelTool) => boolean;
+  /** 插件技能来源解析技能正文；没有来源时非空技能请求会失败。 */
+  resolveSkills?: (ids: string[], root: string) => Promise<ResolvedSkill[]>;
   abortSignal: AbortSignal;
   /** 压缩后把新历史写回存储。 */
   persistHistory: (messages: LaneMessage[]) => void | Promise<void>;
@@ -514,9 +505,12 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   // 闭包里的 startRun 需要确定类型，先收窄成非 undefined 的别名。
   const languageModel: LanguageModel = model;
 
-  let skills: Array<{ id: string; name: string; text: string }>;
+  let skills: ResolvedSkill[];
   try {
-    skills = await resolveSkills(input.skillIDs, input.skillsRoot);
+    if (input.skillIDs.length > 0 && !input.resolveSkills) {
+      return failure(500, 'internal', '技能来源不可用');
+    }
+    skills = input.resolveSkills ? await input.resolveSkills(input.skillIDs, input.skillsRoot) : [];
   } catch (error) {
     if (error instanceof SkillNotFoundError) {
       return failure(400, 'invalid-request', error.message);
@@ -592,12 +586,12 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       deepseekSearchKey,
       maxSteps: agent?.steps,
       agentID: input.agentID,
-      permissionMode: input.permissionMode,
       context,
       ...(compaction ? { compaction } : {}),
       askForm: input.askForm,
       tools: input.tools,
       toolResolver: input.toolResolver,
+      requiresApproval: input.requiresApproval,
       onError: (error) => {
         lastError = error;
       },

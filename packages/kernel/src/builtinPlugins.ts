@@ -1,6 +1,8 @@
 import type { LanePlugin } from '@lane/lane-plugin';
 import { makeQuestionTool, type AskForm } from './forms';
 import { openAICompatibleModelAdapter } from './models';
+import { permissionModePolicy } from './policy';
+import { localSkillSource } from './skills';
 import { makeFileTools } from './tools';
 import { makeWebSearchTool } from './websearch';
 
@@ -40,6 +42,38 @@ export function createShellToolsPlugin(): LanePlugin {
         name: 'bash',
         create: ({ root }) => makeFileTools(root).bash,
       });
+    },
+  };
+}
+
+/** 内置权限策略插件：permissionMode 三档审批规则。 */
+export function createPermissionPolicyPlugin(): LanePlugin {
+  return {
+    manifest: {
+      id: 'lane.policy.permission-mode',
+      version: '0.0.0',
+      apiVersion: '1',
+      kind: 'policy',
+      permissions: [],
+    },
+    setup(ctx) {
+      ctx.policy.register(permissionModePolicy);
+    },
+  };
+}
+
+/** 内置技能来源插件：~/.agents/skills 本地目录。 */
+export function createLocalSkillPlugin(): LanePlugin {
+  return {
+    manifest: {
+      id: 'lane.skill.local',
+      version: '0.0.0',
+      apiVersion: '1',
+      kind: 'skill-source',
+      permissions: ['fs.read', 'fs.write'],
+    },
+    setup(ctx) {
+      ctx.skills.register(localSkillSource);
     },
   };
 }

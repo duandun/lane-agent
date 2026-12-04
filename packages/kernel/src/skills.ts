@@ -215,3 +215,26 @@ export async function saveSkill(root: string, input: SaveSkillInput): Promise<Sa
   await writeFile(file, content, 'utf8');
   return { ok: true, path: file };
 }
+
+/** 已解析的技能正文。 */
+export type ResolvedSkill = { id: string; name: string; text: string };
+
+/** 技能来源：列表、保存和按 id 读取正文；本地文件系统是默认实现。 */
+export type SkillSource = {
+  /** 来源 id，例如 local。 */
+  id: string;
+  /** 列出可用技能；root 缺省时用 ~/.agents/skills。 */
+  list(root?: string): Promise<SkillEntry[]> | SkillEntry[];
+  /** 保存 SKILL.md；返回现有成功/失败结构。 */
+  save(root: string, input: SaveSkillInput): Promise<SaveSkillResult>;
+  /** 按 id 读取技能正文；缺失时抛 SkillNotFoundError。 */
+  resolve(ids: string[], root?: string): Promise<ResolvedSkill[]>;
+};
+
+/** 内置本地技能来源。 */
+export const localSkillSource: SkillSource = {
+  id: 'local',
+  list: (root) => listSkills(root),
+  save: (root, input) => saveSkill(root, input),
+  resolve: (ids, root) => resolveSkills(ids, root),
+};

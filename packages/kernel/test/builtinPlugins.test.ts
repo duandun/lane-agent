@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { createPluginHost } from '@lane/lane-plugin';
 import {
   createFileToolsPlugin,
+  createLocalSkillPlugin,
   createOpenAICompatibleModelPlugin,
+  createPermissionPolicyPlugin,
   createQuestionToolPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
@@ -88,5 +90,48 @@ describe('内置工具插件', () => {
 
     host.unload('lane.model.openai-compatible');
     expect(host.models()).toEqual([]);
+  });
+});
+
+describe('内置策略与技能来源插件', () => {
+  it('权限策略插件实现三档审批，卸载后消失', () => {
+    const host = createPluginHost();
+    expect(host.load(createPermissionPolicyPlugin()).ok).toBe(true);
+    const [policy] = host.policies() as Array<{
+      id: string;
+      requiresApproval(
+        tool: { name: string; requiresPermission: boolean },
+        context: { permissionMode: 'read-only' | 'workspace' | 'full' }
+      ): boolean;
+    }>;
+    const tool = (name: string, requiresPermission = true) => ({ name, requiresPermission });
+
+    expect(policy.id).toBe('permission-mode');
+    expect(policy.requiresApproval(tool('read', false), { permissionMode: 'read-only' })).toBe(
+      false
+    );
+    expect(policy.requiresApproval(tool('write'), { permissionMode: 'read-only' })).toBe(true);
+    expect(policy.requiresApproval(tool('write'), { permissionMode: 'workspace' })).toBe(false);
+    expect(policy.requiresApproval(tool('bash'), { permissionMode: 'workspace' })).toBe(true);
+    expect(policy.requiresApproval(tool('bash'), { permissionMode: 'full' })).toBe(false);
+
+    host.unload('lane.policy.permission-mode');
+    expect(host.policies()).toEqual([]);
+  });
+
+  it('本地技能来源插件注册与卸载', () => {
+    const host = createPluginHost();
+    expect(host.load(createLocalSkillPlugin()).ok).toBe(true);
+    const [source] = host.skills() as Array<{
+      id: string;
+      list(root?: string): unknown;
+      resolve(ids: string[], root?: string): unknown;
+    }>;
+    expect(source.id).toBe('local');
+    expect(typeof source.list).toBe('function');
+    expect(typeof source.resolve).toBe('function');
+
+    host.unload('lane.skill.local');
+    expect(host.skills()).toEqual([]);
   });
 });

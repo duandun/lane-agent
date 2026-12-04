@@ -48,7 +48,9 @@ import { listAgents } from './agents';
 import { requireToken } from './auth';
 import {
   createFileToolsPlugin,
+  createLocalSkillPlugin,
   createOpenAICompatibleModelPlugin,
+  createPermissionPolicyPlugin,
   createQuestionToolPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
@@ -72,8 +74,9 @@ import { openSqliteStorage } from './storage/sqlite';
 import type { AskForm } from './forms';
 import { LocationError, resolveLocation } from './locations';
 import { catalog, type KernelModelAdapter, type ModelResolver } from './models';
-import { listSkills, saveSkill, skillInfo } from './skills';
-import { resolveWithin } from './tools';
+import type { ApprovalPolicy } from './policy';
+import { skillInfo, type SkillSource } from './skills';
+import { resolveWithin, type KernelTool } from './tools';
 
 export { issueToken } from './auth';
 
@@ -129,6 +132,8 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     createWebSearchToolsPlugin(),
     createQuestionToolPlugin(),
     createOpenAICompatibleModelPlugin(),
+    createPermissionPolicyPlugin(),
+    createLocalSkillPlugin(),
   ]) {
     const loaded = plugins.load(plugin);
     if (!loaded.ok) {
@@ -221,6 +226,17 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
 
   const configOf = (location: string) =>
     loadLaneConfig({ globalPath: opts.configPath, location }).config;
+
+  /** 当前激活的技能来源；后加载的插件可覆盖。 */
+  const skillSourceOf = (): SkillSource | undefined => (plugins.skills() as SkillSource[])[0];
+
+  /** 用权限策略构建本轮的工具审批判定；无策略时要求所有 requiresPermission 工具审批。 */
+  const approvalOf = (permissionMode: 'read-only' | 'workspace' | 'full') => {
+    const policies = plugins.policies() as ApprovalPolicy[];
+    const policy = policies.find((item) => item.id === 'permission-mode') ?? policies[0];
+    return (tool: KernelTool) =>
+      policy ? policy.requiresApproval(tool, { permissionMode }) : tool.requiresPermission;
+  };
 
   /** 反向遍历适配器，后加载的插件可覆盖内置实现。 */
   const resolveModel: ModelResolver = (entry, options) => {
@@ -405,8 +421,10 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     '/v1/skills',
     route(async (req, res) => {
       await locationOf(req.query.location);
+      const source = skillSourceOf();
+      const entries = source ? await source.list(skillsRoot) : [];
       res.json({
-        data: listSkills(skillsRoot).map((entry) => entry.info),
+        data: entries.map((entry) => entry.info),
         ...skillInfo(skillsRoot),
       });
     })
@@ -417,7 +435,9 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     route(async (req, res) => {
       const parsed = SaveSkillRequestSchema.safeParse(req.body);
       if (!parsed.success) return fail(res, 400, 'invalid-request', '技能参数不合法');
-      res.json(await saveSkill(skillsRoot, parsed.data));
+      const source = skillSourceOf();
+      if (!source?.save) return fail(res, 500, 'internal', '技能来源不可用');
+      res.json(await source.save(skillsRoot, parsed.data));
     })
   );
 
@@ -861,7 +881,6 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
             modelRef: body.model as { providerID: string; id: string } | undefined,
             agentID,
             skillIDs,
-            permissionMode,
             instructionPaths: loaded.instructionPaths,
             configPaths: [opts.configPath, join(location, '.lane', 'lane.json')],
             skillsRoot,
@@ -869,6 +888,10 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
             summarize: opts.summarize,
             askForm,
             toolResolver: (context) => plugins.resolveTools(context),
+            requiresApproval: approvalOf(permissionMode),
+            resolveSkills: skillSourceOf()
+              ? (ids, root) => skillSourceOf()!.resolve(ids, root)
+              : undefined,
             abortSignal: abort.signal,
             steering: state.steering,
             dev: opts.dev,

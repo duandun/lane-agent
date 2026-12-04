@@ -200,6 +200,10 @@ export type PluginHost = {
   resolveTools(context: ToolRuntimeContext): Record<string, PluginTool>;
   /** 已加载插件注册的模型适配器，按加载顺序返回。 */
   models(): ModelAdapter[];
+  /** 已加载插件注册的权限策略，按加载顺序返回。 */
+  policies(): unknown[];
+  /** 已加载插件注册的技能来源，按加载顺序返回。 */
+  skills(): unknown[];
   /** 触发宿主事件；监听异常会被隔离。 */
   emit(name: string, ...args: unknown[]): void;
 };
@@ -531,5 +535,17 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       .flatMap((entry) => entry.models);
   }
 
-  return { load, unload, snapshot, resolveTools, models, emit };
+  function policies(): unknown[] {
+    return [...entries.values()]
+      .filter((entry) => entry.status === 'loaded')
+      .flatMap((entry) => entry.policies);
+  }
+
+  function skills(): unknown[] {
+    return [...entries.values()]
+      .filter((entry) => entry.status === 'loaded')
+      .flatMap((entry) => entry.skills);
+  }
+
+  return { load, unload, snapshot, resolveTools, models, policies, skills, emit };
 }
