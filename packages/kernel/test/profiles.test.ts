@@ -86,4 +86,25 @@ describe('内置 profile', () => {
     expect(health.status).toBe(200);
     expect((await health.json()).capabilities).toContain('plugins');
   });
+
+  it('诊断可按 profile 查看插件、状态和注册项', async () => {
+    const { baseUrl, token, snapshot } = await start('desktop-local');
+    const headers = { Authorization: `Bearer ${token}` };
+    const res = await fetch(`${baseUrl}/v1/plugins?profile=headless`, { headers });
+    const headless = (await res.json()) as {
+      profile?: string;
+      plugins: Array<{ id: string; status: string; registrations: { tools: string[] } }>;
+    };
+    expect(headless.profile).toBe('headless');
+    expect(headless.plugins.map((plugin) => plugin.id)).toContain('lane.skill.local');
+    expect(headless.plugins.every((plugin) => plugin.status === 'loaded')).toBe(true);
+    expect(
+      headless.plugins.find((plugin) => plugin.id === 'lane.tool.fs')?.registrations.tools
+    ).toEqual(['read', 'write', 'edit']);
+    // 查询其他 profile 不改变当前宿主的加载状态。
+    expect(snapshot.profile).toBe('desktop-local');
+
+    const missing = await fetch(`${baseUrl}/v1/plugins?profile=nope`, { headers });
+    expect(missing.status).toBe(404);
+  });
 });

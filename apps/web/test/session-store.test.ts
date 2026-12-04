@@ -109,6 +109,20 @@ describe('createSessionStore', () => {
     expect(hasApprovalRequest([])).toBe(false);
   });
 
+  it('replyApproval 把允许/拒绝转成单次布尔响应', () => {
+    const store = createSessionStore(conn, fakeClient().client);
+    store.getState().ensure('approval');
+    const chat = store.getState().chatFor('approval');
+    const spy = vi.spyOn(chat, 'addToolApprovalResponse');
+
+    store.getState().replyApproval('approval', 'ap1', true);
+    store.getState().replyApproval('approval', 'ap1', false);
+    expect(spy.mock.calls).toEqual([
+      [{ id: 'ap1', approved: true }],
+      [{ id: 'ap1', approved: false }],
+    ]);
+  });
+
   it('hasFormRequest 识别等待回答的 question 表单', () => {
     const messages = (type: string, state: string) =>
       [
