@@ -7,6 +7,7 @@ import {
   createFileToolsPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
+  createWebSearchToolsPlugin,
 } from '../src/builtinPlugins';
 
 describe('内置工具插件', () => {
@@ -40,6 +41,19 @@ describe('内置工具插件', () => {
     expect(tools.bash.requiresPermission).toBe(true);
 
     host.unload('lane.tool.shell');
+    expect(host.resolveTools({ root })).toEqual({});
+  });
+
+  it('web 插件注册 web_search，卸载后消失', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-web-'));
+    const host = createPluginHost();
+    expect(host.load(createWebSearchToolsPlugin()).ok).toBe(true);
+
+    const tools = host.resolveTools({ root, webSearchKey: 'exa-key' });
+    expect(Object.keys(tools)).toEqual(['web_search']);
+    expect(tools.web_search.requiresPermission).toBe(false);
+
+    host.unload('lane.tool.web');
     expect(host.resolveTools({ root })).toEqual({});
   });
 });

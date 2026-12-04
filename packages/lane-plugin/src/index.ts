@@ -93,6 +93,10 @@ export type ToolRuntimeContext = {
   root: string;
   /** 当前会话 id；按会话变化的工具会用到。 */
   sessionID?: string;
+  /** 本轮 Exa API key；没有时工具应回退到环境变量/匿名层。 */
+  webSearchKey?: string;
+  /** 本轮 DeepSeek Search API key；仅在模型属于官方 DeepSeek provider 时提供。 */
+  deepseekSearchKey?: string;
 };
 
 /** 一次工具注册：宿主按运行时上下文调用 create 得到实际工具。 */

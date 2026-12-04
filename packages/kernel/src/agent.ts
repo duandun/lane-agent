@@ -53,7 +53,8 @@ import {
 } from './models';
 import { resolveSkills, SkillNotFoundError } from './skills';
 import type { KernelTool } from './tools';
-import { isDeepSeekBaseURL, makeWebSearchTool } from './websearch';
+import { isDeepSeekBaseURL } from './websearch';
+import type { ToolRuntimeContext } from '@lane/lane-plugin';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
 export const SYSTEM = `You are Lane, a coding assistant running in the user's local workspace. Help the user inspect code, run commands, and modify files.
@@ -218,8 +219,10 @@ export type RunChatInput = {
   context?: string[];
   compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
   askForm?: AskForm;
-  /** 插件注册的工具；按名字覆盖内置默认工具。 */
+  /** 静态工具；测试/直接调用可用。 */
   tools?: Record<string, KernelTool>;
+  /** 按本轮运行上下文解析插件工具；服务端用它提供文件/搜索/shell/web 工具。 */
+  toolResolver?: (context: ToolRuntimeContext) => Record<string, KernelTool>;
   onError?: (error: unknown) => void;
   abortSignal?: AbortSignal;
   /** 运行中追问；在下个 step 边界注入。 */
@@ -268,17 +271,18 @@ function withoutIncompleteTools(messages: LaneMessage[]): LaneMessage[] {
 
 /** /v1/chat 的唯一运行入口：装配模型/工具/审批，跑 agent 并返回 UI stream 与折叠后的 assistant。 */
 export async function runChat(input: RunChatInput): Promise<ChatRun> {
-  const kernelTools: Record<string, KernelTool> = {
-    web_search: makeWebSearchTool({
-      apiKey: input.webSearchKey,
-      deepseekApiKey: input.deepseekSearchKey,
-    }),
-  };
+  const kernelTools: Record<string, KernelTool> = {};
   if (input.askForm) {
     kernelTools.question = makeQuestionTool(input.sessionID, input.askForm);
   }
-  // 插件工具最后合并，允许覆盖同名内置工具。
-  Object.assign(kernelTools, input.tools);
+  // 插件工具按本轮上下文解析；静态工具最后合并，便于测试覆盖。
+  const resolved = input.toolResolver?.({
+    root: input.root,
+    sessionID: input.sessionID,
+    webSearchKey: input.webSearchKey,
+    deepseekSearchKey: input.deepseekSearchKey,
+  });
+  Object.assign(kernelTools, resolved, input.tools);
   const tools = buildAgentTools(kernelTools);
   const steps: LaneStep[] = [];
   const context = input.context ?? ['system', ...(input.agentID ? [`agent:${input.agentID}`] : [])];
@@ -461,8 +465,10 @@ export type StartChatInput = {
   modelFactory?: ModelFactory;
   summarize?: Summarizer;
   askForm?: AskForm;
-  /** 插件注册的工具；按名字覆盖内置默认工具。 */
+  /** 静态工具；测试/直接调用可用。 */
   tools?: Record<string, KernelTool>;
+  /** 动态工具：按本轮运行上下文解析插件工具。 */
+  toolResolver?: (context: ToolRuntimeContext) => Record<string, KernelTool>;
   abortSignal: AbortSignal;
   /** 压缩后把新历史写回存储。 */
   persistHistory: (messages: LaneMessage[]) => void;
@@ -591,6 +597,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       ...(compaction ? { compaction } : {}),
       askForm: input.askForm,
       tools: input.tools,
+      toolResolver: input.toolResolver,
       onError: (error) => {
         lastError = error;
       },

@@ -1536,17 +1536,25 @@ describe('插件宿主', () => {
 
     const list = await (await fetch(`${baseUrl}/v1/plugins`, { headers: auth(token) })).json();
     expect(list.plugins.map((item: any) => item.id)).toEqual(
-      expect.arrayContaining(['lane.tool.fs', 'lane.tool.search', 'lane.tool.shell', 'test.echo'])
+      expect.arrayContaining([
+        'lane.tool.fs',
+        'lane.tool.search',
+        'lane.tool.shell',
+        'lane.tool.web',
+        'test.echo',
+      ])
     );
     const fsPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.fs');
     const searchPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.search');
     const shellPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.shell');
+    const webPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.web');
     expect(fsPlugin?.status).toBe('loaded');
     expect(fsPlugin?.registrations.tools).toEqual(
       expect.arrayContaining(['read', 'write', 'edit'])
     );
     expect(searchPlugin?.registrations.tools).toEqual(expect.arrayContaining(['grep', 'glob']));
     expect(shellPlugin?.registrations.tools).toEqual(['bash']);
+    expect(webPlugin?.registrations.tools).toEqual(['web_search']);
 
     const session = await createSession(baseUrl, token);
     const result = await chat(baseUrl, token, session.id, [userMsg('echo')]);
