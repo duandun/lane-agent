@@ -1,5 +1,6 @@
 import type { LanePlugin } from '@lane/lane-plugin';
 import { makeFileTools } from './tools';
+import { makeWebSearchTool } from './websearch';
 
 /** 内置文件工具插件：read/write/edit。工具工厂按请求的 workspace root 创建。 */
 export function createFileToolsPlugin(): LanePlugin {
@@ -36,6 +37,26 @@ export function createShellToolsPlugin(): LanePlugin {
       ctx.tools.register({
         name: 'bash',
         create: ({ root }) => makeFileTools(root).bash,
+      });
+    },
+  };
+}
+
+/** 内置 web 搜索插件：按本轮配置选择 Exa / DeepSeek / 匿名免费层。 */
+export function createWebSearchToolsPlugin(): LanePlugin {
+  return {
+    manifest: {
+      id: 'lane.tool.web',
+      version: '0.0.0',
+      apiVersion: '1',
+      kind: 'tool',
+      permissions: ['net'],
+    },
+    setup(ctx) {
+      ctx.tools.register({
+        name: 'web_search',
+        create: ({ webSearchKey, deepseekSearchKey }) =>
+          makeWebSearchTool({ apiKey: webSearchKey, deepseekApiKey: deepseekSearchKey }),
       });
     },
   };

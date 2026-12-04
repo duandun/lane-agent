@@ -50,6 +50,7 @@ import {
   createFileToolsPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
+  createWebSearchToolsPlugin,
 } from './builtinPlugins';
 import { loadLaneConfig } from './config';
 import {
@@ -135,6 +136,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     createFileToolsPlugin(),
     createSearchToolsPlugin(),
     createShellToolsPlugin(),
+    createWebSearchToolsPlugin(),
   ]) {
     const loaded = plugins.load(plugin);
     if (!loaded.ok) {
@@ -850,7 +852,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
             modelFactory: opts.modelFactory,
             summarize: opts.summarize,
             askForm,
-            tools: plugins.resolveTools({ root: location, sessionID }),
+            toolResolver: (context) => plugins.resolveTools(context),
             abortSignal: abort.signal,
             steering: state.steering,
             dev: opts.dev,
