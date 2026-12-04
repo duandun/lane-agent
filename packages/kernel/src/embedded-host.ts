@@ -33,7 +33,7 @@ export async function startLaneHost(input: LaneHostOptions): Promise<LaneHost> {
   }
 
   const { token } = issueToken(30 * 24 * 60 * 60 * 1000);
-  const app = createLaneServer({
+  const app = await createLaneServer({
     token,
     databasePath: join(input.dataDir, 'lane.db'),
     configPath,

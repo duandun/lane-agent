@@ -324,7 +324,7 @@ describe('配置路由', () => {
   async function start() {
     const { base, configPath, location } = await setup();
     const { token } = issueToken(60_000);
-    const app = createLaneServer({
+    const app = await createLaneServer({
       token,
       databasePath: join(base, 'kernel.db'),
       configPath,

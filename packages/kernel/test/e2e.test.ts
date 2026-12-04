@@ -59,7 +59,7 @@ async function start(dbPath: string): Promise<Started> {
     })
   );
   const { token } = issueToken(60_000);
-  const app = createLaneServer({
+  const app = await createLaneServer({
     token,
     databasePath: dbPath,
     configPath,

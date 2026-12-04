@@ -66,22 +66,8 @@ import {
   writeModel,
 } from './configApi';
 import { DEFAULT_AGENTS } from './defaults';
-import {
-  createSession,
-  deleteSession,
-  getSession,
-  InvalidCursorError,
-  listAllMessages,
-  listMessages,
-  listSessions,
-  mergeMessages,
-  MessageNotFoundError,
-  openDatabase,
-  replaceMessages,
-  updateSessionTitle,
-  type Database,
-  type StoredSession,
-} from './db';
+import { InvalidCursorError, MessageNotFoundError, type StoredSession } from '@lane/lane-plugin';
+import { openSqliteStorage } from './storage/sqlite';
 import type { AskForm } from './forms';
 import { LocationError, resolveLocation } from './locations';
 import { catalog, type ModelFactory } from './models';
@@ -129,9 +115,12 @@ function toInfo(s: StoredSession): SessionInfo {
  * 创建挂好路由与中间件的 express app；不 listen，由调用方 app.listen(port)。
  * 会话与消息持久化到 databasePath 指向的 SQLite 库，重启后仍在。
  */
-export function createLaneServer(opts: LaneServerOptions): Express {
+export async function createLaneServer(opts: LaneServerOptions): Promise<Express> {
   const app = express();
-  const db: Database = openDatabase(opts.databasePath);
+  const store = await openSqliteStorage({
+    dataDir: dirname(opts.databasePath),
+    config: { path: opts.databasePath },
+  });
   const plugins = createPluginHost();
   for (const plugin of [
     createFileToolsPlugin(),
@@ -224,8 +213,8 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     return state;
   };
 
-  const sessionInfo = (id: string): SessionInfo | undefined => {
-    const s = getSession(db, id);
+  const sessionInfo = async (id: string): Promise<SessionInfo | undefined> => {
+    const s = await store.getSession(id);
     return s ? toInfo(s) : undefined;
   };
 
@@ -686,7 +675,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         typeof req.query.location === 'string' && req.query.location
           ? await resolveLocation(req.query.location)
           : undefined;
-      const page = listSessions(db, { limit, cursor, archived, location });
+      const page = await store.listSessions({ limit, cursor, archived, location });
       res.json({ data: page.data.map(toInfo), next: page.next });
     })
   );
@@ -697,50 +686,59 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       const location = await locationOf(req.body?.location);
       const title =
         typeof req.body?.title === 'string' && req.body.title ? req.body.title : '新会话';
-      const info = toInfo(createSession(db, { location, title }));
+      const info = toInfo(await store.createSession({ location, title }));
       res.status(201).json(info);
     })
   );
 
-  app.get('/v1/sessions/:id', (req, res) => {
-    const info = sessionInfo(String(req.params.id));
-    if (!info) return fail(res, 404, 'not-found', '会话不存在');
-    res.json(info);
-  });
+  app.get(
+    '/v1/sessions/:id',
+    route(async (req, res) => {
+      const info = await sessionInfo(String(req.params.id));
+      if (!info) return fail(res, 404, 'not-found', '会话不存在');
+      res.json(info);
+    })
+  );
 
   app.get(
     '/v1/sessions/:id/messages',
     route(async (req, res) => {
       const id = String(req.params.id);
-      if (!getSession(db, id)) return fail(res, 404, 'not-found', '会话不存在');
+      if (!(await store.getSession(id))) return fail(res, 404, 'not-found', '会话不存在');
       const limit = Number(req.query.limit);
       const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
-      const page = listMessages(db, id, { limit, cursor });
+      const page = await store.listMessages(id, { limit, cursor });
       // 仓储按 seq 倒序翻页，响应页内翻回时间序；跨页整体仍是最新在前。
       res.json({ data: [...page.data].reverse(), next: page.next });
     })
   );
 
   // 重命名（设计里的 PATCH/POST 合并成 POST）
-  app.post('/v1/sessions/:id', (req, res) => {
-    const id = String(req.params.id);
-    if (!getSession(db, id)) return fail(res, 404, 'not-found', '会话不存在');
-    if (typeof req.body?.title !== 'string') {
-      return fail(res, 400, 'invalid-request', 'title 必须是字符串');
-    }
-    const updated = updateSessionTitle(db, id, req.body.title);
-    res.json(toInfo(updated!));
-  });
+  app.post(
+    '/v1/sessions/:id',
+    route(async (req, res) => {
+      const id = String(req.params.id);
+      if (!(await store.getSession(id))) return fail(res, 404, 'not-found', '会话不存在');
+      if (typeof req.body?.title !== 'string') {
+        return fail(res, 400, 'invalid-request', 'title 必须是字符串');
+      }
+      const updated = await store.updateSessionTitle(id, req.body.title);
+      res.json(toInfo(updated!));
+    })
+  );
 
-  app.delete('/v1/sessions/:id', (req, res) => {
-    const id = String(req.params.id);
-    if (!getSession(db, id)) return fail(res, 404, 'not-found', '会话不存在');
-    if (runningOf(id).running) return fail(res, 409, 'invalid-request', '会话正在运行', true);
-    cancelSessionForms(id);
-    deleteSession(db, id);
-    running.delete(id);
-    res.json({ ok: true });
-  });
+  app.delete(
+    '/v1/sessions/:id',
+    route(async (req, res) => {
+      const id = String(req.params.id);
+      if (!(await store.getSession(id))) return fail(res, 404, 'not-found', '会话不存在');
+      if (runningOf(id).running) return fail(res, 409, 'invalid-request', '会话正在运行', true);
+      cancelSessionForms(id);
+      await store.deleteSession(id);
+      running.delete(id);
+      res.json({ ok: true });
+    })
+  );
 
   // 唯一运行入口：body 里是完整 UIMessage 历史（含本轮 user 消息），
   // 审批、文本、工具结果都走 UI message stream，响应体供 useChat 消费。
@@ -760,12 +758,12 @@ export function createLaneServer(opts: LaneServerOptions): Express {
       let session: StoredSession;
       if (typeof body.sessionID === 'string' && body.sessionID) {
         sessionID = body.sessionID;
-        const existing = getSession(db, sessionID);
+        const existing = await store.getSession(sessionID);
         if (!existing) return fail(res, 404, 'not-found', '会话不存在');
         session = existing;
       } else {
         const location = await locationOf(body.location);
-        session = createSession(db, { location, title: '新会话' });
+        session = await store.createSession({ location, title: '新会话' });
         sessionID = session.id;
       }
       const state = runningOf(sessionID);
@@ -809,7 +807,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           : [];
 
         try {
-          mergeMessages(db, sessionID, validated.data, {
+          await store.mergeMessages(sessionID, validated.data, {
             ...(typeof body.truncateAfter === 'string' && body.truncateAfter
               ? { truncateAfter: body.truncateAfter }
               : {}),
@@ -822,8 +820,9 @@ export function createLaneServer(opts: LaneServerOptions): Express {
           throw error;
         }
 
-        const history = listAllMessages(db, sessionID);
-        if (sessionInfo(sessionID)!.title === '新会话') {
+        const history = await store.listAllMessages(sessionID);
+        const current = await store.getSession(sessionID);
+        if (current?.title === '新会话') {
           const first = history.find((message) => message.role === 'user');
           // 跳过用于模型的首行文件清单，标题取用户真正输入的文字。
           const text = first?.parts.find(
@@ -833,7 +832,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
                 'files'
           ) as { text?: unknown } | undefined;
           if (typeof text?.text === 'string' && text.text) {
-            updateSessionTitle(db, sessionID, text.text.slice(0, 30));
+            await store.updateSessionTitle(sessionID, text.text.slice(0, 30));
           }
         }
 
@@ -858,7 +857,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
             abortSignal: abort.signal,
             steering: state.steering,
             dev: opts.dev,
-            persistHistory: (messages) => replaceMessages(db, sessionID, messages),
+            persistHistory: (messages) => store.replaceMessages(sessionID, messages),
           });
         } catch {
           finish();
@@ -874,9 +873,9 @@ export function createLaneServer(opts: LaneServerOptions): Express {
         // 折叠完成（含失败但未中断时带 metadata.error 的 assistant）后按 id 合并写回；
         // 中断/取消时 msgs 为 undefined，保留已落库的客户端历史。
         void run.messages
-          .then((msgs) => {
+          .then(async (msgs) => {
             if (msgs && msgs.length > 0) {
-              mergeMessages(db, sessionID, msgs, { authoritativeMetadata: true });
+              await store.mergeMessages(sessionID, msgs, { authoritativeMetadata: true });
             }
           })
           .catch((err: unknown) => {
@@ -901,49 +900,60 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     })
   );
 
-  app.post('/v1/sessions/:id/forms/:formID/reply', (req, res) => {
-    const sessionID = String(req.params.id);
-    const formID = String(req.params.formID);
-    if (!getSession(db, sessionID)) return fail(res, 404, 'not-found', '会话不存在');
-    const pending = forms.get(formID);
-    if (!pending || pending.sessionID !== sessionID) {
-      if (settledForms.get(formID) === sessionID) {
-        return fail(res, 409, 'invalid-request', '表单已处理');
+  app.post(
+    '/v1/sessions/:id/forms/:formID/reply',
+    route(async (req, res) => {
+      const sessionID = String(req.params.id);
+      const formID = String(req.params.formID);
+      if (!(await store.getSession(sessionID))) {
+        return fail(res, 404, 'not-found', '会话不存在');
       }
-      return fail(res, 404, 'not-found', '表单不存在');
-    }
-    const parsed = LaneFormAnswerSchema.safeParse({ ...req.body, formID });
-    if (!parsed.success) return fail(res, 400, 'invalid-request', '答案格式不合法');
-    pending.resolve(parsed.data);
-    res.json({ ok: true });
-  });
+      const pending = forms.get(formID);
+      if (!pending || pending.sessionID !== sessionID) {
+        if (settledForms.get(formID) === sessionID) {
+          return fail(res, 409, 'invalid-request', '表单已处理');
+        }
+        return fail(res, 404, 'not-found', '表单不存在');
+      }
+      const parsed = LaneFormAnswerSchema.safeParse({ ...req.body, formID });
+      if (!parsed.success) return fail(res, 400, 'invalid-request', '答案格式不合法');
+      pending.resolve(parsed.data);
+      res.json({ ok: true });
+    })
+  );
 
-  app.post('/v1/sessions/:id/interrupt', (req, res) => {
-    const id = String(req.params.id);
-    if (!getSession(db, id)) return fail(res, 404, 'not-found', '会话不存在');
-    runningOf(id).abort?.abort();
-    res.json({ ok: true });
-  });
+  app.post(
+    '/v1/sessions/:id/interrupt',
+    route(async (req, res) => {
+      const id = String(req.params.id);
+      if (!(await store.getSession(id))) return fail(res, 404, 'not-found', '会话不存在');
+      runningOf(id).abort?.abort();
+      res.json({ ok: true });
+    })
+  );
 
   // 运行中追问：注入当前 generation 的下一个 step；未运行时由客户端退回普通发送。
-  app.post('/v1/sessions/:id/steer', (req, res) => {
-    const id = String(req.params.id);
-    if (!getSession(db, id)) return fail(res, 404, 'not-found', '会话不存在');
-    const parsed = SteerRequestSchema.safeParse(req.body ?? {});
-    if (!parsed.success) return fail(res, 400, 'invalid-request', 'steer 格式不合法');
-    const state = runningOf(id);
-    if (!state.running || !state.steering) {
-      return fail(res, 409, 'invalid-request', '会话未在运行', true);
-    }
-    void state.steering.current
-      .steer(parsed.data.text, parsed.data.id ? { id: parsed.data.id } : undefined)
-      .then((outcome) => {
-        if (outcome.type === 'not-delivered') {
-          console.warn('追问未送达:', outcome.reason);
-        }
-      });
-    res.status(202).json({ ok: true });
-  });
+  app.post(
+    '/v1/sessions/:id/steer',
+    route(async (req, res) => {
+      const id = String(req.params.id);
+      if (!(await store.getSession(id))) return fail(res, 404, 'not-found', '会话不存在');
+      const parsed = SteerRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) return fail(res, 400, 'invalid-request', 'steer 格式不合法');
+      const state = runningOf(id);
+      if (!state.running || !state.steering) {
+        return fail(res, 409, 'invalid-request', '会话未在运行', true);
+      }
+      void state.steering.current
+        .steer(parsed.data.text, parsed.data.id ? { id: parsed.data.id } : undefined)
+        .then((outcome) => {
+          if (outcome.type === 'not-delivered') {
+            console.warn('追问未送达:', outcome.reason);
+          }
+        });
+      res.status(202).json({ ok: true });
+    })
+  );
 
   app.use('/v1', (_req, res) => fail(res, 404, 'not-found', '接口不存在'));
 

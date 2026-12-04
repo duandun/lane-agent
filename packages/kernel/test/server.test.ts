@@ -50,7 +50,7 @@ async function start(
     })
   );
   const { token } = issueToken(ttlMs);
-  const app = createLaneServer({
+  const app = await createLaneServer({
     token,
     databasePath: join(root, 'kernel.db'),
     configPath,

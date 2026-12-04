@@ -469,7 +469,7 @@ export type StartChatInput = {
   toolResolver?: (context: ToolRuntimeContext) => Record<string, KernelTool>;
   abortSignal: AbortSignal;
   /** 压缩后把新历史写回存储。 */
-  persistHistory: (messages: LaneMessage[]) => void;
+  persistHistory: (messages: LaneMessage[]) => void | Promise<void>;
   /** 运行中追问；服务端持有，overflow 重试时会更新 current。 */
   steering?: SteeringHolder;
   /** dev 模式：失败时展示上游原始错误。 */
@@ -558,7 +558,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       summarize: (prompt, signal) => summarize({ model, prompt, signal }),
       signal: input.abortSignal,
     });
-    input.persistHistory(result.messages);
+    await input.persistHistory(result.messages);
     return result;
   };
 
