@@ -22,6 +22,14 @@ export type ViewDescriptor = z.infer<typeof ViewDescriptorSchema>;
 /** 文件 diff 视图的 props；diff 行由渲染端从两段文本计算。 */
 export type FileDiffViewProps = { path: string; oldText: string; newText: string };
 
+/** 终端视图的 props；运行中没有 output 时只有 command。 */
+export type TerminalViewProps = {
+  command: string;
+  stdout?: string;
+  stderr?: string;
+  code?: number;
+};
+
 /**
  * write/edit 的纯 presenter：只从工具输入提取路径和前后文本，不读文件、不访问会话。
  * 没有任何改动（例如写空文件）时返回 null，与现有卡片的行为一致。
@@ -46,4 +54,23 @@ export function fileDiffView(name: string, input: unknown): ViewDescriptor | nul
   }
 
   return null;
+}
+
+/**
+ * bash 的纯 presenter：命令来自输入，stdout/stderr/退出码来自已落库的输出。
+ * 运行中没有输出时也生成描述符，只带命令。
+ */
+export function terminalView(name: string, input: unknown, output: unknown): ViewDescriptor | null {
+  if (name !== 'bash' || !input || typeof input !== 'object') return null;
+  const command = (input as { command?: unknown }).command;
+  if (typeof command !== 'string' || !command) return null;
+
+  const props: TerminalViewProps = { command };
+  if (output && typeof output === 'object') {
+    const value = output as Record<string, unknown>;
+    if (typeof value.stdout === 'string') props.stdout = value.stdout;
+    if (typeof value.stderr === 'string') props.stderr = value.stderr;
+    if (typeof value.code === 'number') props.code = value.code;
+  }
+  return { kind: 'terminal', version: 1, props };
 }

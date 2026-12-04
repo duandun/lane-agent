@@ -1,5 +1,10 @@
 import type { ComponentType } from 'react';
-import { fileDiffView, ViewDescriptorSchema, type ViewDescriptor } from '@lane/lane-protocol';
+import {
+  fileDiffView,
+  terminalView,
+  ViewDescriptorSchema,
+  type ViewDescriptor,
+} from '@lane/lane-protocol';
 import type { ToolStatus } from './blocks';
 
 /** 一种视图的渲染定义：kind + 版本 + 组件。 */
@@ -19,7 +24,7 @@ export function createViewRegistry(initial: ViewDefinition[] = []): ViewRegistry
   const definitions = new Map<string, ViewDefinition>();
   for (const definition of initial) definitions.set(definition.kind, definition);
   return {
-    register(definition) {
+    register: (definition) => {
       definitions.set(definition.kind, definition);
       return () => {
         if (definitions.get(definition.kind) === definition) definitions.delete(definition.kind);
@@ -47,16 +52,21 @@ export function readPersistedViews(toolMetadata: unknown): ViewDescriptor[] | un
 }
 
 /** 实时流里还没有持久化描述符时，用同一套纯 presenter 现场生成。 */
-export function liveViews(name: string, input: unknown): ViewDescriptor[] {
-  const view = fileDiffView(name, input);
+export function liveViews(name: string, input: unknown, output?: unknown): ViewDescriptor[] {
+  const view = fileDiffView(name, input) ?? terminalView(name, input, output);
   return view ? [view] : [];
 }
 
-/** 优先用消息里持久化的描述符，没有时按工具名现场生成。 */
+/**
+ * 优先用现场生成的描述符，这样执行中的输出（例如 bash 退出码）能立即反映；
+ * 没有客户端 presenter 的工具再用消息里持久化的描述符。
+ */
 export function viewsForTool(block: {
   name: string;
   input?: unknown;
+  output?: unknown;
   views?: ViewDescriptor[];
 }): ViewDescriptor[] {
-  return block.views?.length ? block.views : liveViews(block.name, block.input);
+  const live = liveViews(block.name, block.input, block.output);
+  return live.length ? live : (block.views ?? []);
 }
