@@ -4,7 +4,12 @@ import type { Client, Conn } from '../lib/client';
 import { createSessionStore } from '../lib/sessionStore';
 import { useAppStore, type PermissionMode, type SavedModel } from '../lib/store';
 import { bootAction, displayModel } from '../lib/sessionBootstrap';
-import { blocksFromUIMessages, formsFromUIMessages, stepsFromUIMessages } from '../lib/laneBlocks';
+import {
+  blocksFromUIMessages,
+  formsFromUIMessages,
+  questionViewsFromUIMessages,
+  stepsFromUIMessages,
+} from '../lib/laneBlocks';
 import { useActiveSessionID, useSessionChat, useSessionMeta } from './useSessionChats';
 
 export type ApprovalRequest = {
@@ -216,7 +221,8 @@ export function useLaneSession({
     await client.form.reply(sessionID, form.id, { formID: form.id, cancel: true });
   }
 
-  const forms = formsFromUIMessages(messages);
+  const questions = questionViewsFromUIMessages(messages);
+  const forms = questions.map((question) => question.form);
   const status = chat.error || bootError ? 'offline' : sessionID ? 'online' : 'connecting';
 
   return {
@@ -226,6 +232,7 @@ export function useLaneSession({
     blocks: blocksFromUIMessages(messages),
     steps: stepsFromUIMessages(messages),
     forms,
+    questionView: questions[0]?.view,
     queue,
     status,
     busy,

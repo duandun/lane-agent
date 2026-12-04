@@ -9,6 +9,7 @@ export type {
   SearchViewProps,
   WebSearchSource,
   WebViewProps,
+  QuestionViewProps,
 } from './views';
 export {
   ViewActionSchema,
@@ -17,6 +18,7 @@ export {
   terminalView,
   searchView,
   webSearchView,
+  questionView,
 } from './views';
 
 export type {

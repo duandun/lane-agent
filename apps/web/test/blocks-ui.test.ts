@@ -3,6 +3,7 @@ import type { LaneMessage } from '@lane/lane-protocol';
 import {
   blocksFromUIMessages,
   formsFromUIMessages,
+  questionViewsFromUIMessages,
   stepsFromUIMessages,
   toSessionMessageInfo,
 } from '@core/lib/laneBlocks';
@@ -190,6 +191,35 @@ describe('blocksFromUIMessages', () => {
     expect(blocksFromUIMessages([question])).toEqual([]);
     const forms = formsFromUIMessages([question]);
     expect(forms[0]).toMatchObject({ id: 'f1', fields: [{ key: 'q0', type: 'string' }] });
+
+    const liveQuestion = questionViewsFromUIMessages([question])[0]!;
+    expect(liveQuestion.view).toMatchObject({
+      kind: 'question',
+      version: 1,
+      props: {
+        title: '问题',
+        fields: [
+          {
+            key: 'q0',
+            description: '选？',
+            type: 'string',
+            options: [{ value: 'A', label: 'A' }],
+            custom: true,
+          },
+        ],
+      },
+    });
+
+    const storedQuestion = {
+      ...question,
+      parts: [
+        {
+          ...question.parts[0],
+          toolMetadata: { laneViews: [liveQuestion.view] },
+        },
+      ],
+    } as LaneMessage;
+    expect(questionViewsFromUIMessages([storedQuestion])[0]?.view).toEqual(liveQuestion.view);
 
     const answered: LaneMessage = {
       ...question,
