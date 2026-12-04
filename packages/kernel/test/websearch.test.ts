@@ -24,7 +24,10 @@ describe('makeWebSearchTool', () => {
 
     const out = await makeWebSearchTool().execute({ query: 'lane agent' });
 
-    expect(out).toContain('https://lane.dev');
+    expect(out).toEqual({
+      query: 'lane agent',
+      results: [{ title: 'Lane', url: 'https://lane.dev', snippet: '' }],
+    });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe('https://mcp.exa.ai/mcp?tools=web_search_exa');
     expect(JSON.parse(String(init?.body))).toMatchObject({
@@ -41,7 +44,10 @@ describe('makeWebSearchTool', () => {
 
     const out = await makeWebSearchTool({ apiKey: 'k' }).execute({ query: 'q', numResults: 2 });
 
-    expect(out).toContain('https://lane.dev');
+    expect(out).toEqual({
+      query: 'q',
+      results: [{ title: 'Lane', url: 'https://lane.dev', snippet: '正文' }],
+    });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe('https://api.exa.ai/search');
     expect(init?.headers).toMatchObject({ 'x-api-key': 'k' });
@@ -70,7 +76,10 @@ describe('makeWebSearchTool', () => {
       numResults: 3,
     });
 
-    expect(out).toContain('https://lane.dev');
+    expect(out).toEqual({
+      query: 'q',
+      results: [{ title: 'Lane', url: 'https://lane.dev', snippet: '摘要' }],
+    });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe('https://api.deepseek.com/v1/tools/search');
     expect(init?.headers).toMatchObject({ Authorization: 'Bearer dk' });
@@ -81,9 +90,10 @@ describe('makeWebSearchTool', () => {
     const fetchMock = mockFetch(() => Response.json({ results: [] }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(
-      makeWebSearchTool({ apiKey: 'ek', deepseekApiKey: 'dk' }).execute({ query: 'q' })
-    ).rejects.toThrow(/没有返回内容/);
+    const out = await makeWebSearchTool({ apiKey: 'ek', deepseekApiKey: 'dk' }).execute({
+      query: 'q',
+    });
+    expect(out).toEqual({ query: 'q', results: [] });
     expect(String(fetchMock.mock.calls[0]![0])).toBe('https://api.exa.ai/search');
   });
 

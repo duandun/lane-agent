@@ -4,6 +4,7 @@ import {
   searchView,
   terminalView,
   ViewDescriptorSchema,
+  webSearchView,
   type ViewDescriptor,
 } from '@lane/lane-protocol';
 import type { ToolStatus } from './blocks';
@@ -57,7 +58,8 @@ export function liveViews(name: string, input: unknown, output?: unknown): ViewD
   const view =
     fileDiffView(name, input) ??
     terminalView(name, input, output) ??
-    searchView(name, input, output);
+    searchView(name, input, output) ??
+    webSearchView(name, input, output);
   return view ? [view] : [];
 }
 

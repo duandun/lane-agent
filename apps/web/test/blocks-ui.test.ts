@@ -127,6 +127,31 @@ describe('blocksFromUIMessages', () => {
     });
   });
 
+  it('持久化的 Web 视图随工具 block 投影（历史回放）', () => {
+    const view = {
+      kind: 'web',
+      version: 1,
+      props: {
+        query: 'lane',
+        sources: [{ title: 'Lane', url: 'https://lane.dev', snippet: '摘要' }],
+      },
+    };
+    const stored = assistant();
+    stored.parts[2] = {
+      ...stored.parts[2],
+      type: 'tool-web_search',
+      toolCallId: 'w1',
+      input: { query: 'lane' },
+      output: { results: [{ title: 'Lane', url: 'https://lane.dev', snippet: '摘要' }] },
+      toolMetadata: { laneViews: [view] },
+    } as any;
+    expect(blocksFromUIMessages([stored]).find((block) => block.kind === 'tool')).toMatchObject({
+      kind: 'tool',
+      name: 'web_search',
+      views: [view],
+    });
+  });
+
   it('追问 part 投影成带 steered 标记的用户 block，位置跟在所属输出处', () => {
     const steered: LaneMessage = {
       id: 'a2',

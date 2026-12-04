@@ -2,6 +2,7 @@ import type { ViewDescriptor } from '@lane/lane-protocol';
 import FileChange from './FileChange';
 import SearchView from './SearchView';
 import TerminalView from './TerminalView';
+import WebView from './WebView';
 import type { ToolStatus } from '../lib/blocks';
 import { fileDiffFromViewProps } from '../lib/diff';
 import { createViewRegistry, resolveView } from '../lib/views';
@@ -31,6 +32,7 @@ export const viewRegistry = createViewRegistry([
   { kind: 'file-diff', version: 1, component: FileDiffView },
   { kind: 'terminal', version: 1, component: TerminalView },
   { kind: 'search', version: 1, component: SearchView },
+  { kind: 'web', version: 1, component: WebView },
 ]);
 
 export default function ViewRenderer({
