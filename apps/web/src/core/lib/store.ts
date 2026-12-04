@@ -77,7 +77,7 @@ export const useAppStore = create<AppState & AppActions>()(
       directory: '',
       themeMode: 'auto',
       companion: 'eagle',
-      companionVisible: true,
+      companionVisible: false,
       model: null,
       permissionMode: 'read-only',
       customModels: [],
