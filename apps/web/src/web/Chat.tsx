@@ -45,6 +45,7 @@ import SkillPicker from '@core/components/SkillPicker';
 import TrajectoryView from '@core/components/TrajectoryView';
 import { useAttachments } from '@core/hooks/useAttachments';
 import { useLaneSession } from '@core/hooks/useLaneSession';
+import { useRunEnded } from '@core/hooks/useSessionChats';
 import { usePhoneSync } from '@core/hooks/usePhoneSync';
 import { useWorkspaces } from '@core/hooks/useWorkspaces';
 import { appBridge } from '@core/lib/bridge';
@@ -122,6 +123,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     permissionMode,
     setPermissionMode,
     setAgent,
+    sessionStore,
   } = useLaneSession({ client, conn, location: conn.directory });
   const projectID = workspaceID;
   const permissionItem =
@@ -135,12 +137,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   const workspaces = useWorkspaces(client, projectID);
 
   // 只在事件边界刷新会话列表，点开会话本身不重拉，避免列表顺序被刷新打乱。
-  // 一轮跑完：更新标题和时间排序。
-  const wasBusy = useRef(false);
-  useEffect(() => {
-    if (wasBusy.current && !busy && projectID) void workspaces.refreshProject(projectID);
-    wasBusy.current = busy;
-  }, [busy, projectID, workspaces.refreshProject]);
+  // 任意会话（包括后台）一轮结束：刷新所属工作区，更新标题和时间排序。
+  useRunEnded(sessionStore, (_sessionID, location) => {
+    const project = location || projectID;
+    if (project) void workspaces.refreshProject(project);
+  });
 
   // 新建的会话还不在列表里时补拉一次；切换已有会话不会触发。
   const checkedSession = useRef<string | null>(null);
@@ -356,7 +357,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
       expanded={workspaces.expanded}
       currentProjectID={projectID}
       currentSessionID={sessionID}
-      busy={busy}
+      sessionStore={sessionStore}
       onToggle={workspaces.toggle}
       onLoadMore={workspaces.loadMore}
       onSelect={(session) => {

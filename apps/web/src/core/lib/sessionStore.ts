@@ -96,6 +96,8 @@ type SessionActions = {
   setModel(sessionID: string, model: SavedModel | null): void;
   /** 记录该会话的权限模式。 */
   setPermissionMode(sessionID: string, mode: PermissionMode): void;
+  /** 订阅「一轮运行结束」事件，返回取消订阅函数。 */
+  onRunEnd(listener: (sessionID: string) => void): () => void;
   /** 停止并移除一个会话的 Chat 与本地状态。 */
   dispose(sessionID: string): void;
   /** 断开连接或更换凭据时清理全部会话。 */
@@ -103,6 +105,15 @@ type SessionActions = {
 };
 
 export type SessionStoreState = SessionState & SessionActions;
+
+/** Chat 状态映射成列表展示的运行态。 */
+export function runPhaseOf(
+  status: 'submitted' | 'streaming' | 'ready' | 'error'
+): SessionRunState['phase'] {
+  if (status === 'error') return 'error';
+  if (status === 'submitted' || status === 'streaming') return 'running';
+  return 'idle';
+}
 
 function sameRunState(a: SessionRunState, b: SessionRunState): boolean {
   return (
@@ -137,6 +148,8 @@ function hasPendingInteraction(messages: LaneMessage[]): boolean {
 export function createSessionStore(conn: Conn, client: Client): StoreApi<SessionStoreState> {
   const chats = new Map<string, Chat<LaneMessage>>();
   const disposers = new Map<string, Array<() => void>>();
+  const runEndListeners = new Set<(sessionID: string) => void>();
+
   /** 每个会话最近一次被访问的顺序，用于 LRU 驱逐。 */
   const lastUsed = new Map<string, number>();
   let accessSeq = 0;
@@ -166,19 +179,23 @@ export function createSessionStore(conn: Conn, client: Client): StoreApi<Session
     function syncRunState(sessionID: string): void {
       const meta = get().sessions[sessionID];
       const chat = chats.get(sessionID);
+      // 会话可能已经被删除、驱逐或断连清理。
       if (!meta || !chat) return;
-      const phase =
-        chat.status === 'error'
-          ? 'error'
-          : chat.status === 'submitted' || chat.status === 'streaming'
-            ? 'running'
-            : 'idle';
+      // submitted/streaming → running，error → error，其余 → idle。
+      const phase = runPhaseOf(chat.status);
       const next: SessionRunState = {
         phase,
         pendingSteerTexts: meta.pendingSteers.map((item) => item.text),
       };
+      // 消息回调会节流触发，阶段和待送达追问都没变就不写 store。
       if (sameRunState(meta.runState, next)) return;
+      // 只有从 running 转出才算本轮结束；idle→error 不算。
+      const ended = meta.runState.phase === 'running' && next.phase !== 'running';
       patchMeta(sessionID, { runState: next });
+      // 先写后发，监听器读到的已经是新状态。
+      if (ended) {
+        for (const listener of runEndListeners) listener(sessionID);
+      }
     }
 
     /** 消息里已出现 steering-message 的追问算送达，从待送达列表移除。 */
@@ -506,6 +523,12 @@ export function createSessionStore(conn: Conn, client: Client): StoreApi<Session
 
       // 权限模式按会话保存，切回时恢复。
       setPermissionMode: (sessionID, mode) => patchMeta(sessionID, { permissionMode: mode }),
+
+      // 一轮从 running 结束（完成/失败/挂起）时触发；后台会话也会触发。
+      onRunEnd: (listener) => {
+        runEndListeners.add(listener);
+        return () => runEndListeners.delete(listener);
+      },
 
       // 先解绑回调再删 Chat，避免后台回调写回已经删除的条目。
       dispose: (sessionID) => {

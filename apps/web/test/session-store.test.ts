@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LaneMessage } from '@lane/lane-protocol';
-import { createSessionStore } from '@core/lib/sessionStore';
+import { createSessionStore, runPhaseOf } from '@core/lib/sessionStore';
 import { useAppStore } from '@core/lib/store';
 
 // 必须在模块导入前准备好 localStorage，zustand persist 只在创建时取一次。
@@ -36,6 +36,7 @@ describe('createSessionStore', () => {
     const meta = store.getState().ensure('s1');
     const chat = store.getState().chatFor('s1');
     expect(store.getState().sessions.s1).toBe(meta);
+    expect(store.getState().sessions.s1.runState.phase).toBe('idle');
     expect(store.getState().chatFor('s1')).toBe(chat);
 
     store.getState().setActive('s1');
@@ -67,6 +68,32 @@ describe('createSessionStore', () => {
     await store.getState().hydrate('s2');
     expect(messages).toHaveBeenCalledTimes(1);
     expect(store.getState().chatFor('s2').messages).toHaveLength(1);
+  });
+
+  it('runPhaseOf 映射 Chat 状态', () => {
+    expect(runPhaseOf('ready')).toBe('idle');
+    expect(runPhaseOf('submitted')).toBe('running');
+    expect(runPhaseOf('streaming')).toBe('running');
+    expect(runPhaseOf('error')).toBe('error');
+  });
+
+  it('运行结束事件在 running→idle 时触发', async () => {
+    const store = createSessionStore(conn, fakeClient().client);
+    store.getState().ensure('s1');
+    const chat = store.getState().chatFor('s1');
+    let status: 'ready' | 'streaming' = 'ready';
+    Object.defineProperty(chat, 'status', { configurable: true, get: () => status });
+    const ended: string[] = [];
+    const off = store.getState().onRunEnd((id) => ended.push(id));
+
+    status = 'streaming';
+    await store.getState().steer('s1', '继续');
+    expect(store.getState().sessions.s1.runState.phase).toBe('running');
+
+    status = 'ready';
+    await store.getState().stop('s1');
+    expect(ended).toEqual(['s1']);
+    off();
   });
 
   it('运行中的会话 hydrate 不拉取', async () => {

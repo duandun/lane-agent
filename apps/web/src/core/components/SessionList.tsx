@@ -10,7 +10,10 @@ import {
   PlusOutlined,
 } from '@ant-design/icons';
 import type { SessionInfo } from '@lane/lane-protocol';
+import type { StoreApi } from 'zustand/vanilla';
 import type { WorkspaceSessions } from '../hooks/useWorkspaces';
+import { useSessionMetas } from '../hooks/useSessionChats';
+import type { SessionStoreState } from '../lib/sessionStore';
 import type { Workspace } from '../lib/workspaces';
 
 /** 会话更新时间：一周内用相对时间，更早显示日期。 */
@@ -91,7 +94,7 @@ export default function SessionList({
   expanded,
   currentProjectID,
   currentSessionID,
-  busy,
+  sessionStore,
   onToggle,
   onLoadMore,
   onSelect,
@@ -107,8 +110,8 @@ export default function SessionList({
   expanded: string[];
   currentProjectID: string | null;
   currentSessionID: string | null;
-  /** 一轮运行中不允许切走，避免同一个会话被并发驱动。 */
-  busy: boolean;
+  /** 会话 store，用来订阅每个会话的运行态（运行中/错误）。 */
+  sessionStore: StoreApi<SessionStoreState>;
   onToggle: (projectID: string) => void;
   onLoadMore: (projectID: string) => void;
   onSelect: (session: SessionInfo) => void;
@@ -126,6 +129,7 @@ export default function SessionList({
   const [title, setTitle] = useState('');
   const [saving, setSaving] = useState(false);
   const [openMenuID, setOpenMenuID] = useState<string | null>(null);
+  const metas = useSessionMetas(sessionStore);
 
   function startRenameSession(session: SessionInfo) {
     setRenaming({ kind: 'session', id: session.id, projectID: session.location });
@@ -253,8 +257,8 @@ export default function SessionList({
                 <div className="mt-0.5 space-y-0.5 pl-4">
                   {(bucket?.list ?? []).map((session) => {
                     const active = session.id === currentSessionID;
-                    // 正在跑的当前会话不能删也不能改名。
-                    const actionsDisabled = busy && active;
+                    const phase = metas[session.id]?.runState.phase;
+                    const running = phase === 'running';
                     // 当前会话、悬停、菜单打开时都是选中态。
                     const selected = active || openMenuID === session.id;
                     return (
@@ -275,19 +279,27 @@ export default function SessionList({
                               }`}
                             />
                             <span
-                              className={`shrink-0 text-[11px] text-(--muted) ${
+                              className={`shrink-0 text-[11px] ${
                                 openMenuID === session.id
                                   ? 'opacity-0'
                                   : 'opacity-100 group-hover:opacity-0 max-sm:opacity-0'
                               }`}
                             >
-                              {timeAgo(session.updatedAt)}
+                              {running ? (
+                                <span className="flex items-center gap-1 text-(--accent)">
+                                  <span className="size-1.5 animate-pulse rounded-full bg-current" />
+                                  运行中
+                                </span>
+                              ) : phase === 'error' ? (
+                                <span className="text-(--err)">错误</span>
+                              ) : (
+                                <span className="text-(--muted)">{timeAgo(session.updatedAt)}</span>
+                              )}
                             </span>
                           </span>
                         </Button>
                         <Dropdown
                           trigger={['click']}
-                          disabled={actionsDisabled}
                           open={openMenuID === session.id}
                           onOpenChange={(menuOpen) =>
                             setOpenMenuID((id) =>
@@ -302,6 +314,8 @@ export default function SessionList({
                                 label: '删除',
                                 icon: <DeleteOutlined />,
                                 danger: true,
+                                // 运行中删除会被内核拒绝；重命名仍然可用。
+                                disabled: running,
                               },
                             ],
                             onClick: ({ key }) => {
