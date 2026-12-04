@@ -17,7 +17,7 @@ import {
   replaceMessages,
   setMeta,
   updateSessionTitle,
-} from '../db';
+} from './sqliteDb';
 
 /** SQLite 存储提供者 id；profile/config 用它选择实现。 */
 export const SQLITE_STORAGE_ID = 'sqlite';
