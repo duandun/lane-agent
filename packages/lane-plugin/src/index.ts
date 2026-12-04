@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export * from './storage';
+
 /** 宿主支持的插件 API 主版本；manifest 必须与它一致。 */
 export const PLUGIN_API_VERSION = '1';
 

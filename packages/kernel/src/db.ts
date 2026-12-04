@@ -2,19 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { UIMessage } from 'ai';
 import { z } from 'zod';
+import { InvalidCursorError, MessageNotFoundError, type StoredSession } from '@lane/lane-plugin';
+
+export { InvalidCursorError, MessageNotFoundError };
+export type { StoredSession };
 
 /** 对外只暴露别名，调用方不需要直接引用 node:sqlite 的类型路径。 */
 export type Database = DatabaseSync;
-
-/** 会话行只存展示与排序需要的字段；archived 为 null 表示未归档。 */
-export type StoredSession = {
-  id: string;
-  location: string;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  archived?: number;
-};
 
 /** 与 server 契约一致的单页上限，避免 count/limit 被无限放大。 */
 const MAX_LIMIT = 200;
@@ -67,14 +61,6 @@ function encodeCursor(value: SessionCursor | MessageCursor): string {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
 }
 
-/** 游标格式非法；server 层据此映射为 400，而不是字符串匹配错误文案。 */
-export class InvalidCursorError extends Error {
-  constructor() {
-    super('非法的游标');
-    this.name = 'InvalidCursorError';
-  }
-}
-
 function decodeCursor<T>(raw: string, schema: z.ZodType<T>): T {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
@@ -113,11 +99,17 @@ function toStoredSession(row: Record<string, unknown>): StoredSession {
 /** 打开（或新建）数据库并建表；:memory: 与文件路径都支持。 */
 export function openDatabase(path: string): Database {
   const db = new DatabaseSync(path);
-  db.exec(SCHEMA);
-  // 只在全新/旧库（版本 0）标记为 v1，未来 v2 的库不会被悄悄降级。
-  const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
-  if (version === 0) db.exec('PRAGMA user_version = 1');
-  return db;
+  try {
+    db.exec(SCHEMA);
+    // 只在全新/旧库（版本 0）标记为 v1，未来 v2 的库不会被悄悄降级。
+    const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
+    if (version === 0) db.exec('PRAGMA user_version = 1');
+    return db;
+  } catch (error) {
+    // 初始化失败不能留下半开的数据库句柄。
+    db.close();
+    throw error;
+  }
 }
 
 export function createSession(
@@ -247,13 +239,6 @@ export function replaceMessages(db: Database, sessionID: string, messages: UIMes
   }
 }
 
-export class MessageNotFoundError extends Error {
-  constructor(id: string) {
-    super(`消息不存在：${id}`);
-    this.name = 'MessageNotFoundError';
-  }
-}
-
 /** 给缺 metadata.created 的消息补上落库时间；`force` 时用服务端时间覆盖。 */
 function withCreated(message: UIMessage, created: number, force = false): UIMessage {
   const metadata = isRecord(message.metadata) ? message.metadata : {};
@@ -290,7 +275,9 @@ export function mergeMessages(
       );
     }
 
-    const find = db.prepare('SELECT seq, data, created FROM message WHERE session_id = ? AND id = ?');
+    const find = db.prepare(
+      'SELECT seq, data, created FROM message WHERE session_id = ? AND id = ?'
+    );
     const insert = db.prepare(
       'INSERT INTO message (id, session_id, seq, data, created) VALUES (?, ?, ?, ?, ?)'
     );

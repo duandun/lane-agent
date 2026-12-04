@@ -170,6 +170,7 @@
       "name": "@lane/lane-plugin",
       "version": "0.0.0",
       "dependencies": {
+        "@lane/lane-protocol": "workspace:*",
         "zod": "^4.1.0",
       },
       "devDependencies": {
