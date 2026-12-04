@@ -271,8 +271,15 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     });
   });
 
-  app.get('/v1/plugins', (_req, res) => {
-    res.json(plugins.snapshot());
+  app.get('/v1/plugins', (req, res) => {
+    const requested = typeof req.query.profile === 'string' ? req.query.profile : undefined;
+    if (!requested) return res.json(plugins.snapshot());
+    // 诊断指定 profile 时在临时宿主里加载一遍，拿到实际状态和注册项后丢弃。
+    const profile = resolveBuiltinProfile(requested);
+    if (!profile) return fail(res, 404, 'not-found', '未知插件 profile');
+    const inspect = createPluginHost();
+    inspect.loadProfile(profile, { config: pluginBaseConfig, runtime: opts.pluginConfig });
+    res.json(inspect.snapshot());
   });
 
   app.get('/v1/info', (_req, res) => {
