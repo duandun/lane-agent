@@ -797,6 +797,51 @@ describe('聊天历史与上下文', () => {
     ]);
   });
 
+  it('grep/glob 的结果生成并持久化搜索视图描述符', async () => {
+    const { baseUrl, token, root } = await start(
+      mockModel([
+        [toolCall('grep', { pattern: 'beta' }, 'g1')],
+        [toolCall('glob', { pattern: '*.txt' }, 'g2')],
+        [jsonReply('好')],
+      ])
+    );
+    await writeFile(join(root, 's.txt'), 'alpha\nbeta\n');
+    const session = await createSession(baseUrl, token);
+    const res = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+    });
+    expect(res.status).toBe(200);
+
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some(
+        (m) =>
+          m.role === 'assistant' &&
+          m.parts?.some((p: any) => p.type === 'tool-glob' && p.state === 'output-available')
+      )
+    );
+    const parts = list.flatMap((m) => m.parts ?? []);
+    expect(parts.find((p: any) => p.type === 'tool-grep')?.toolMetadata?.laneViews).toEqual([
+      {
+        kind: 'search',
+        version: 1,
+        props: {
+          mode: 'grep',
+          pattern: 'beta',
+          matches: [{ path: 's.txt', line: 2, text: 'beta' }],
+          total: 1,
+        },
+      },
+    ]);
+    expect(parts.find((p: any) => p.type === 'tool-glob')?.toolMetadata?.laneViews).toEqual([
+      {
+        kind: 'search',
+        version: 1,
+        props: { mode: 'glob', pattern: '*.txt', files: ['s.txt'], total: 1 },
+      },
+    ]);
+  });
+
   it('truncateAfter 删除旧回答，未知 id 返回 400', async () => {
     const { baseUrl, token } = await start(mockModel([[jsonReply('一')], [jsonReply('二')]]));
     const session = await createSession(baseUrl, token);

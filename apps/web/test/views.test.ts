@@ -69,7 +69,37 @@ describe('view descriptors on messages', () => {
     ]);
   });
 
-  it('liveViews 对非文件/终端工具返回空列表', () => {
+  it('grep/glob 现场生成搜索视图，按模式带总数', () => {
+    expect(
+      viewsForTool({
+        name: 'grep',
+        input: { pattern: 'beta' },
+        output: { matches: [{ path: 'a.ts', line: 2, text: 'beta' }] },
+      })
+    ).toEqual([
+      {
+        kind: 'search',
+        version: 1,
+        props: {
+          mode: 'grep',
+          pattern: 'beta',
+          matches: [{ path: 'a.ts', line: 2, text: 'beta' }],
+          total: 1,
+        },
+      },
+    ]);
+    expect(
+      viewsForTool({ name: 'glob', input: { pattern: '*.ts' }, output: { files: ['a.ts'] } })
+    ).toEqual([
+      {
+        kind: 'search',
+        version: 1,
+        props: { mode: 'glob', pattern: '*.ts', files: ['a.ts'], total: 1 },
+      },
+    ]);
+  });
+
+  it('liveViews 对非文件/终端/搜索工具返回空列表', () => {
     expect(liveViews('read', { path: 'b.txt' })).toEqual([]);
   });
 });

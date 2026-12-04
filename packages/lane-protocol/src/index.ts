@@ -1,7 +1,20 @@
 export type { LaneMessage, LaneMessageMetadata } from './types';
 
-export type { ViewAction, ViewDescriptor, FileDiffViewProps, TerminalViewProps } from './views';
-export { ViewActionSchema, ViewDescriptorSchema, fileDiffView, terminalView } from './views';
+export type {
+  ViewAction,
+  ViewDescriptor,
+  FileDiffViewProps,
+  TerminalViewProps,
+  SearchMatch,
+  SearchViewProps,
+} from './views';
+export {
+  ViewActionSchema,
+  ViewDescriptorSchema,
+  fileDiffView,
+  terminalView,
+  searchView,
+} from './views';
 
 export type {
   JsonObject,

@@ -100,6 +100,33 @@ describe('blocksFromUIMessages', () => {
     });
   });
 
+  it('持久化的搜索视图随工具 block 投影（历史回放）', () => {
+    const view = {
+      kind: 'search',
+      version: 1,
+      props: {
+        mode: 'grep',
+        pattern: 'beta',
+        matches: [{ path: 'a.ts', line: 2, text: 'beta' }],
+        total: 1,
+      },
+    };
+    const stored = assistant();
+    stored.parts[2] = {
+      ...stored.parts[2],
+      type: 'tool-grep',
+      toolCallId: 'g1',
+      input: { pattern: 'beta' },
+      output: { matches: [{ path: 'a.ts', line: 2, text: 'beta' }] },
+      toolMetadata: { laneViews: [view] },
+    } as any;
+    expect(blocksFromUIMessages([stored]).find((block) => block.kind === 'tool')).toMatchObject({
+      kind: 'tool',
+      name: 'grep',
+      views: [view],
+    });
+  });
+
   it('追问 part 投影成带 steered 标记的用户 block，位置跟在所属输出处', () => {
     const steered: LaneMessage = {
       id: 'a2',
