@@ -1565,6 +1565,8 @@ describe('插件宿主', () => {
         'lane.tool.web',
         'lane.tool.question',
         'lane.model.openai-compatible',
+        'lane.policy.permission-mode',
+        'lane.skill.local',
         'test.echo',
       ])
     );
@@ -1576,6 +1578,10 @@ describe('插件宿主', () => {
     const modelPlugin = list.plugins.find(
       (item: any) => item.id === 'lane.model.openai-compatible'
     );
+    const policyPlugin = list.plugins.find(
+      (item: any) => item.id === 'lane.policy.permission-mode'
+    );
+    const skillPlugin = list.plugins.find((item: any) => item.id === 'lane.skill.local');
     expect(fsPlugin?.status).toBe('loaded');
     expect(fsPlugin?.registrations.tools).toEqual(
       expect.arrayContaining(['read', 'write', 'edit'])
@@ -1585,6 +1591,8 @@ describe('插件宿主', () => {
     expect(webPlugin?.registrations.tools).toEqual(['web_search']);
     expect(questionPlugin?.registrations.tools).toEqual(['question']);
     expect(modelPlugin?.registrations.models).toEqual(['openai-compatible']);
+    expect(policyPlugin?.registrations.policies).toEqual(['permission-mode']);
+    expect(skillPlugin?.registrations.skills).toEqual(['local']);
 
     const session = await createSession(baseUrl, token);
     const result = await chat(baseUrl, token, session.id, [userMsg('echo')]);
