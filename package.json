@@ -26,6 +26,7 @@
     "electron:package:win:portable": "cd apps/desktop && bun run package:win:portable",
     "bundle:runtime": "cd apps/desktop && node scripts/bundle-runtime.mjs",
     "build:main": "bun build packages/kernel/src/main.ts --target node --outfile dist/kernel.mjs && node -e \"require('node:fs').cpSync('packages/kernel/src/builtin-skills','dist/builtin-skills',{recursive:true})\"",
+    "kernel:start": "bun run build:main && node dist/kernel.mjs",
     "upload:mobile": "cd apps/mobile && ./upload.sh",
     "upload:server": "cd apps/server && ./upload.sh",
     "format": "prettier --write .",
