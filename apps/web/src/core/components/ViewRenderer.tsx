@@ -1,0 +1,43 @@
+import type { ViewDescriptor } from '@lane/lane-protocol';
+import FileChange from './FileChange';
+import type { ToolStatus } from '../lib/blocks';
+import { fileDiffFromViewProps } from '../lib/diff';
+import { createViewRegistry, resolveView } from '../lib/views';
+
+/** 文件 diff 视图：props 只有两段文本，行级差异在这里算，组件保持纯展示。 */
+function FileDiffView({ descriptor, status }: { descriptor: ViewDescriptor; status: ToolStatus }) {
+  const diff = fileDiffFromViewProps(descriptor.props);
+  return diff ? <FileChange diff={diff} status={status} /> : null;
+}
+
+/** 未知 kind、版本不兼容或内容解析失败时的通用卡片。 */
+function ViewFallback({ descriptor }: { descriptor: ViewDescriptor }) {
+  return (
+    <div className="min-w-0 overflow-hidden rounded-xl border border-(--line) bg-(--panel)">
+      <div className="border-b border-(--line) px-3.5 py-2.5 font-mono text-xs text-(--muted)">
+        {descriptor.kind} v{descriptor.version}
+      </div>
+      <pre className="max-h-[360px] overflow-auto px-3 py-2 font-mono text-xs leading-[1.6] whitespace-pre-wrap">
+        {JSON.stringify(descriptor.props, null, 2)}
+      </pre>
+    </div>
+  );
+}
+
+/** 渲染端内置视图；新增卡片只需在这里注册，消息层不再按工具名硬编码。 */
+export const viewRegistry = createViewRegistry([
+  { kind: 'file-diff', version: 1, component: FileDiffView },
+]);
+
+export default function ViewRenderer({
+  descriptor,
+  status,
+}: {
+  descriptor: ViewDescriptor;
+  status: ToolStatus;
+}) {
+  const definition = resolveView(viewRegistry, descriptor);
+  if (!definition) return <ViewFallback descriptor={descriptor} />;
+  const Component = definition.component;
+  return <Component descriptor={descriptor} status={status} />;
+}

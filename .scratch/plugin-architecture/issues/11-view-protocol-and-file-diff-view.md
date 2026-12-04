@@ -4,11 +4,11 @@
 
 **Blocked by:** 02（文件与搜索工具插件）
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] ViewDescriptor 有 kind、version、props、actions，并被 schema 校验
-- [ ] 渲染端注册表按 kind 解析组件，未知 kind 回退为通用卡片/文本
-- [ ] write/edit 的结果生成文件 diff 描述符，消息里持久化，历史重放可复现
-- [ ] presenter 是纯函数，不做 I/O、不读取实时会话状态
-- [ ] 文件 diff 的现有视觉和交互保持不变
-- [ ] 视图解析、未知回退和历史回放的测试通过
+- [x] ViewDescriptor 有 kind、version、props、actions，并被 schema 校验
+- [x] 渲染端注册表按 kind 解析组件，未知 kind 回退为通用卡片/文本
+- [x] write/edit 的结果生成文件 diff 描述符，消息里持久化，历史重放可复现
+- [x] presenter 是纯函数，不做 I/O、不读取实时会话状态
+- [x] 文件 diff 的现有视觉和交互保持不变
+- [x] 视图解析、未知回退和历史回放的测试通过

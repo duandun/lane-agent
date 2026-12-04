@@ -22,9 +22,10 @@ import FileTypeIcon from './FileTypeIcon';
 import Markdown from './Markdown';
 import ThinkingText from './ThinkingText';
 import Activity, { type ActivityBlock } from './Activity';
-import FileChange from './FileChange';
+import ViewRenderer from './ViewRenderer';
 import type { Block, SkillTag } from '../lib/blocks';
-import { toolFileDiff } from '../lib/diff';
+import { viewsForTool } from '../lib/views';
+import type { ViewDescriptor } from '@lane/lane-protocol';
 import laneIcon from '@assets/favicon.svg';
 import laneIconMark from '@assets/lane-agent-mark.svg';
 
@@ -42,7 +43,7 @@ type ViewItem =
     }
   | { key: string; role: 'ai'; text: string; at?: number }
   | { key: string; role: 'activity'; blocks: ActivityBlock[] }
-  | { key: string; role: 'change'; block: ToolBlock }
+  | { key: string; role: 'change'; block: ToolBlock; views: ViewDescriptor[] }
   | { key: string; role: 'system'; text: string };
 
 /** 气泡下方的时间：今天只显示时分，更早的补上月日。 */
@@ -145,10 +146,13 @@ const SUGGESTIONS: PromptsItemType[] = [
 function toViewItems(blocks: Block[]): ViewItem[] {
   const items: ViewItem[] = [];
   for (const block of blocks) {
-    // 改文件的工具单独成卡片，方便直接看到 diff。
-    if (block.kind === 'tool' && toolFileDiff(block.name, block.input)) {
-      items.push({ key: block.id, role: 'change', block });
-      continue;
+    // 有视图的工具单独成卡片，方便直接看到 diff；未知视图由 ViewRenderer 回退。
+    if (block.kind === 'tool') {
+      const views = viewsForTool(block);
+      if (views.length) {
+        items.push({ key: block.id, role: 'change', block, views });
+        continue;
+      }
     }
     if (block.kind === 'reasoning' || block.kind === 'tool') {
       const last = items[items.length - 1];
@@ -259,11 +263,10 @@ export default function Messages({
         };
       }
       if (item.role === 'change') {
-        const diff = toolFileDiff(item.block.name, item.block.input);
         return {
           key: item.key,
           role: 'change',
-          content: diff ? <FileChange diff={diff} status={item.block.status} /> : item.block.detail,
+          content: <ViewRenderer descriptor={item.views[0]} status={item.block.status} />,
         };
       }
       if (item.role === 'system') {

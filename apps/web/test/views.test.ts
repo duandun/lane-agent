@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import type { ViewDescriptor } from '@lane/lane-protocol';
+import {
+  createViewRegistry,
+  liveViews,
+  readPersistedViews,
+  resolveView,
+  viewsForTool,
+} from '@core/lib/views';
+
+const fileDiff = (version = 1): ViewDescriptor => ({
+  kind: 'file-diff',
+  version,
+  props: { path: 'a.txt', oldText: '', newText: 'a' },
+});
+
+const component = () => null;
+
+describe('view registry', () => {
+  it('按 kind 和 version 解析组件，未知 kind / 版本不兼容返回 undefined', () => {
+    const registry = createViewRegistry([{ kind: 'file-diff', version: 1, component }]);
+    expect(resolveView(registry, fileDiff())?.component).toBe(component);
+    expect(resolveView(registry, { ...fileDiff(), kind: 'unknown' })).toBeUndefined();
+    expect(resolveView(registry, fileDiff(2))).toBeUndefined();
+  });
+
+  it('register 返回的 disposer 撤销后不再解析', () => {
+    const registry = createViewRegistry();
+    const dispose = registry.register({ kind: 'file-diff', version: 1, component });
+    expect(resolveView(registry, fileDiff())?.component).toBe(component);
+    dispose();
+    expect(resolveView(registry, fileDiff())).toBeUndefined();
+  });
+});
+
+describe('view descriptors on messages', () => {
+  it('读取 toolMetadata.laneViews，非法或为空时视为没有', () => {
+    expect(readPersistedViews({ laneViews: [fileDiff()] })).toEqual([fileDiff()]);
+    expect(readPersistedViews({ laneViews: [{ kind: 'file-diff' }] })).toBeUndefined();
+    expect(readPersistedViews({ laneViews: [] })).toBeUndefined();
+    expect(readPersistedViews(undefined)).toBeUndefined();
+  });
+
+  it('优先用持久化描述符，没有时按工具名现场生成', () => {
+    const persisted = [fileDiff()];
+    expect(viewsForTool({ name: 'read', views: persisted })).toEqual(persisted);
+    expect(viewsForTool({ name: 'write', input: { path: 'b.txt', content: 'b' } })).toEqual([
+      { kind: 'file-diff', version: 1, props: { path: 'b.txt', oldText: '', newText: 'b' } },
+    ]);
+    expect(viewsForTool({ name: 'read', input: { path: 'b.txt' } })).toEqual([]);
+  });
+
+  it('liveViews 对非文件工具返回空列表', () => {
+    expect(liveViews('bash', { command: 'ls' })).toEqual([]);
+  });
+});

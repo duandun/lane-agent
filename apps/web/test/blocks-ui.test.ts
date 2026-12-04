@@ -54,6 +54,29 @@ describe('blocksFromUIMessages', () => {
     expect(blocks[3]).toMatchObject({ kind: 'tool', name: 'write', status: 'ok' });
   });
 
+  it('持久化的视图描述符随工具 block 投影，非法描述符被忽略', () => {
+    const view = {
+      kind: 'file-diff',
+      version: 1,
+      props: { path: 'a.txt', oldText: '', newText: 'a' },
+    };
+    const stored = assistant();
+    stored.parts[2] = { ...stored.parts[2], toolMetadata: { laneViews: [view] } } as any;
+    expect(blocksFromUIMessages([stored]).find((block) => block.kind === 'tool')).toMatchObject({
+      kind: 'tool',
+      views: [view],
+    });
+
+    const broken = assistant();
+    broken.parts[2] = {
+      ...broken.parts[2],
+      toolMetadata: { laneViews: [{ kind: 'file-diff' }] },
+    } as any;
+    expect(
+      blocksFromUIMessages([broken]).find((block) => block.kind === 'tool')
+    ).not.toHaveProperty('views');
+  });
+
   it('追问 part 投影成带 steered 标记的用户 block，位置跟在所属输出处', () => {
     const steered: LaneMessage = {
       id: 'a2',
