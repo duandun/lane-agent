@@ -10,6 +10,7 @@ export type {
   WebSearchSource,
   WebViewProps,
   QuestionViewProps,
+  ApprovalViewProps,
 } from './views';
 export {
   ViewActionSchema,
@@ -19,6 +20,7 @@ export {
   searchView,
   webSearchView,
   questionView,
+  approvalView,
 } from './views';
 
 export type {

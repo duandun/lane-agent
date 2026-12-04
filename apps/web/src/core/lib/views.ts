@@ -19,10 +19,22 @@ export type QuestionViewContext = {
   onCancel: () => void;
 };
 
+/** approval 视图的交互上下文；同样不进入持久化描述符。 */
+export type ApprovalViewContext = {
+  id: string;
+  sessionID: string;
+  toolName: string;
+  input: unknown;
+  count: number;
+  onReply: (decision: 'once' | 'reject') => void;
+  onFullPermission: () => void;
+};
+
 export type ViewComponentProps = {
   descriptor: ViewDescriptor;
   status: ToolStatus;
   question?: QuestionViewContext;
+  approval?: ApprovalViewContext;
 };
 
 /** 一种视图的渲染定义：kind + 版本 + 组件。 */

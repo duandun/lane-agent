@@ -6,7 +6,7 @@ import {
   isToolUIPart,
 } from 'ai';
 import type { LaneForm, LaneMessage, ViewDescriptor } from '@lane/lane-protocol';
-import { questionView, type QuestionViewProps } from '@lane/lane-protocol';
+import { approvalView, questionView, type QuestionViewProps } from '@lane/lane-protocol';
 import type { Block, SessionMessageInfo, StepInfo, TokenUsage, ToolStatus } from './blocks';
 import { readPersistedViews } from './views';
 
@@ -182,6 +182,42 @@ export function stepsFromUIMessages(messages: LaneMessage[]): Record<string, Ste
     };
   }
   return steps;
+}
+
+/** 待处理的工具审批：描述符只依赖消息里持久化的工具名与参数。 */
+export type PendingApproval = {
+  view: ViewDescriptor;
+  /** 审批 id；没有 approval.id 时回落到 toolCallId。 */
+  id: string;
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+};
+
+export function approvalViewsFromUIMessages(messages: LaneMessage[]): PendingApproval[] {
+  const approvals: PendingApproval[] = [];
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const part of message.parts) {
+      if (
+        (!isToolUIPart(part) && !isDynamicToolUIPart(part)) ||
+        part.state !== 'approval-requested'
+      ) {
+        continue;
+      }
+      const toolName = getToolName(part);
+      const view = approvalView(toolName, part.input);
+      if (!view) continue;
+      approvals.push({
+        view,
+        id: part.approval?.id ?? part.toolCallId,
+        toolCallId: part.toolCallId,
+        toolName,
+        input: part.input,
+      });
+    }
+  }
+  return approvals;
 }
 
 /** 挂起中的 question 表单：描述符优先取落库版本，没有时从工具输入现场生成。 */

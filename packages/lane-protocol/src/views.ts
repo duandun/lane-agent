@@ -46,6 +46,9 @@ export type WebViewProps = { query: string; sources: WebSearchSource[]; text?: s
 /** 表单视图：字段形状与 LaneForm 一致，提交/取消由渲染端交互提供。 */
 export type QuestionViewProps = { title: string; fields: LaneFormField[] };
 
+/** 审批视图：工具名和模型给出的参数；允许/拒绝由渲染端交互提供。 */
+export type ApprovalViewProps = { toolName: string; input: unknown };
+
 /**
  * write/edit 的纯 presenter：只从工具输入提取路径和前后文本，不读文件、不访问会话。
  * 没有任何改动（例如写空文件）时返回 null，与现有卡片的行为一致。
@@ -206,4 +209,10 @@ export function questionView(name: string, input: unknown): ViewDescriptor | nul
 
   if (fields.length === 0) return null;
   return { kind: 'question', version: 1, props: { title: '问题', fields } };
+}
+
+/** approval-requested 的纯 presenter：审批视图只依赖工具名和已持久化参数。 */
+export function approvalView(toolName: string, input: unknown): ViewDescriptor | null {
+  if (!toolName) return null;
+  return { kind: 'approval', version: 1, props: { toolName, input: input ?? {} } };
 }

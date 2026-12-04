@@ -36,7 +36,6 @@ import ModelPicker from '@core/components/ModelPicker';
 import AttachmentButton from '@core/components/AttachmentButton';
 import Companion, { type CompanionState } from '@core/components/companion';
 import Messages from '@core/components/Messages';
-import PermissionModal from '@core/components/PermissionModal';
 import PhoneConnect from '@core/components/PhoneConnect';
 import SaveSkillModal from '@core/components/SaveSkillModal';
 import SessionList from '@core/components/SessionList';
@@ -684,16 +683,25 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
 
         <Companion kind={companion} state={companionState()} />
 
-        <PermissionModal
-          request={queue[0]}
-          count={queue.length}
-          onReply={(decision) => void reply(decision)}
-          onFullPermission={() => {
-            setPermissionMode('full');
-            void reply('once');
-            message.success('已切换到完全权限，后续工具调用不再询问');
-          }}
-        />
+        {queue[0] ? (
+          <ViewRenderer
+            descriptor={queue[0].view}
+            status="running"
+            approval={{
+              id: queue[0].id,
+              sessionID: queue[0].sessionID,
+              toolName: queue[0].toolName,
+              input: queue[0].input,
+              count: queue.length,
+              onReply: (decision) => void reply(decision),
+              onFullPermission: () => {
+                setPermissionMode('full');
+                void reply('once');
+                message.success('已切换到完全权限，后续工具调用不再询问');
+              },
+            }}
+          />
+        ) : null}
 
         <SaveSkillModal
           open={saveSkillOpen}

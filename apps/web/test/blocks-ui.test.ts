@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LaneMessage } from '@lane/lane-protocol';
 import {
+  approvalViewsFromUIMessages,
   blocksFromUIMessages,
   formsFromUIMessages,
   questionViewsFromUIMessages,
@@ -151,6 +152,48 @@ describe('blocksFromUIMessages', () => {
       name: 'web_search',
       views: [view],
     });
+  });
+
+  it('approval-requested 生成审批视图，回放只依赖消息里的工具名和参数', () => {
+    const pending: LaneMessage = {
+      id: 'a-approval',
+      role: 'assistant',
+      metadata: { created: 5 },
+      parts: [
+        {
+          type: 'tool-bash',
+          toolCallId: 't1',
+          state: 'approval-requested',
+          input: { command: 'echo hi' },
+          approval: { id: 'ap1' },
+        } as any,
+      ],
+    };
+    expect(approvalViewsFromUIMessages([pending])).toEqual([
+      {
+        view: {
+          kind: 'approval',
+          version: 1,
+          props: { toolName: 'bash', input: { command: 'echo hi' } },
+        },
+        id: 'ap1',
+        toolCallId: 't1',
+        toolName: 'bash',
+        input: { command: 'echo hi' },
+      },
+    ]);
+
+    const done: LaneMessage = {
+      ...pending,
+      parts: [
+        {
+          ...pending.parts[0],
+          state: 'output-available',
+          output: { code: 0, stdout: '', stderr: '' },
+        } as any,
+      ],
+    };
+    expect(approvalViewsFromUIMessages([done])).toEqual([]);
   });
 
   it('追问 part 投影成带 steered 标记的用户 block，位置跟在所属输出处', () => {
