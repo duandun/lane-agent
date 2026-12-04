@@ -169,6 +169,47 @@ export type LanePlugin = {
   dispose?(): void;
 };
 
+/** 一个运行组合：按声明顺序加载的插件和它们的配置覆盖层。 */
+export type PluginProfile = {
+  /** profile id，例如 desktop-local / headless / test。 */
+  id: string;
+  plugins: LanePlugin[];
+  /** 按插件 id 的配置覆盖；加载时按 manifest schema 校验。 */
+  config?: Record<string, unknown>;
+};
+
+/** loadProfile 的结果；单个插件失败不影响其他插件。 */
+export type ProfileLoadResult = {
+  profile: string;
+  loaded: string[];
+  failed: Array<{ id: string; error: Error }>;
+};
+
+export type ProfileLoadOptions = {
+  /** 全局与项目配置合并后的插件配置，优先级低于 profile。 */
+  config?: Record<string, unknown>;
+  /** 运行时 patch，优先级最高。 */
+  runtime?: Record<string, unknown>;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 按插件 id 逐层覆盖；插件配置是一层对象，同名键后者覆盖前者。 */
+export function mergePluginConfig(
+  ...layers: Array<Record<string, unknown> | undefined>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const layer of layers) {
+    if (!layer) continue;
+    for (const [id, value] of Object.entries(layer)) {
+      out[id] = isRecord(out[id]) && isRecord(value) ? { ...out[id], ...value } : value;
+    }
+  }
+  return out;
+}
+
 /** load 的结果；失败时 error 带可读原因。 */
 export type PluginLoadResult = { ok: true } | { ok: false; error: Error };
 
@@ -191,13 +232,17 @@ export type PluginSnapshotEntry = {
 export type PluginSnapshot = {
   /** 宿主实现的插件 API 版本。 */
   apiVersion: string;
+  /** 当前加载的 profile；手动逐个 load 时为 undefined。 */
+  profile?: string;
   plugins: PluginSnapshotEntry[];
 };
 
 /** 插件宿主；按 id 加载/卸载，支持诊断和按请求解析工具。 */
 export type PluginHost = {
-  /** 加载插件并校验 manifest/config/依赖；失败不会影响其他插件。 */
+  /** 加载单个插件并校验 manifest/config/依赖；失败不会影响其他插件。 */
   load(plugin: LanePlugin, config?: unknown): PluginLoadResult;
+  /** 按 profile 加载插件，配置按 base → profile → runtime 合并后校验。 */
+  loadProfile(profile: PluginProfile, options?: ProfileLoadOptions): ProfileLoadResult;
   /** 卸载插件并撤销它的全部注册；id 不存在时返回 false。 */
   unload(id: string): boolean;
   /** 只读诊断快照。 */
@@ -304,6 +349,8 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   const entries = new Map<string, Entry>();
   // 事件名 → 监听器集合；注册时包一层 wrapper，卸载时按插件撤销。
   const listeners = new Map<string, Set<Handler>>();
+  // 最近一次 loadProfile 的 id，供 /v1/plugins 诊断。
+  let currentProfile: string | undefined;
 
   function emit(name: string, ...args: unknown[]): void {
     for (const handler of listeners.get(name) ?? []) {
@@ -488,6 +535,25 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     }
   }
 
+  /**
+   * 按 profile 加载：配置按 base（全局+项目）→ profile → runtime 合并，
+   * 每个插件用合并后的配置走 load()，因此 schema 校验和失败隔离与单插件加载一致。
+   */
+  function loadProfile(
+    profile: PluginProfile,
+    options: ProfileLoadOptions = {}
+  ): ProfileLoadResult {
+    currentProfile = profile.id;
+    const config = mergePluginConfig(options.config, profile.config, options.runtime);
+    const result: ProfileLoadResult = { profile: profile.id, loaded: [], failed: [] };
+    for (const plugin of profile.plugins) {
+      const loaded = load(plugin, config[plugin.manifest.id]);
+      if (loaded.ok) result.loaded.push(plugin.manifest.id);
+      else result.failed.push({ id: plugin.manifest.id, error: loaded.error });
+    }
+    return result;
+  }
+
   function unload(id: string): boolean {
     if (!entries.has(id)) return false;
     removeEntry(id);
@@ -498,6 +564,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   function snapshot(): PluginSnapshot {
     return {
       apiVersion: PLUGIN_API_VERSION,
+      ...(currentProfile ? { profile: currentProfile } : {}),
       plugins: [...entries.values()].map((entry) => ({
         id: entry.plugin.manifest.id,
         version: entry.plugin.manifest.version,
@@ -553,5 +620,5 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       .flatMap((entry) => entry.skills);
   }
 
-  return { load, unload, snapshot, resolveTools, models, policies, skills, emit };
+  return { load, loadProfile, unload, snapshot, resolveTools, models, policies, skills, emit };
 }

@@ -11,6 +11,8 @@ export {
 export type { AgentOutputType, ChatRun, RunChatInput } from './agent';
 export { createLaneServer } from './server';
 export type { LaneServerOptions } from './server';
+export { builtinProfile, resolveBuiltinProfile, BUILTIN_PROFILE_IDS } from './profiles';
+export type { BuiltinProfileID } from './profiles';
 export { issueToken, requireToken } from './auth';
 export { catalog, createLanguageModel, defaultModelRef, listModels, selectModel } from './models';
 export type { ModelEntry } from './models';

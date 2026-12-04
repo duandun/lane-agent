@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { mergePluginConfig } from '@lane/lane-plugin';
 
 export type ModelConfig = {
   name?: string;
@@ -40,6 +41,8 @@ export type LaneConfig = {
   default_agent?: string;
   /** Exa 搜索的 API key；不配时官方 DeepSeek 模型走 DeepSeek Search API，其余走 Exa 免注册层。 */
   exaApiKey?: string;
+  /** 按插件 id 的配置，加载插件时按 manifest schema 校验。 */
+  plugins?: Record<string, unknown>;
 };
 
 export type LoadedConfig = { config: LaneConfig; instructionPaths: string[] };
@@ -113,6 +116,7 @@ export function loadLaneConfig(input: { globalPath: string; location: string }):
     config.agents = mergeAgents(config.agents, layer.config.agents);
     if (layer.config.model !== undefined) config.model = layer.config.model;
     if (layer.config.exaApiKey !== undefined) config.exaApiKey = layer.config.exaApiKey;
+    config.plugins = mergePluginConfig(config.plugins, layer.config.plugins);
     if (layer.config.default_agent !== undefined) {
       config.default_agent = layer.config.default_agent;
     }
