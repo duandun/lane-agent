@@ -72,11 +72,7 @@ export default function App() {
               <span>正在启动…</span>
             </div>
           ) : conn ? (
-            <LazyChat
-              key={`${conn.baseUrl}|${conn.token}`}
-              conn={conn}
-              onDisconnect={disconnect}
-            />
+            <LazyChat key={`${conn.baseUrl}|${conn.token}`} conn={conn} onDisconnect={disconnect} />
           ) : (
             <>
               <LazyConnect

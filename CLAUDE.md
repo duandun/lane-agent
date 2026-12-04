@@ -74,7 +74,7 @@ npx tsc --noEmit -p apps/mobile/tsconfig.json
   - `config.ts` / `models.ts` / `agents.ts` / `skills.ts` / `compaction.ts` / `forms.ts` / `websearch.ts` / `builtinSkills.ts` / `auth.ts` / `locations.ts`。`builtin-skills/*.md` 放内置技能正文（如 create-skill），构建时整目录复制到 bundle 旁，由 `builtinSkills.ts` 按 id 读取。
   - `embedded-host.ts` — 同时是可执行宿主（监听 `process.parentPort`）和 `main.ts` 的启动器；`main.ts` 是手动 CLI。
 - `apps/web/src/web/` — 渲染进程入口与页面：`App`（连接态切换）、`Connect`、`Chat`。
-- `apps/web/src/core/` — 渲染侧共用代码：`components/`、`hooks/`（`useLaneSession`、`useLaneChat`、`useWorkspaces`、`useTrajectory`、`usePhoneSync`、`useThemeMode`、`useAttachments`）、`lib/`（`client`（包 `@lane/lane-client`）、`laneConfig`、`laneBlocks`、`sessionBootstrap`、`workspaces`、`store`、`socket`/`phone`、`bridge`、`blocks`、`trajectory`）、`styles.css`。所有内核请求都经 `makeClient(conn)` 返回的 `LaneClient`。
+- `apps/web/src/core/` — 渲染侧共用代码：`components/`、`hooks/`（`useLaneSession`、`useSessionChats`、`useLaneChat`、`useWorkspaces`、`useTrajectory`、`usePhoneSync`、`useThemeMode`、`useAttachments`）、`lib/`（`client`（包 `@lane/lane-client`）、`sessionStore`、`laneConfig`、`laneBlocks`、`sessionBootstrap`、`workspaces`、`store`、`socket`/`phone`、`bridge`、`blocks`、`trajectory`）、`styles.css`。所有内核请求都经 `makeClient(conn)` 返回的 `LaneClient`。
 - `apps/desktop/src/` — Electron 主进程（独立 tsconfig，NodeNext，`rootDir: src`）：`main.ts` 静态服务 + 窗口；`embedded.ts` 起内核 utilityProcess；`service.ts` 决定 `<userData>/lane` 数据目录和 CORS；`ipc/` 暴露 Node 能力；`phoneLan.ts` 局域网手机端点；`skill.ts` 安装 agent-desktop。
 - `apps/mobile/` — 手机页 `src/routes/phone.tsx`、监控页 `src/routes/index.tsx`；`src/lib/phoneSession.ts` 是模块级连接单例（切路由不重连、保持 LAN/中继/presence socket 和消息状态）；手机页固定一屏，只有消息区滚动，监控表格固定列宽后横向滚动；`vite.config.ts` 把 `/api`、`/socket.io` 代理到 6060。
 - `apps/server/src/server.js` — Express 5 + Socket.IO；事件名与限额在 `packages/protocol` 和这里各保留一份；`phone join` 支持 `presence: true`（只记在线状态、不进房间），供局域网直连设备出现在监控页。
@@ -83,16 +83,18 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 
 ### 数据流
 
-- `useLaneSession` 是聊天状态的唯一来源：内部 `useLaneChat`（`useChat` + `DefaultChatTransport`）向 `POST /v1/chat` 发完整 UIMessage 历史，REST 负责打开/分页/表单。消费的是 AI SDK UI message stream，没有自研 SSE 信封，也没有旧的 `session.execution.*` 事件。
+- 多会话：`useLaneSession` 每个连接创建一个 `sessionStore`（vanilla zustand），每个 session 挂一个常驻 AI SDK `Chat`（放在非响应式 Map）；当前可见会话通过 `useSessionChat` 的 `useChat({ chat })` 订阅，切走只换订阅对象，后台流继续消费。`useLaneChat` 的 `DefaultChatTransport` 向 `POST /v1/chat` 发完整 UIMessage 历史，REST 负责打开/分页/表单；消费 AI SDK UI message stream，没有自研 SSE 信封。
+- 运行态：`sessionStore` 从每个 Chat 的 messages（250ms 节流）、status、error 回调推导 `runState`（idle/running/error、hasApproval、hasForm、待送达追问），只存在内存；左侧列表据此显示「运行中 / 待审批 / 待表单 / 错误」，运行中禁用删除但可重命名。一轮从 running 结束会触发 `onRunEnd`，按会话 location 刷新所属工作区列表。
+- 会话生命周期：首次打开拉第一页（100 条），更早消息按会话保存 cursor；切回已加载的空闲会话直接用缓存。空闲会话按 LRU 保留约 20 个，active、运行中/错误、待审批/待表单、有待送达追问的不驱逐。模型、权限模式、角色按会话保存，新建会话从全局默认初始化。
 - `/v1/chat` 不整段替换历史：先按 id `mergeMessages(clientHistory)`，`truncateAfter` 用于重新生成（删除目标消息之后的回答）；随后从 DB 读完整历史作为本轮输入。结束时把 `run.messages` 按 id 写回；压缩会用 `replaceMessages` 丢掉更早的历史。自动标题取 DB 里第一条 user 文本的前 30 字。
 - 开发模式下（Electron 带 `--dev`，或手动内核 `NODE_ENV !== 'production'`）模型调用失败会把上游原始错误（含响应体，截断 2KB）写进 UI stream，直接显示在聊天页的错误 Alert；生产环境仍返回「模型调用失败」的脱敏文案。
-- 运行中追问：`POST /v1/sessions/:id/steer` 把文本交给当前 run 的 `experimental_createSteering()`，在下一个 step 边界注入。追问以 `steering-message` part 出现在 assistant 消息里，随 `run.messages` 落库，下一轮由 `convertToModelMessages` 还原成 user 消息；渲染端运行中 `Sender` 不再 loading，送达失败时在本轮结束后按普通消息补发。
+- 运行中追问：`POST /v1/sessions/:id/steer` 把文本交给当前 run 的 `experimental_createSteering()`，在下一个 step 边界注入。追问以 `steering-message` part 出现在 assistant 消息里，随 `run.messages` 落库，下一轮由 `convertToModelMessages` 还原成 user 消息。渲染端 `pendingSteers` 按会话保存，切走仍会送达；本轮结束仍未送达时合并成一条普通消息补发；审批/表单挂起期间不补发；主动停止时未送达文本回到输入框。
 - 运行完成/失败/中断由 `useChat` 的 status 与 assistant `metadata.output/error` 表达。单轮 step 上限由角色的 `steps` 配置决定，默认不限制；配置后达到上限会写 `metadata.stoppedByLimit` 并追加一条 system notice，用户输入「继续」可接着处理。
-- 权限：AI SDK `toolApproval`。`permissionMode` 三档：`read-only`（write/edit/bash 审批）、`workspace`（write/edit 免审批，bash 仍审批）、`full`（全部免审批）。审批结果是单次布尔；弹窗在允许/拒绝之外提供「切换完全权限」，同时批准本次并让后续调用不再询问；手机端不能审批。
+- 权限：AI SDK `toolApproval`。`permissionMode` 按会话保存，三档：`read-only`（write/edit/bash 审批）、`workspace`（write/edit 免审批，bash 仍审批）、`full`（全部免审批）。审批结果是单次布尔；弹窗在允许/拒绝之外提供「切换完全权限」，同时批准本次并让后续调用不再询问；手机端不能审批。
 - 表单：`question` 工具的 `execute` 在服务端内存注册表里挂起，客户端用 `POST /v1/sessions/:id/forms/:formID/reply` 回答或取消；服务重启后未回答的表单丢失。
 - 工具：read/grep/glob 只读；`read` 支持 `offset`/`limit` 按行分页，单次正文上限 100k 字符（整文件读取时截断并返回 `truncated`/`totalLength`）；`.pdf`/`.docx`/`.xlsx` 先抽文本再按文本读取（`documents.ts`，unpdf / mammoth / read-excel-file），旧版 `.doc`/`.xls` 提示另存；write/edit/bash 需审批；bash 在 workspace root 执行、10s 超时；`web_search` 优先用 `lane.json` 的 `exaApiKey` 或环境变量 `EXA_API_KEY` 走 Exa，模型属于官方 `api.deepseek.com` provider 时改用 DeepSeek 独立 Search API（`/v1/tools/search`，按次计费），都没有时才走 Exa 匿名免费层。
-- 模型：`/v1/models?location=` 从合并后的 `lane.json` providers 构建；每个请求重新读配置、建模型，没有 reload。模型元数据优先级：模型配置 → 静态表 → 保守默认（text only、200k context、cost 0）。
-- 角色：`/v1/agents?location=` 读 `lane.json` 的 `agents`（过滤 `mode: subagent` / `hidden`）；`/v1/chat` 的 `agent` 随请求发送。角色写入走 `PUT/DELETE /v1/config/agents/:id` 和 `POST /v1/config/agents/seed`，只写项目 `.lane/lane.json`。instructions 顺序：`SYSTEM` → 配置 `instructions` 文件 → 角色 `system` → 选中技能正文。
+- 模型：`/v1/models?location=` 从合并后的 `lane.json` providers 构建；每个请求重新读配置、建模型，没有 reload。模型元数据优先级：模型配置 → 静态表 → 保守默认（text only、200k context、cost 0）。模型选择按会话保存；推理强度仍由模型的 `reasoningEffort` 配置决定，不按会话覆盖。
+- 角色：`/v1/agents?location=` 读 `lane.json` 的 `agents`（过滤 `mode: subagent` / `hidden`）；`/v1/chat` 的 `agent` 随请求发送，角色选择按会话保存。角色写入走 `PUT/DELETE /v1/config/agents/:id` 和 `POST /v1/config/agents/seed`，只写项目 `.lane/lane.json`。instructions 顺序：`SYSTEM` → 配置 `instructions` 文件 → 角色 `system` → 选中技能正文。
 - 技能：读取 `~/.agents/skills/*/SKILL.md`（列表 `GET /v1/skills`，保存 `POST /v1/skills`）；选中技能的正文注入本轮 instructions，不做模型可调技能工具。
 - 文件：`GET /v1/files` / `GET /v1/files/list` / `POST /v1/files` / `POST /v1/files/bytes` 读写当前 location 内的文件，统一经 `resolveWithin` 防越界；附件上传也走这里。
 - 存为技能：弹窗把当前轮次 `transcript` 发给 `POST /v1/generate`（`stream: true` + `skill: 'create-skill'`），`useCompletion` 流式回填名称并展示全文，结束后 `parseSkill` 写回 name/description/body；`skill` 从 `builtin-skills/<id>.md` 读取并拼进 system，未知 id 返回 400。非流式 `/v1/generate` 仍返回 `{ text }`。
@@ -135,6 +137,10 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 
 ## Known limits
 
+- 后台多会话只在渲染进程内存：刷新页面、重启应用或内核重启会中断所有后台流，运行态和「待审批/待表单」标记不会恢复；重新打开会话只能看到已落库的内容。
+- 运行态标记只覆盖本窗口创建/打开过的会话；手机或另一个客户端发起的会话看不到运行中/待审批/待表单，也没有 `/v1/runs` 之类的接口。
+- 手机同步和伙伴动画仍只跟随当前可见会话；后台会话的审批和表单只能在桌面端处理。
+- 按会话的模型/权限/角色不持久化，应用重启后从全局默认重新初始化；空闲会话超过约 20 个会按 LRU 驱逐，切回需要重新拉第一页。
 - 单轮默认不限制模型 step 数；角色配置 `steps` 后达到上限会停止并写一条 system notice，用户输入「继续」可接着处理。
 - 会话消息首屏 200 条，更早的消息按 cursor 分页；正文没有虚拟化，加载多页后 DOM 会持续增长。
 - 轨迹只有消息级 `created` 和 step 级时间，没有逐 part 时间；上下文面板只有标签；切回对话再进轨迹会重新拉第一页；没有图片灯箱。
