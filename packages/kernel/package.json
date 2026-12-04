@@ -12,6 +12,7 @@
     }
   },
   "dependencies": {
+    "@ai-sdk/devtools": "^1.0.94",
     "@ai-sdk/openai-compatible": "^2.0.0",
     "@lane/lane-protocol": "workspace:*",
     "ai": "^7.0.0",

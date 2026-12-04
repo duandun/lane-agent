@@ -502,7 +502,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   }
   const info = entry.info;
   const deepseekSearchKey = isDeepSeekBaseURL(entry.baseURL) ? entry.apiKey : undefined;
-  const model = (input.modelFactory ?? createLanguageModel)(entry);
+  const model = input.modelFactory?.(entry) ?? createLanguageModel(entry, input.dev);
 
   let skills: Array<{ id: string; name: string; text: string }>;
   try {
@@ -702,7 +702,7 @@ function resolveGenerate(
         : { status: 500, code: 'internal', message: '没有可用模型', retryable: false },
     };
   }
-  const model = (input.modelFactory ?? createLanguageModel)(entry);
+  const model = input.modelFactory?.(entry) ?? createLanguageModel(entry, input.dev);
   const system = [input.system, agent?.system, builtin]
     .filter((value): value is string => typeof value === 'string' && value.length > 0)
     .join('\n\n');

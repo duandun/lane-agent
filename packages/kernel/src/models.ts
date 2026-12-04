@@ -1,7 +1,8 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { createProviderRegistry, type LanguageModel } from 'ai';
+import { createProviderRegistry, wrapLanguageModel, type LanguageModel } from 'ai';
 import type { LaneModelInfo, ModelRef } from '@lane/lane-protocol';
 import type { LaneConfig, ModelConfig, ProviderConfig } from './config';
+import { devToolsMiddleware } from '@ai-sdk/devtools';
 
 /** 模型目录条目；`upstreamID` 是真正传给供应商的 id。 */
 export type ModelEntry = {
@@ -142,13 +143,16 @@ export function defaultModelRef(
   return first ? { providerID: first.info.provider, id: first.info.id } : undefined;
 }
 
-/** 用 AI SDK 的 provider registry 解析模型；不手写 URL。 */
-export function createLanguageModel(entry: ModelEntry): LanguageModel {
+/** 用 AI SDK 的 provider registry 解析模型；不手写 URL。dev 下挂 DevTools 中间件记录请求。 */
+export function createLanguageModel(entry: ModelEntry, dev = false): LanguageModel {
   const provider = createOpenAICompatible({
     name: entry.info.provider,
     baseURL: entry.baseURL,
     apiKey: entry.apiKey,
   });
   const registry = createProviderRegistry({ [entry.info.provider]: provider }, { separator: '/' });
-  return registry.languageModel(`${entry.info.provider}/${entry.upstreamID}` as `${string}/${string}`);
+  const model = registry.languageModel(
+    `${entry.info.provider}/${entry.upstreamID}` as `${string}/${string}`
+  );
+  return dev ? wrapLanguageModel({ model, middleware: devToolsMiddleware() }) : model;
 }
