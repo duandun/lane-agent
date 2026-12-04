@@ -43,7 +43,7 @@ import {
   stripCompaction,
 } from './compaction';
 import { readInstructions, type LaneConfig } from './config';
-import { makeQuestionTool, type AskForm } from './forms';
+import type { AskForm } from './forms';
 import {
   catalog,
   createLanguageModel,
@@ -272,15 +272,13 @@ function withoutIncompleteTools(messages: LaneMessage[]): LaneMessage[] {
 /** /v1/chat 的唯一运行入口：装配模型/工具/审批，跑 agent 并返回 UI stream 与折叠后的 assistant。 */
 export async function runChat(input: RunChatInput): Promise<ChatRun> {
   const kernelTools: Record<string, KernelTool> = {};
-  if (input.askForm) {
-    kernelTools.question = makeQuestionTool(input.sessionID, input.askForm);
-  }
   // 插件工具按本轮上下文解析；静态工具最后合并，便于测试覆盖。
   const resolved = input.toolResolver?.({
     root: input.root,
     sessionID: input.sessionID,
     webSearchKey: input.webSearchKey,
     deepseekSearchKey: input.deepseekSearchKey,
+    askForm: input.askForm,
   });
   Object.assign(kernelTools, resolved, input.tools);
   const tools = buildAgentTools(kernelTools);

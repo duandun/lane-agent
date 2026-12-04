@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createPluginHost } from '@lane/lane-plugin';
 import {
   createFileToolsPlugin,
+  createQuestionToolPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
   createWebSearchToolsPlugin,
@@ -55,5 +56,24 @@ describe('内置工具插件', () => {
 
     host.unload('lane.tool.web');
     expect(host.resolveTools({ root })).toEqual({});
+  });
+
+  it('question 插件只在有 askForm 时解析出工具', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-question-'));
+    const host = createPluginHost();
+    expect(host.load(createQuestionToolPlugin()).ok).toBe(true);
+
+    expect(host.resolveTools({ root })).toEqual({});
+
+    const tools = host.resolveTools({
+      root,
+      sessionID: 's1',
+      askForm: () => new Promise(() => {}),
+    });
+    expect(Object.keys(tools)).toEqual(['question']);
+    expect(tools.question.requiresPermission).toBe(false);
+
+    host.unload('lane.tool.question');
+    expect(host.resolveTools({ root, sessionID: 's1' })).toEqual({});
   });
 });
