@@ -20,6 +20,7 @@ export type { LaneConfig, ProviderConfig, ModelConfig, AgentConfig, LoadedConfig
 export { LocationError, resolveLocation } from './locations';
 export { startLaneHost } from './embedded-host';
 export type { LaneHost, LaneHostOptions } from './embedded-host';
+export { openSqliteStorage, sqliteStorageProvider, SQLITE_STORAGE_ID } from './storage/sqlite';
 export { listAgents, resolveAgent } from './agents';
 export type { ResolvedAgent } from './agents';
 export {
