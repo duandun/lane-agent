@@ -134,9 +134,27 @@ export function useLaneSession({
   }
 
   async function deleteSession(id: string) {
+    const state = sessionStore.getState();
+    const wasActive = state.activeID === id;
+    const location = state.sessions[id]?.location ?? loc;
     await client.session.delete(id);
-    sessionStore.getState().dispose(id);
-    if (id !== sessionID) return;
+    state.dispose(id);
+    if (!wasActive) return;
+    // 优先打开同工作区最近的一条，避免删完立刻又冒出一个「新会话」。
+    try {
+      const page = await client.session.list({
+        ...(location ? { location } : {}),
+        limit: 1,
+        archived: false,
+      });
+      const next = page.data[0];
+      if (next) {
+        await open(next.id, next.location || location);
+        return;
+      }
+    } catch {
+      // 列表失败就退回新建，至少保证有一个可用的会话。
+    }
     await newSession();
   }
 

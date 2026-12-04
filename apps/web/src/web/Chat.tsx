@@ -327,7 +327,12 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   }
 
   async function deleteWorkspaceSession(id: string, ownerID: string) {
-    await deleteSession(id);
+    try {
+      await deleteSession(id);
+    } catch (cause) {
+      message.error(errorText(cause));
+      return;
+    }
     void workspaces.refreshProject(ownerID);
   }
 
