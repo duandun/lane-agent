@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileDiffView, ViewDescriptorSchema } from '@lane/lane-protocol';
+import { fileDiffView, terminalView, ViewDescriptorSchema } from '@lane/lane-protocol';
 
 describe('ViewDescriptorSchema', () => {
   it('接受 kind/version/props/actions', () => {
@@ -41,5 +41,27 @@ describe('fileDiffView presenter', () => {
     expect(fileDiffView('edit', { path: 'a.txt', oldString: 'a', newString: 'a' })).toBeNull();
     expect(fileDiffView('read', { path: 'a.txt' })).toBeNull();
     expect(fileDiffView('write', null)).toBeNull();
+  });
+});
+
+describe('terminalView presenter', () => {
+  it('命令、stdout/stderr 和退出码原样进入 props', () => {
+    expect(
+      terminalView('bash', { command: 'echo hi' }, { code: 1, stdout: 'hi\n', stderr: 'err' })
+    ).toEqual({
+      kind: 'terminal',
+      version: 1,
+      props: { command: 'echo hi', stdout: 'hi\n', stderr: 'err', code: 1 },
+    });
+  });
+
+  it('运行中没有输出时只带命令；非 bash 或缺命令返回 null', () => {
+    expect(terminalView('bash', { command: 'ls' }, undefined)).toEqual({
+      kind: 'terminal',
+      version: 1,
+      props: { command: 'ls' },
+    });
+    expect(terminalView('write', { command: 'ls' }, undefined)).toBeNull();
+    expect(terminalView('bash', {}, undefined)).toBeNull();
   });
 });

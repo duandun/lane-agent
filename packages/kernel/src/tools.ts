@@ -3,7 +3,7 @@ import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
-import { fileDiffView } from '@lane/lane-protocol';
+import { fileDiffView, terminalView } from '@lane/lane-protocol';
 import { extractDocumentText } from './documents';
 
 import type { PluginTool, ToolContext } from '@lane/lane-plugin';
@@ -237,6 +237,10 @@ export function makeFileTools(
       description: 'Run a shell command in the workspace root',
       schema: bashSchema,
       requiresPermission: true,
+      present(input, output) {
+        const view = terminalView('bash', input, output);
+        return view ? [view] : undefined;
+      },
       async execute(input) {
         const { command } = bashSchema.parse(input);
         return runShell(command, { cwd: root });

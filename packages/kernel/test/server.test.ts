@@ -754,6 +754,49 @@ describe('聊天历史与上下文', () => {
     ]);
   });
 
+  it('bash 的结果生成并持久化终端视图描述符（含非零退出码）', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([
+        [toolCall('bash', { command: 'echo hi' }, 'c1')],
+        [toolCall('bash', { command: 'exit 3' }, 'c2')],
+        [jsonReply('好')],
+      ])
+    );
+    const session = await createSession(baseUrl, token);
+    const res = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      permissionMode: 'full',
+    });
+    expect(res.status).toBe(200);
+
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some(
+        (m) =>
+          m.role === 'assistant' &&
+          m.parts?.filter((p: any) => p.type === 'tool-bash' && p.state === 'output-available')
+            .length === 2
+      )
+    );
+    const parts = list
+      .flatMap((m) => m.parts ?? [])
+      .filter((p: any) => p.type === 'tool-bash' && p.state === 'output-available');
+    expect(parts[0].toolMetadata?.laneViews).toEqual([
+      {
+        kind: 'terminal',
+        version: 1,
+        props: { command: 'echo hi', stdout: 'hi\n', stderr: '', code: 0 },
+      },
+    ]);
+    expect(parts[1].toolMetadata?.laneViews).toEqual([
+      {
+        kind: 'terminal',
+        version: 1,
+        props: { command: 'exit 3', stdout: '', stderr: '', code: 3 },
+      },
+    ]);
+  });
+
   it('truncateAfter 删除旧回答，未知 id 返回 400', async () => {
     const { baseUrl, token } = await start(mockModel([[jsonReply('一')], [jsonReply('二')]]));
     const session = await createSession(baseUrl, token);

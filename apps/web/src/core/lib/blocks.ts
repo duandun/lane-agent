@@ -59,6 +59,8 @@ export type Block =
       status: ToolStatus;
       detail: string;
       input?: unknown;
+      /** 工具原始输出；实时生成视图（如终端退出码）时使用。 */
+      output?: unknown;
       /** 消息里持久化的视图描述符；实时流没有时由视图层现场生成。 */
       views?: ViewDescriptor[];
       meta?: BlockMeta;

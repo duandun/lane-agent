@@ -77,6 +77,29 @@ describe('blocksFromUIMessages', () => {
     ).not.toHaveProperty('views');
   });
 
+  it('持久化的终端视图随工具 block 投影（历史回放）', () => {
+    const view = {
+      kind: 'terminal',
+      version: 1,
+      props: { command: 'echo hi', stdout: 'hi\n', stderr: '', code: 0 },
+    };
+    const stored = assistant();
+    stored.parts[2] = {
+      ...stored.parts[2],
+      type: 'tool-bash',
+      toolCallId: 'b1',
+      input: { command: 'echo hi' },
+      output: { code: 0, stdout: 'hi\n', stderr: '' },
+      toolMetadata: { laneViews: [view] },
+    } as any;
+    expect(blocksFromUIMessages([stored]).find((block) => block.kind === 'tool')).toMatchObject({
+      kind: 'tool',
+      name: 'bash',
+      output: { code: 0, stdout: 'hi\n', stderr: '' },
+      views: [view],
+    });
+  });
+
   it('追问 part 投影成带 steered 标记的用户 block，位置跟在所属输出处', () => {
     const steered: LaneMessage = {
       id: 'a2',

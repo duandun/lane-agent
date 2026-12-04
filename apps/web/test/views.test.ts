@@ -41,7 +41,7 @@ describe('view descriptors on messages', () => {
     expect(readPersistedViews(undefined)).toBeUndefined();
   });
 
-  it('优先用持久化描述符，没有时按工具名现场生成', () => {
+  it('优先现场生成描述符，空列表时回退到持久化描述符', () => {
     const persisted = [fileDiff()];
     expect(viewsForTool({ name: 'read', views: persisted })).toEqual(persisted);
     expect(viewsForTool({ name: 'write', input: { path: 'b.txt', content: 'b' } })).toEqual([
@@ -50,7 +50,26 @@ describe('view descriptors on messages', () => {
     expect(viewsForTool({ name: 'read', input: { path: 'b.txt' } })).toEqual([]);
   });
 
-  it('liveViews 对非文件工具返回空列表', () => {
-    expect(liveViews('bash', { command: 'ls' })).toEqual([]);
+  it('bash 现场生成终端视图，带输出时保留退出码与 stderr', () => {
+    expect(viewsForTool({ name: 'bash', input: { command: 'echo hi' } })).toEqual([
+      { kind: 'terminal', version: 1, props: { command: 'echo hi' } },
+    ]);
+    expect(
+      viewsForTool({
+        name: 'bash',
+        input: { command: 'false' },
+        output: { code: 1, stdout: '', stderr: 'err\n' },
+      })
+    ).toEqual([
+      {
+        kind: 'terminal',
+        version: 1,
+        props: { command: 'false', stdout: '', stderr: 'err\n', code: 1 },
+      },
+    ]);
+  });
+
+  it('liveViews 对非文件/终端工具返回空列表', () => {
+    expect(liveViews('read', { path: 'b.txt' })).toEqual([]);
   });
 });

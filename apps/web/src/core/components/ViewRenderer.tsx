@@ -1,5 +1,6 @@
 import type { ViewDescriptor } from '@lane/lane-protocol';
 import FileChange from './FileChange';
+import TerminalView from './TerminalView';
 import type { ToolStatus } from '../lib/blocks';
 import { fileDiffFromViewProps } from '../lib/diff';
 import { createViewRegistry, resolveView } from '../lib/views';
@@ -27,6 +28,7 @@ function ViewFallback({ descriptor }: { descriptor: ViewDescriptor }) {
 /** 渲染端内置视图；新增卡片只需在这里注册，消息层不再按工具名硬编码。 */
 export const viewRegistry = createViewRegistry([
   { kind: 'file-diff', version: 1, component: FileDiffView },
+  { kind: 'terminal', version: 1, component: TerminalView },
 ]);
 
 export default function ViewRenderer({

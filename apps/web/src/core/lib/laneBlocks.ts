@@ -149,6 +149,7 @@ export function blocksFromUIMessages(messages: LaneMessage[]): Block[] {
               ? part.errorText
               : JSON.stringify(part.input ?? {}, null, 2),
         input: part.input,
+        ...(part.state === 'output-available' ? { output: part.output } : {}),
         ...(views ? { views } : {}),
         meta: shared,
       });
