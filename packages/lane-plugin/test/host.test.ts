@@ -1,0 +1,300 @@
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import {
+  createPluginHost,
+  PLUGIN_API_VERSION,
+  type LanePlugin,
+  type PluginContext,
+  type PluginTool,
+} from '../src/index';
+
+function tool(name: string, description = name): PluginTool {
+  return {
+    name,
+    description,
+    schema: z.any(),
+    requiresPermission: false,
+    execute: async () => ({}),
+  };
+}
+
+function plugin(
+  id: string,
+  setup: (ctx: PluginContext, config: unknown) => void,
+  manifest: Partial<LanePlugin['manifest']> = {},
+  dispose?: () => void
+): LanePlugin {
+  return {
+    manifest: {
+      id,
+      version: '0.1.0',
+      apiVersion: PLUGIN_API_VERSION,
+      kind: 'tool',
+      permissions: [],
+      ...manifest,
+    },
+    setup,
+    dispose,
+  };
+}
+
+describe('createPluginHost', () => {
+  it('加载工具插件并按运行时上下文解析工具', () => {
+    const host = createPluginHost();
+    const result = host.load(
+      plugin('test.tools', (ctx) => {
+        ctx.tools.register({
+          name: 'demo',
+          create: ({ root }) => tool('demo', root),
+        });
+      })
+    );
+
+    expect(result).toEqual({ ok: true });
+    const tools = host.resolveTools({ root: '/workspace', sessionID: 's1' });
+    expect(tools.demo.description).toBe('/workspace');
+  });
+
+  it('卸载插件会撤销工具、事件监听并调用 dispose', () => {
+    const host = createPluginHost();
+    const handler = vi.fn();
+    const dispose = vi.fn();
+    host.load(
+      plugin(
+        'test.tools',
+        (ctx) => {
+          ctx.tools.register({ name: 'demo', create: () => tool('demo') });
+          ctx.events.on('ping', handler);
+        },
+        {},
+        dispose
+      )
+    );
+
+    host.emit('ping', 1);
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    expect(host.unload('test.tools')).toBe(true);
+    expect(host.unload('test.tools')).toBe(false);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(host.resolveTools({ root: '/workspace' })).toEqual({});
+
+    host.emit('ping', 2);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('API 版本不兼容时拒绝加载且不注册工具', () => {
+    const host = createPluginHost();
+    const result = host.load(
+      plugin(
+        'test.tools',
+        (ctx) => {
+          ctx.tools.register({ name: 'demo', create: () => tool('demo') });
+        },
+        { apiVersion: '2' }
+      )
+    );
+
+    expect(result.ok).toBe(false);
+    expect(host.snapshot().plugins[0]).toMatchObject({
+      id: 'test.tools',
+      status: 'failed',
+    });
+    expect(host.resolveTools({ root: '/workspace' })).toEqual({});
+  });
+
+  it('重复插件 id 被拒绝', () => {
+    const host = createPluginHost();
+    host.load(plugin('test.tools', () => {}));
+
+    const result = host.load(plugin('test.tools', () => {}));
+    expect(result.ok).toBe(false);
+    expect(host.snapshot().plugins).toHaveLength(1);
+  });
+
+  it('缺失依赖时拒绝加载，依赖满足后可以加载', () => {
+    const host = createPluginHost();
+    const child = (): LanePlugin =>
+      plugin('test.child', () => {}, { dependencies: { 'test.base': '^0.1.0' } });
+
+    expect(host.load(child()).ok).toBe(false);
+
+    host.load(plugin('test.base', () => {}));
+    expect(host.load(child()).ok).toBe(true);
+  });
+
+  it('setup 失败会回滚已注册项，且不影响其他插件', () => {
+    const host = createPluginHost();
+    const bad = host.load(
+      plugin('test.bad', (ctx) => {
+        ctx.tools.register({ name: 'broken', create: () => tool('broken') });
+        throw new Error('boom');
+      })
+    );
+    expect(bad.ok).toBe(false);
+    expect(host.resolveTools({ root: '/workspace' })).toEqual({});
+
+    host.load(
+      plugin('test.good', (ctx) => {
+        ctx.tools.register({ name: 'good', create: () => tool('good') });
+      })
+    );
+    expect(Object.keys(host.resolveTools({ root: '/workspace' }))).toEqual(['good']);
+    expect(
+      host
+        .snapshot()
+        .plugins.map((item) => item.status)
+        .sort()
+    ).toEqual(['failed', 'loaded']);
+  });
+
+  it('配置按 manifest schema 校验后传给 setup', () => {
+    const seen: unknown[] = [];
+    const manifest = { configSchema: z.object({ count: z.number() }) };
+    const setup = (_ctx: PluginContext, config: unknown) => {
+      seen.push(config);
+    };
+
+    const invalidHost = createPluginHost();
+    expect(invalidHost.load(plugin('test.cfg', setup, manifest), { count: 'nope' }).ok).toBe(false);
+
+    const host = createPluginHost();
+    expect(host.load(plugin('test.cfg', setup, manifest), { count: 2 }).ok).toBe(true);
+    expect(seen).toEqual([{ count: 2 }]);
+  });
+
+  it('重复工具名被拒绝，先注册的工具保留', () => {
+    const host = createPluginHost();
+    host.load(
+      plugin('test.a', (ctx) => {
+        ctx.tools.register({ name: 'same', create: () => tool('same') });
+      })
+    );
+
+    const result = host.load(
+      plugin('test.b', (ctx) => {
+        ctx.tools.register({ name: 'same', create: () => tool('same') });
+      })
+    );
+    expect(result.ok).toBe(false);
+    expect(Object.keys(host.resolveTools({ root: '/workspace' }))).toEqual(['same']);
+  });
+
+  it('不支持的依赖版本范围在加载时拒绝', () => {
+    const host = createPluginHost();
+    host.load(plugin('test.base', () => {}));
+    const result = host.load(
+      plugin('test.child', () => {}, { dependencies: { 'test.base': '>=0.1.0' } })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok ? '' : result.error.message).toContain('版本范围');
+  });
+
+  it('异步 setup 被拒绝并回滚，晚到的注册不会泄漏', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const host = createPluginHost();
+    const asyncPlugin: LanePlugin = {
+      manifest: {
+        id: 'test.async',
+        version: '0.1.0',
+        apiVersion: PLUGIN_API_VERSION,
+        kind: 'tool',
+        permissions: [],
+      },
+      async setup(ctx) {
+        ctx.tools.register({ name: 'early', create: () => tool('early') });
+        await gate;
+        ctx.tools.register({ name: 'late', create: () => tool('late') });
+      },
+    };
+
+    expect(host.load(asyncPlugin).ok).toBe(false);
+    expect(host.resolveTools({ root: '/workspace' })).toEqual({});
+
+    release();
+    await gate;
+    await Promise.resolve();
+    expect(host.resolveTools({ root: '/workspace' })).toEqual({});
+    expect(host.snapshot().plugins[0].status).toBe('failed');
+  });
+
+  it('不同插件注册同一函数时，卸载一个不影响另一个', () => {
+    const host = createPluginHost();
+    const handler = vi.fn();
+    host.load(plugin('test.a', (ctx) => ctx.events.on('ping', handler)));
+    host.load(plugin('test.b', (ctx) => ctx.events.on('ping', handler)));
+
+    host.emit('ping');
+    expect(handler).toHaveBeenCalledTimes(2);
+    host.unload('test.a');
+    host.emit('ping');
+    expect(handler).toHaveBeenCalledTimes(3);
+  });
+
+  it('事件监听抛错不影响 emit 和其他监听', () => {
+    const host = createPluginHost();
+    const good = vi.fn();
+    host.load(
+      plugin('test.a', (ctx) =>
+        ctx.events.on('ping', () => {
+          throw new Error('boom');
+        })
+      )
+    );
+    host.load(plugin('test.b', (ctx) => ctx.events.on('ping', good)));
+
+    expect(() => host.emit('ping')).not.toThrow();
+    expect(good).toHaveBeenCalledTimes(1);
+  });
+
+  it('校验失败后重试不会重复调用 dispose', () => {
+    const host = createPluginHost();
+    const dispose = vi.fn();
+    expect(host.load(plugin('test.retry', () => {}, { apiVersion: '2' }, dispose)).ok).toBe(false);
+    expect(host.load(plugin('test.retry', () => {}, {}, dispose)).ok).toBe(true);
+    expect(host.unload('test.retry')).toBe(true);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('setup 失败只 dispose 一次，卸载失败条目不再调用', () => {
+    const host = createPluginHost();
+    const dispose = vi.fn();
+    expect(
+      host.load(
+        plugin(
+          'test.boom',
+          () => {
+            throw new Error('boom');
+          },
+          {},
+          dispose
+        )
+      ).ok
+    ).toBe(false);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(host.unload('test.boom')).toBe(true);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('诊断快照包含版本、状态和注册项', () => {
+    const host = createPluginHost();
+    host.load(
+      plugin('test.tools', (ctx) => {
+        ctx.tools.register({ name: 'demo', create: () => tool('demo') });
+      })
+    );
+
+    const snapshot = host.snapshot();
+    expect(snapshot.apiVersion).toBe(PLUGIN_API_VERSION);
+    expect(snapshot.plugins[0]).toMatchObject({
+      id: 'test.tools',
+      version: '0.1.0',
+      status: 'loaded',
+      registrations: { tools: ['demo'] },
+    });
+  });
+});

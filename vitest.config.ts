@@ -13,6 +13,7 @@ export default defineConfig({
       '@lane/lane-protocol': alias('packages/lane-protocol/src/index.ts'),
       '@lane/kernel': alias('packages/kernel/src/index.ts'),
       '@lane/lane-client': alias('packages/lane-client/src/index.ts'),
+      '@lane/lane-plugin': alias('packages/lane-plugin/src/index.ts'),
     },
   },
 });

@@ -6,8 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { MockLanguageModelV4 } from 'ai/test';
 import { experimental_createSteering, type LanguageModel } from 'ai';
 import type { LaneMessage } from '@lane/lane-protocol';
-import { makeFileTools, type KernelTool } from '../src/tools';
+import { makeFileTools, runShell, type KernelTool } from '../src/tools';
 import { buildAgentTools, runChat } from '../src/agent';
+
+describe('runShell', () => {
+  it('超时可配置，超时后返回超时文案', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-shell-'));
+    const result = await runShell('sleep 1', { cwd: root, timeoutMs: 50 });
+    expect(result.stderr).toContain('命令超时');
+  });
+});
 
 describe('makeFileTools', () => {
   it('read/write/edit/grep/glob 拒绝越界路径与绝对路径', async () => {
@@ -221,6 +229,7 @@ describe('runChat 普通文本回复', () => {
         cost: { input: 0, output: 0 },
       },
       root,
+      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '你好' }] }],
       instructions: [],
     });
@@ -271,6 +280,7 @@ describe('runChat system 提示', () => {
         cost: { input: 0, output: 0 },
       },
       root,
+      tools: makeFileTools(root),
       messages: [
         { id: 'u1', role: 'user', parts: [{ type: 'text', text: '继续' }] },
         {
@@ -345,6 +355,7 @@ describe('runChat 中断恢复', () => {
         cost: { input: 0, output: 0 },
       },
       root,
+      tools: makeFileTools(root),
       messages,
       instructions: [],
     });
@@ -398,6 +409,7 @@ describe('runChat 轮次上限', () => {
         cost: { input: 0, output: 0 },
       },
       root,
+      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: [],
       maxSteps: 3,
@@ -467,6 +479,7 @@ describe('runChat 轮次上限', () => {
         cost: { input: 0, output: 0 },
       },
       root,
+      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: [],
     });
@@ -550,6 +563,7 @@ describe('runChat step 元数据', () => {
         reasoningEffort: 'high',
       },
       root,
+      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: ['身份指令', '角色指令', '技能正文'],
       agentID: 'build',
@@ -645,6 +659,7 @@ describe('runChat 追问注入', () => {
         cost: { input: 0, output: 0 },
       },
       root,
+      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '你好' }] }],
       instructions: [],
       steering,

@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { appendFile, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,6 +18,7 @@ import {
   createUIMessageStreamResponse,
   safeValidateUIMessages,
 } from 'ai';
+import { createPluginHost, type LanePlugin } from '@lane/lane-plugin';
 import type {
   FileEntry,
   LaneErrorBody,
@@ -36,6 +46,11 @@ import {
 } from './agent';
 import { listAgents } from './agents';
 import { requireToken } from './auth';
+import {
+  createFileToolsPlugin,
+  createSearchToolsPlugin,
+  createShellToolsPlugin,
+} from './builtinPlugins';
 import { loadLaneConfig } from './config';
 import {
   ConfigApiError,
@@ -83,6 +98,8 @@ export type LaneServerOptions = {
   summarize?: Summarizer;
   /** 只给测试注入；默认 ~/.agents/skills。 */
   skillsRoot?: string;
+  /** 额外加载的插件；内置 read 插件永远先加载。 */
+  plugins?: LanePlugin[];
   /** dev 模式：模型调用失败时把上游原始错误返回给渲染端。 */
   dev?: boolean;
 };
@@ -113,6 +130,23 @@ function toInfo(s: StoredSession): SessionInfo {
 export function createLaneServer(opts: LaneServerOptions): Express {
   const app = express();
   const db: Database = openDatabase(opts.databasePath);
+  const plugins = createPluginHost();
+  for (const plugin of [
+    createFileToolsPlugin(),
+    createSearchToolsPlugin(),
+    createShellToolsPlugin(),
+  ]) {
+    const loaded = plugins.load(plugin);
+    if (!loaded.ok) {
+      console.error(`内置插件 ${plugin.manifest.id} 加载失败：`, loaded.error.message);
+    }
+  }
+  for (const plugin of opts.plugins ?? []) {
+    const loaded = plugins.load(plugin);
+    if (!loaded.ok) {
+      console.error(`插件 ${plugin.manifest.id} 加载失败：`, loaded.error.message);
+    }
+  }
   const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents', 'skills');
   const running = new Map<string, Running>();
   /** 分片上传任务：uploadId → 目标路径与临时文件。 */
@@ -216,8 +250,12 @@ export function createLaneServer(opts: LaneServerOptions): Express {
   app.get('/v1/health', (_req, res) => {
     res.json({
       version: '0.1.0',
-      capabilities: ['sessions', 'chat', 'models', 'agents', 'skills', 'files', 'forms'],
+      capabilities: ['sessions', 'chat', 'models', 'agents', 'skills', 'files', 'forms', 'plugins'],
     });
+  });
+
+  app.get('/v1/plugins', (_req, res) => {
+    res.json(plugins.snapshot());
   });
 
   app.get('/v1/info', (_req, res) => {
@@ -812,6 +850,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
             modelFactory: opts.modelFactory,
             summarize: opts.summarize,
             askForm,
+            tools: plugins.resolveTools({ root: location, sessionID }),
             abortSignal: abort.signal,
             steering: state.steering,
             dev: opts.dev,
