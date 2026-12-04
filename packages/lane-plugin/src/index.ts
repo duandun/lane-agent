@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ViewDescriptor } from '@lane/lane-protocol';
 
 export * from './storage';
 
@@ -85,6 +86,11 @@ export type PluginTool = {
   schema: z.ZodType;
   /** 是否需要在执行前进入用户审批。 */
   requiresPermission: boolean;
+  /**
+   * 纯 presenter：把一次调用的输入/输出转成视图描述符，随消息持久化供重放。
+   * 不得做 I/O 或读取实时会话状态。
+   */
+  present?(input: unknown, output: unknown): ViewDescriptor[] | undefined;
   /** 执行工具；抛错会变成一次失败的 tool result。 */
   execute(input: unknown, ctx?: ToolContext): Promise<unknown>;
 };

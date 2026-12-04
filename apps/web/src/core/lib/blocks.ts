@@ -1,3 +1,5 @@
+import type { ViewDescriptor } from '@lane/lane-protocol';
+
 /** 轨迹需要的 token 统计；Lane 目前只有 input/output/total。 */
 export type TokenUsage = {
   input: number;
@@ -57,6 +59,8 @@ export type Block =
       status: ToolStatus;
       detail: string;
       input?: unknown;
+      /** 消息里持久化的视图描述符；实时流没有时由视图层现场生成。 */
+      views?: ViewDescriptor[];
       meta?: BlockMeta;
     }
   | { id: string; kind: 'notice'; text: string; meta?: BlockMeta };

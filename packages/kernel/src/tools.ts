@@ -3,6 +3,7 @@ import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
+import { fileDiffView } from '@lane/lane-protocol';
 import { extractDocumentText } from './documents';
 
 import type { PluginTool, ToolContext } from '@lane/lane-plugin';
@@ -191,6 +192,10 @@ export function makeFileTools(
       description: 'Write content to a file in the workspace (overwrites)',
       schema: writeSchema,
       requiresPermission: true,
+      present(input) {
+        const views = fileDiffView('write', input);
+        return views ? [views] : undefined;
+      },
       async execute(input) {
         const { path: p, content } = writeSchema.parse(input);
         await writeFile(await resolveWithin(root, p), content, 'utf8');
@@ -203,6 +208,10 @@ export function makeFileTools(
         'Replace a unique, exact occurrence of oldString with newString in a workspace file',
       schema: editSchema,
       requiresPermission: true,
+      present(input) {
+        const views = fileDiffView('edit', input);
+        return views ? [views] : undefined;
+      },
       async execute(input) {
         const { path: p, oldString, newString } = editSchema.parse(input);
         if (!oldString) throw new Error('oldString 不能为空');

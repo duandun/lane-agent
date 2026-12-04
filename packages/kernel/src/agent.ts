@@ -4,6 +4,7 @@ import {
   convertToModelMessages,
   experimental_createSteering,
   generateText,
+  getToolName,
   isDynamicToolUIPart,
   isToolUIPart,
   pruneMessages,
@@ -33,6 +34,7 @@ import type {
   LaneStep,
   ModelRef,
 } from '@lane/lane-protocol';
+import { ViewDescriptorSchema } from '@lane/lane-protocol';
 import { resolveAgent } from './agents';
 import { builtinSkillText } from './builtinSkills';
 import {
@@ -245,6 +247,32 @@ function withoutIncompleteTools(messages: LaneMessage[]): LaneMessage[] {
   });
 }
 
+/**
+ * 把插件工具的 presenter 结果写进 tool part 的 toolMetadata，随消息落库。
+ * 描述符统一过 schema；presenter 抛错或产物不合法只跳过，不影响本轮结果。
+ */
+function attachToolViews(messages: LaneMessage[], tools: Record<string, KernelTool>): void {
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const part of message.parts) {
+      if (!isToolUIPart(part) && !isDynamicToolUIPart(part)) continue;
+      const present = tools[getToolName(part)]?.present;
+      if (!present) continue;
+      let produced: unknown;
+      try {
+        produced = present(part.input, part.state === 'output-available' ? part.output : undefined);
+      } catch {
+        continue;
+      }
+      const parsed = ViewDescriptorSchema.array().safeParse(produced ?? []);
+      if (!parsed.success || parsed.data.length === 0) continue;
+      // AI SDK 的 toolMetadata 类型是 JSONObject；描述符来自 JSON 输入，可安全写入。
+      const partMeta = part as { toolMetadata?: Record<string, unknown> };
+      partMeta.toolMetadata = { ...(partMeta.toolMetadata ?? {}), laneViews: parsed.data };
+    }
+  }
+}
+
 /** /v1/chat 的唯一运行入口：装配模型/工具/审批，跑 agent 并返回 UI stream 与折叠后的 assistant。 */
 export async function runChat(input: RunChatInput): Promise<ChatRun> {
   const kernelTools: Record<string, KernelTool> = {};
@@ -401,6 +429,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
         return;
       }
       const finalMessages = messages as unknown as LaneMessage[];
+      attachToolViews(finalMessages, kernelTools);
       if (stoppedByLimit) {
         finalMessages.push({
           id: randomUUID(),

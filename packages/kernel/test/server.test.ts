@@ -714,6 +714,46 @@ describe('聊天历史与上下文', () => {
     expect(list.map((m) => m.id)).toContain('u2');
   });
 
+  it('write/edit 的结果生成并持久化文件 diff 视图描述符', async () => {
+    const { baseUrl, token } = await start(
+      mockModel([
+        [toolCall('write', { path: 'v.txt', content: 'a' })],
+        [toolCall('edit', { path: 'v.txt', oldString: 'a', newString: 'b' })],
+        [jsonReply('好')],
+      ])
+    );
+    const session = await createSession(baseUrl, token);
+    const res = await chatBody(baseUrl, token, {
+      sessionID: session.id,
+      messages: [userMsg('u1')],
+      permissionMode: 'workspace',
+    });
+    expect(res.status).toBe(200);
+
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some(
+        (m) =>
+          m.role === 'assistant' &&
+          m.parts?.some((p: any) => p.type === 'tool-edit' && p.state === 'output-available')
+      )
+    );
+    const parts = list.flatMap((m) => m.parts ?? []);
+    expect(parts.find((p: any) => p.type === 'tool-write')?.toolMetadata?.laneViews).toEqual([
+      {
+        kind: 'file-diff',
+        version: 1,
+        props: { path: 'v.txt', oldText: '', newText: 'a' },
+      },
+    ]);
+    expect(parts.find((p: any) => p.type === 'tool-edit')?.toolMetadata?.laneViews).toEqual([
+      {
+        kind: 'file-diff',
+        version: 1,
+        props: { path: 'v.txt', oldText: 'a', newText: 'b' },
+      },
+    ]);
+  });
+
   it('truncateAfter 删除旧回答，未知 id 返回 400', async () => {
     const { baseUrl, token } = await start(mockModel([[jsonReply('一')], [jsonReply('二')]]));
     const session = await createSession(baseUrl, token);

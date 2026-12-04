@@ -7,6 +7,7 @@ import {
 } from 'ai';
 import type { LaneForm, LaneMessage } from '@lane/lane-protocol';
 import type { Block, SessionMessageInfo, StepInfo, TokenUsage, ToolStatus } from './blocks';
+import { readPersistedViews } from './views';
 
 function tokensOf(message: LaneMessage): TokenUsage | undefined {
   const steps = message.metadata?.steps;
@@ -133,6 +134,7 @@ export function blocksFromUIMessages(messages: LaneMessage[]): Block[] {
           : part.state === 'output-error' || part.state === 'output-denied'
             ? 'error'
             : 'running';
+      const views = readPersistedViews(part.toolMetadata);
       blocks.push({
         id: `tool:${part.toolCallId}`,
         kind: 'tool',
@@ -147,6 +149,7 @@ export function blocksFromUIMessages(messages: LaneMessage[]): Block[] {
               ? part.errorText
               : JSON.stringify(part.input ?? {}, null, 2),
         input: part.input,
+        ...(views ? { views } : {}),
         meta: shared,
       });
     });

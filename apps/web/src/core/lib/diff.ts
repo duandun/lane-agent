@@ -107,6 +107,14 @@ export function wordDiff(oldLine: string, newLine: string): { del: Segment[]; ad
   return { del, add };
 }
 
+/** 文件 diff 视图的 props → FileDiff；props 只是两段文本，由渲染端计算行级差异。 */
+export function fileDiffFromViewProps(props: Record<string, unknown>): FileDiff | null {
+  const path = str(props.path) ?? '文件';
+  const oldText = str(props.oldText) ?? '';
+  const newText = str(props.newText) ?? '';
+  return build(path, diffLines(oldText, newText));
+}
+
 /** 从工具名和输入提取文件改动；不是改文件的工具返回 null。
  * 支持 edit / write / patch，字段名同时兼容 camelCase 和 snake_case。
  */

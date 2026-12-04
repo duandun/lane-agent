@@ -1,5 +1,8 @@
 export type { LaneMessage, LaneMessageMetadata } from './types';
 
+export type { ViewAction, ViewDescriptor, FileDiffViewProps } from './views';
+export { ViewActionSchema, ViewDescriptorSchema, fileDiffView } from './views';
+
 export type {
   JsonObject,
   ConfigResponse,
