@@ -106,7 +106,7 @@ export default function Hero() {
             { icon: ShieldCheck, label: '代码留在本机' },
             { icon: Terminal, label: '自带运行时' },
             { icon: Zap, label: '工具调用可见' },
-            { icon: Blocks, label: '模型自由切换' },
+            { icon: Blocks, label: '多会话并行' },
           ].map(({ icon: Icon, label }) => (
             <li
               key={label}

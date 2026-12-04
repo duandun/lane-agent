@@ -3,14 +3,15 @@ import {
   Cat,
   Check,
   FileCode2,
-  History,
   Keyboard,
+  Layers,
   Monitor,
   Moon,
   MousePointer2,
   Pencil,
   Plus,
   QrCode,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Sun,
@@ -37,7 +38,8 @@ export default function Features() {
             </>
           }
         >
-          Lane 把 agent 能力装进一个干净的外壳。你可以看着它思考，也可以在它需要授权时拦住它。
+          Lane 把 agent
+          能力装进一个干净的外壳。你可以看着它思考，在需要授权时拦住它，也可以让几个任务在后台各自推进。
         </SectionIntro>
 
         <div className="mt-12 grid gap-4 md:grid-cols-6">
@@ -50,7 +52,8 @@ export default function Features() {
               在你的项目里动手
             </h3>
             <p className="mt-2 max-w-md text-sm leading-6 text-ink-soft">
-              读文件、改代码、执行命令。改动直接落在工作目录里，不是一段需要你复制粘贴的答案。
+              读文件、改代码、执行命令；PDF、Word、Excel
+              也能直接读。改动直接落在工作目录里，不是一段需要你复制粘贴的答案。
             </p>
             <DiffVisual />
           </article>
@@ -62,7 +65,7 @@ export default function Features() {
             </div>
             <h3 className="mt-3 text-2xl font-extrabold tracking-tight text-ink">每一步都看得见</h3>
             <p className="mt-2 max-w-md text-sm leading-6 text-ink-soft">
-              思考与工具调用按顺序展开，运行中自动打开，结束后收成一行。需要授权时，决定权在你。
+              思考与工具调用按顺序展开，运行中自动打开，结束后收成一行。需要授权时决定权在你；切到别的会话，它继续在后台跑。
             </p>
             <ActivityVisual />
           </article>
@@ -116,13 +119,14 @@ export default function Features() {
             </h3>
             <p className="mt-2 max-w-lg text-sm leading-6 text-ink-soft">
               内置模型之外，还可以接入任意 OpenAI 兼容供应商。一个供应商下可以添加多个模型，
-              保存后直接出现在模型选择器里，按项目随时切换。
+              保存后直接出现在模型选择器里；每个会话记住自己的模型，新建会话沿用默认。
             </p>
             <ul className="mt-5 space-y-2.5 text-sm leading-6 text-ink-soft">
               {[
                 'OpenAI 兼容接口，Provider / 模型 ID / Base URL 自己填',
                 '一个供应商下可挂多个模型，编辑和删除互不影响',
-                '配置写进项目，Key 存在本地服务',
+                '模型按会话记住，切回时恢复；新建会话沿用全局默认',
+                '配置写进本地服务，Key 不上传',
               ].map((item) => (
                 <li key={item} className="flex gap-2">
                   <Check className="mt-1 size-3.5 shrink-0 text-ok" aria-hidden="true" />
@@ -151,6 +155,7 @@ export default function Features() {
                 '内置前端、后端、审查、测试、写作五种角色',
                 '每个角色有自己的提示词与侧重点',
                 '新增角色可单独指定模型，默认跟随当前模型',
+                '角色选择随会话保存，后台任务不会串角色',
               ].map((item) => (
                 <li key={item} className="flex gap-2">
                   <Check className="mt-1 size-3.5 shrink-0 text-ok" aria-hidden="true" />
@@ -165,20 +170,21 @@ export default function Features() {
         <article className="bento reveal mt-4 grid gap-6 p-6 sm:p-8 lg:grid-cols-[1fr_1.05fr] lg:items-center">
           <div>
             <div className="flex items-center gap-2 text-xs font-bold text-ink-soft">
-              <History className="size-4 text-brand" aria-hidden="true" />
-              会话历史
+              <Layers className="size-4 text-brand" aria-hidden="true" />
+              多会话并行
             </div>
             <h3 className="mt-3 text-2xl font-extrabold tracking-tight text-ink">
-              按工作区收纳，切会话不用翻。
+              一个在跑，另一个照常开工。
             </h3>
             <p className="mt-2 max-w-lg text-sm leading-6 text-ink-soft">
-              左侧按项目目录分成工作区，展开就是该项目的会话；点任意一条直接切过去，消息、角色和待回答的问题都会恢复。会话标题取自你的第一条提问，一眼认得出在做什么。
+              左侧按项目目录分成工作区，每条会话都会标出状态：运行中、待审批、待表单或出错。切到别的会话或工作区，原来的任务继续在后台跑；需要你决定时，列表会亮起来。
             </p>
             <ul className="mt-5 space-y-2.5 text-sm leading-6 text-ink-soft">
               {[
-                '工作区按最近活跃排列，可重命名、在文件夹中展示，也能随时添加新的项目目录',
-                '每个工作区右侧直接新建会话；悬停可重命名、删除，删除前再确认一次',
-                '跨工作区点会话会自动切到那个目录，运行中禁止切走',
+                '运行中切走不中断，切回能看到已经生成的内容',
+                '待审批 / 待表单 / 出错直接标在列表里，不会被自动放行',
+                '运行中新建会话、跨工作区切换都不再被拦',
+                '模型、权限和角色按会话记住，切回时恢复',
                 '长会话在顶部继续加载更早的消息，翻多久都不丢上下文',
               ].map((item) => (
                 <li key={item} className="flex gap-2">
@@ -188,19 +194,80 @@ export default function Features() {
               ))}
             </ul>
           </div>
-          <figure className="mx-auto w-full max-w-[300px]">
+          <figure className="mx-auto w-full max-w-[320px]">
             <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_24px_60px_-32px_rgba(12,22,38,0.3)]">
               <img
-                src="/shots/workspace-sessions.webp"
-                alt="Lane 左侧栏：项目目录收成工作区，展开后是该项目的会话"
-                width={520}
-                height={616}
+                src="/shots/multi-session.webp"
+                alt="Lane 左侧会话列表：修复登录重定向显示运行中，补一组回归测试待表单，整理接口文档待审批"
+                width={260}
+                height={300}
                 loading="lazy"
                 decoding="async"
                 className="block w-full"
               />
             </div>
+            <figcaption className="mt-3 flex items-center gap-2 px-1 text-xs text-ink-soft">
+              <span className="size-1.5 rounded-full bg-ok" />
+              真实侧栏 · 切换只换视图，后台继续跑
+            </figcaption>
           </figure>
+        </article>
+
+        <article className="bento reveal mt-4 grid gap-6 p-6 sm:p-8 lg:grid-cols-[0.95fr_1.05fr] lg:items-center">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-bold text-ink-soft">
+              <ShieldCheck className="size-4 text-brand" aria-hidden="true" />
+              该你决定时
+            </div>
+            <h3 className="mt-3 text-2xl font-extrabold tracking-tight text-ink">
+              需要授权或补充信息时，它会停下来。
+            </h3>
+            <p className="mt-2 max-w-lg text-sm leading-6 text-ink-soft">
+              写文件、执行命令前先问你；需要澄清时给出结构化选项。切回对应会话处理，其他任务继续在后台跑。
+            </p>
+            <ul className="mt-5 space-y-2.5 text-sm leading-6 text-ink-soft">
+              {[
+                '单次允许 / 拒绝，也可以一键切换为完全权限',
+                '选项可以直接点，也能输入自定义答案',
+                '后台会话的待审批 / 待表单直接标在列表里',
+              ].map((item) => (
+                <li key={item} className="flex gap-2">
+                  <Check className="mt-1 size-3.5 shrink-0 text-ok" aria-hidden="true" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="grid gap-4">
+            <figure>
+              <img
+                src="/shots/permission-modal.webp"
+                alt="Lane 的工具审批弹窗：bash 请求执行 pwd，可拒绝、切换完全权限或允许本次"
+                width={560}
+                height={280}
+                loading="lazy"
+                decoding="async"
+                className="block w-full rounded-xl border border-line"
+              />
+              <figcaption className="mt-2 px-1 text-xs text-ink-soft">
+                工具审批 · 允许、拒绝或切换完全权限
+              </figcaption>
+            </figure>
+            <figure>
+              <img
+                src="/shots/question-form.webp"
+                alt="Lane 的结构化提问卡片：周末想做什么，选项写代码、爬山、看电影"
+                width={900}
+                height={290}
+                loading="lazy"
+                decoding="async"
+                className="block w-full rounded-xl border border-line"
+              />
+              <figcaption className="mt-2 px-1 text-xs text-ink-soft">
+                结构化提问 · 点选项或输入自定义答案
+              </figcaption>
+            </figure>
+          </div>
         </article>
 
         <article className="bento reveal mt-4 grid gap-6 p-6 sm:p-8 lg:grid-cols-[1fr_1.05fr] lg:items-center">

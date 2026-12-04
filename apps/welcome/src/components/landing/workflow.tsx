@@ -56,7 +56,7 @@ export default function Workflow() {
             <Step
               n="02"
               title="说清楚要做什么"
-              body="用自然语言描述任务，也可以带上 skill 或附件。Lane 会回到当前目录最近的会话，也可以随时新建一个，接着上下文开始工作。"
+              body="用自然语言描述任务，也可以带上 skill 或附件（PDF / Word / Excel 可直接读取）。Lane 会回到当前目录最近的会话，也可以随时新建一个，接着上下文开始工作。"
             >
               <div className="rounded-xl border border-line bg-surface-2/80 p-3 text-xs leading-6 text-ink">
                 把下载按钮换成品牌蓝，移动端间距也收一下，改完跑一遍检查。
@@ -66,7 +66,7 @@ export default function Workflow() {
             <Step
               n="03"
               title="看着它完成"
-              body="思考与工具调用实时出现。需要授权时由你决定；结束时用服务端真值对齐整段对话。"
+              body="思考与工具调用实时出现。需要授权时由你决定；切到别的会话，任务继续在后台跑，结束时用服务端真值对齐整段对话。"
             >
               <div className="flex items-center justify-between rounded-xl border border-line bg-surface-2/80 px-3 py-2.5 text-xs">
                 <span className="flex items-center gap-1.5 text-ink-soft">
@@ -96,7 +96,9 @@ export default function Workflow() {
             <ul className="mt-5 space-y-2.5 text-sm leading-6 text-ink-soft">
               {[
                 '流式输出，思考与工具调用即时出现',
-                '需要授权时自动暂停，由你决定下一步',
+                '需要授权或补充信息时暂停，列表标出「待审批 / 待表单」',
+                '切到别的会话或工作区，原任务继续在后台跑，结束后列表自动刷新',
+                '运行中可以追问，追问在下一个 step 边界注入',
                 '运行结束后用服务端真值对齐整段对话',
                 '手机扫码即可跟进进度，同一局域网直连、其他网络走中继',
                 '轨迹页可回看每一步的耗时、token、输入输出与上下文',
