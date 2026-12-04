@@ -103,6 +103,16 @@ export type ToolRuntimeContext = {
   askForm?: unknown;
 };
 
+/** 模型适配器：把目录条目转换成供应商模型；支持判断用于模型列表过滤。 */
+export type ModelAdapter<TEntry = unknown, TModel = unknown> = {
+  /** adapter id，例如 openai-compatible。 */
+  id: string;
+  /** 是否支持该目录条目。 */
+  supports(entry: TEntry): boolean;
+  /** 创建模型；无法创建时返回 undefined。 */
+  create(entry: TEntry, options: { dev?: boolean }): TModel | undefined;
+};
+
 /** 一次工具注册：宿主按运行时上下文调用 create 得到实际工具。 */
 export type ToolRegistration = {
   /** 注册名，必须与 create 返回的工具 name 一致。 */
@@ -121,8 +131,8 @@ type Registry<T> = {
 export type PluginContext = {
   /** 工具注册表；工具名在同一宿主内唯一。 */
   tools: Registry<ToolRegistration>;
-  /** 模型适配器注册表；后续 ticket 使用。 */
-  models: Registry<unknown>;
+  /** 模型适配器注册表。 */
+  models: Registry<ModelAdapter>;
   /** 视图描述符/渲染器注册表；后续 ticket 使用。 */
   views: Registry<unknown>;
   /** 权限策略注册表；后续 ticket 使用。 */
@@ -188,6 +198,8 @@ export type PluginHost = {
   snapshot(): PluginSnapshot;
   /** 按 root/session 解析所有已加载插件的工具。 */
   resolveTools(context: ToolRuntimeContext): Record<string, PluginTool>;
+  /** 已加载插件注册的模型适配器，按加载顺序返回。 */
+  models(): ModelAdapter[];
   /** 触发宿主事件；监听异常会被隔离。 */
   emit(name: string, ...args: unknown[]): void;
 };
@@ -199,7 +211,7 @@ type Entry = {
   status: PluginStatus;
   error?: Error;
   tools: ToolRegistration[];
-  models: unknown[];
+  models: ModelAdapter[];
   views: unknown[];
   policies: unknown[];
   skills: unknown[];
@@ -513,5 +525,11 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     return resolved;
   }
 
-  return { load, unload, snapshot, resolveTools, emit };
+  function models(): ModelAdapter[] {
+    return [...entries.values()]
+      .filter((entry) => entry.status === 'loaded')
+      .flatMap((entry) => entry.models);
+  }
+
+  return { load, unload, snapshot, resolveTools, models, emit };
 }

@@ -48,6 +48,7 @@ import { listAgents } from './agents';
 import { requireToken } from './auth';
 import {
   createFileToolsPlugin,
+  createOpenAICompatibleModelPlugin,
   createQuestionToolPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
@@ -70,7 +71,7 @@ import { InvalidCursorError, MessageNotFoundError, type StoredSession } from '@l
 import { openSqliteStorage } from './storage/sqlite';
 import type { AskForm } from './forms';
 import { LocationError, resolveLocation } from './locations';
-import { catalog, type ModelFactory } from './models';
+import { catalog, type KernelModelAdapter, type ModelResolver } from './models';
 import { listSkills, saveSkill, skillInfo } from './skills';
 import { resolveWithin } from './tools';
 
@@ -82,7 +83,6 @@ export type LaneServerOptions = {
   configPath: string;
   defaultLocation: string;
   cors?: string[];
-  modelFactory?: ModelFactory;
   summarize?: Summarizer;
   /** 只给测试注入；默认 ~/.agents/skills。 */
   skillsRoot?: string;
@@ -128,6 +128,7 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     createShellToolsPlugin(),
     createWebSearchToolsPlugin(),
     createQuestionToolPlugin(),
+    createOpenAICompatibleModelPlugin(),
   ]) {
     const loaded = plugins.load(plugin);
     if (!loaded.ok) {
@@ -221,6 +222,16 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
   const configOf = (location: string) =>
     loadLaneConfig({ globalPath: opts.configPath, location }).config;
 
+  /** 反向遍历适配器，后加载的插件可覆盖内置实现。 */
+  const resolveModel: ModelResolver = (entry, options) => {
+    const adapters = plugins.models() as KernelModelAdapter[];
+    for (let i = adapters.length - 1; i >= 0; i--) {
+      const model = adapters[i].create(entry, options);
+      if (model) return model;
+    }
+    return undefined;
+  };
+
   const cors = new Set(opts.cors ?? ['http://localhost:5173']);
   app.use((req, res, next) => {
     const origin = req.headers.origin;
@@ -265,7 +276,11 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     '/v1/models',
     route(async (req, res) => {
       const location = await locationOf(req.query.location);
-      res.json({ data: catalog(configOf(location)).map((entry) => entry.info) });
+      const adapters = plugins.models() as KernelModelAdapter[];
+      const data = catalog(configOf(location))
+        .filter((entry) => adapters.some((adapter) => adapter.supports(entry)))
+        .map((entry) => entry.info);
+      res.json({ data });
     })
   );
 
@@ -633,7 +648,7 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
           prompt,
           system: req.body?.system,
           skill,
-          modelFactory: opts.modelFactory,
+          resolveModel,
           abortSignal: abort.signal,
         });
         if (!streamed.ok) {
@@ -655,7 +670,7 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
         prompt,
         system: req.body?.system,
         skill,
-        modelFactory: opts.modelFactory,
+        resolveModel,
       });
       if (!result.ok) {
         const { status, code, message, retryable } = result.failure;
@@ -850,7 +865,7 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
             instructionPaths: loaded.instructionPaths,
             configPaths: [opts.configPath, join(location, '.lane', 'lane.json')],
             skillsRoot,
-            modelFactory: opts.modelFactory,
+            resolveModel,
             summarize: opts.summarize,
             askForm,
             toolResolver: (context) => plugins.resolveTools(context),

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createPluginHost } from '@lane/lane-plugin';
 import {
   createFileToolsPlugin,
+  createOpenAICompatibleModelPlugin,
   createQuestionToolPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
@@ -75,5 +76,17 @@ describe('内置工具插件', () => {
 
     host.unload('lane.tool.question');
     expect(host.resolveTools({ root, sessionID: 's1' })).toEqual({});
+  });
+
+  it('model 插件注册 OpenAI 兼容适配器，卸载后消失', () => {
+    const host = createPluginHost();
+    expect(host.load(createOpenAICompatibleModelPlugin()).ok).toBe(true);
+
+    const adapters = host.models();
+    expect(adapters.map((adapter) => adapter.id)).toEqual(['openai-compatible']);
+    expect(adapters[0].supports({} as never)).toBe(true);
+
+    host.unload('lane.model.openai-compatible');
+    expect(host.models()).toEqual([]);
   });
 });

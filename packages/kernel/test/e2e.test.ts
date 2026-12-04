@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
+import type { LanePlugin } from '@lane/lane-plugin';
 import { createLaneServer, issueToken } from '../src/server';
 import { DatabaseSync } from 'node:sqlite';
 import { openSqliteStorage } from '../src/storage/sqlite';
@@ -36,6 +37,25 @@ function mockModel(): MockLanguageModelV4 {
   });
 }
 
+function modelPlugin(): LanePlugin {
+  return {
+    manifest: {
+      id: 'test.model',
+      version: '0.1.0',
+      apiVersion: '1',
+      kind: 'model',
+      permissions: [],
+    },
+    setup(ctx) {
+      ctx.models.register({
+        id: 'test-adapter',
+        supports: () => true,
+        create: () => mockModel() as any,
+      });
+    },
+  };
+}
+
 type Started = {
   baseUrl: string;
   token: string;
@@ -65,7 +85,7 @@ async function start(dbPath: string): Promise<Started> {
     databasePath: dbPath,
     configPath,
     defaultLocation: root,
-    modelFactory: () => mockModel() as any,
+    plugins: [modelPlugin()],
   });
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
