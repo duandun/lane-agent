@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LaneMessage } from '@lane/lane-protocol';
 import {
   createSessionStore,
@@ -22,6 +22,10 @@ vi.hoisted(() => {
 });
 
 const conn = { baseUrl: 'http://127.0.0.1:1', token: 't', directory: '' };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function fakeClient(page: { data: LaneMessage[]; next: string | null } = { data: [], next: null }) {
   const messages = vi.fn(async () => page);
@@ -180,6 +184,124 @@ describe('createSessionStore', () => {
     expect(store.getState().sessions).toEqual({});
     expect(store.getState().activeID).toBeNull();
     expect(store.getState().chatFor('s2')).not.toBe(background);
+  });
+
+  it('送达检测：steering-message 出现后移除待送达追问', async () => {
+    const store = createSessionStore(conn, fakeClient().client);
+    store.getState().ensure('s1');
+    const chat = store.getState().chatFor('s1');
+    Object.defineProperty(chat, 'status', { configurable: true, get: () => 'streaming' });
+
+    await store.getState().steer('s1', '追问');
+    const id = store.getState().sessions.s1.pendingSteers[0].id;
+    expect(store.getState().sessions.s1.pendingSteers).toHaveLength(1);
+
+    chat.messages = [
+      { id: 'a1', role: 'assistant', parts: [{ type: 'steering-message', id }] },
+    ] as unknown as LaneMessage[];
+
+    // 消息回调有 250ms 节流。
+    await vi.waitFor(() => {
+      expect(store.getState().sessions.s1.pendingSteers).toHaveLength(0);
+    });
+    expect(store.getState().sessions.s1.runState.pendingSteerTexts).toHaveLength(0);
+  });
+
+  it('本轮结束仍未送达：合并成一条普通消息补发', async () => {
+    const bodies: Array<{ messages: LaneMessage[] }> = [];
+    const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const encoder = new TextEncoder();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body ?? '{}')));
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controllers.push(controller);
+            controller.enqueue(encoder.encode('data: {"type":"start"}\n\n'));
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      })
+    );
+
+    const store = createSessionStore(conn, fakeClient().client);
+    store.getState().ensure('s1');
+    void store.getState().send('s1', '第一轮');
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    await vi.waitFor(() => expect(store.getState().chatFor('s1').status).not.toBe('ready'));
+
+    await store.getState().steer('s1', '追问');
+    expect(store.getState().sessions.s1.pendingSteers).toHaveLength(1);
+
+    controllers[0].close();
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    expect(JSON.stringify(bodies[1].messages.at(-1))).toContain('追问');
+    controllers[1]?.close();
+  });
+
+  it('审批挂起时本轮结束不补发追问', async () => {
+    const bodies: Array<{ messages: LaneMessage[] }> = [];
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const encoder = new TextEncoder();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body ?? '{}')));
+        const stream = new ReadableStream<Uint8Array>({
+          start(c) {
+            controller = c;
+            c.enqueue(encoder.encode('data: {"type":"start"}\n\n'));
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      })
+    );
+
+    const store = createSessionStore(conn, fakeClient().client);
+    store.getState().ensure('s1');
+    void store.getState().send('s1', '第一轮');
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    await vi.waitFor(() => expect(store.getState().chatFor('s1').status).not.toBe('ready'));
+
+    await store.getState().steer('s1', '追问');
+    controller.enqueue(
+      encoder.encode(
+        'data: {"type":"tool-input-available","toolCallId":"t1","toolName":"bash","input":{"command":"ls"}}\n\n'
+      )
+    );
+    controller.enqueue(
+      encoder.encode(
+        'data: {"type":"tool-approval-request","approvalId":"ap1","toolCallId":"t1"}\n\n'
+      )
+    );
+    controller.close();
+
+    await vi.waitFor(() => {
+      expect(store.getState().sessions.s1.runState.hasApproval).toBe(true);
+    });
+    // 审批挂起时不补发，追问继续留在待送达列表。
+    expect(bodies).toHaveLength(1);
+    expect(store.getState().sessions.s1.pendingSteers).toHaveLength(1);
+  });
+
+  it('主动停止：未送达追问返回并清空', async () => {
+    const store = createSessionStore(conn, fakeClient().client);
+    store.getState().ensure('s1');
+    const chat = store.getState().chatFor('s1');
+    Object.defineProperty(chat, 'status', { configurable: true, get: () => 'streaming' });
+
+    await store.getState().steer('s1', '追问');
+    const leftovers = await store.getState().stop('s1');
+    expect(leftovers).toEqual(['追问']);
+    expect(store.getState().sessions.s1.pendingSteers).toHaveLength(0);
+    expect(store.getState().sessions.s1.runState.pendingSteerTexts).toHaveLength(0);
   });
 
   it('角色按会话保存', () => {
