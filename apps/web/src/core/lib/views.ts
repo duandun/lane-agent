@@ -104,3 +104,49 @@ export function viewsForTool(block: {
   const live = liveViews(block.name, block.input, block.output);
   return live.length ? live : (block.views ?? []);
 }
+
+/** 这些视图是工具调用的过程内容，展开「已处理」时展示，不单独成卡片。 */
+const ACTIVITY_VIEW_KINDS = new Set(['terminal', 'search', 'web']);
+
+function splitViews(block: {
+  name: string;
+  input?: unknown;
+  output?: unknown;
+  views?: ViewDescriptor[];
+}): { cards: ViewDescriptor[]; activity: ViewDescriptor[] } {
+  const cards: ViewDescriptor[] = [];
+  const activity: ViewDescriptor[] = [];
+  for (const view of viewsForTool(block)) {
+    (ACTIVITY_VIEW_KINDS.has(view.kind) ? activity : cards).push(view);
+  }
+  return { cards, activity };
+}
+
+/** 需要单独成卡片展示的视图（文件 diff、以及未来的自定义卡片）。 */
+export function cardViewsOf(block: {
+  name: string;
+  input?: unknown;
+  output?: unknown;
+  views?: ViewDescriptor[];
+}): ViewDescriptor[] {
+  return splitViews(block).cards;
+}
+
+/** 放进活动组展开区展示的视图（终端、搜索、Web）。 */
+export function activityViewsOf(block: {
+  name: string;
+  input?: unknown;
+  output?: unknown;
+  views?: ViewDescriptor[];
+}): ViewDescriptor[] {
+  return splitViews(block).activity;
+}
+
+/** 活动行折叠时的单行预览：终端显示命令，搜索显示模式，Web 显示查询。 */
+export function viewPreview(descriptor: ViewDescriptor): string {
+  const props = descriptor.props as Record<string, unknown>;
+  if (descriptor.kind === 'terminal') return String(props.command ?? '');
+  if (descriptor.kind === 'search') return String(props.pattern ?? '');
+  if (descriptor.kind === 'web') return String(props.query ?? '');
+  return '';
+}

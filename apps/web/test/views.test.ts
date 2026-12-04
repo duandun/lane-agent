@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ViewDescriptor } from '@lane/lane-protocol';
 import {
+  activityViewsOf,
+  cardViewsOf,
   createViewRegistry,
   liveViews,
   readPersistedViews,
   resolveView,
+  viewPreview,
   viewsForTool,
 } from '@core/lib/views';
 
@@ -123,5 +126,39 @@ describe('view descriptors on messages', () => {
 
   it('liveViews 对非文件/终端/搜索/Web 工具返回空列表', () => {
     expect(liveViews('read', { path: 'b.txt' })).toEqual([]);
+  });
+
+  it('终端/搜索/Web 归入活动组，文件 diff 和未知视图单独成卡片', () => {
+    const bash = {
+      name: 'bash',
+      input: { command: 'echo hi' },
+      output: { code: 0, stdout: 'hi\n', stderr: '' },
+    };
+    expect(cardViewsOf(bash)).toEqual([]);
+    expect(activityViewsOf(bash).map((view) => view.kind)).toEqual(['terminal']);
+    expect(viewPreview(activityViewsOf(bash)[0]!)).toBe('echo hi');
+
+    const write = { name: 'write', input: { path: 'a.txt', content: 'a' } };
+    expect(cardViewsOf(write).map((view) => view.kind)).toEqual(['file-diff']);
+    expect(activityViewsOf(write)).toEqual([]);
+
+    const grep = {
+      name: 'grep',
+      input: { pattern: 'beta' },
+      output: { matches: [{ path: 'a.ts', line: 1, text: 'beta' }] },
+    };
+    expect(activityViewsOf(grep).map((view) => view.kind)).toEqual(['search']);
+    expect(viewPreview(activityViewsOf(grep)[0]!)).toBe('beta');
+
+    const web = { name: 'web_search', input: { query: 'lane' }, output: { results: [] } };
+    expect(cardViewsOf(web)).toEqual([]);
+    expect(viewPreview(activityViewsOf(web)[0]!)).toBe('lane');
+
+    const custom = {
+      name: 'custom',
+      views: [{ kind: 'credit-card', version: 1, props: { amount: 1 } }],
+    };
+    expect(cardViewsOf(custom).map((view) => view.kind)).toEqual(['credit-card']);
+    expect(activityViewsOf(custom)).toEqual([]);
   });
 });
