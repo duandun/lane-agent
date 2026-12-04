@@ -24,7 +24,7 @@ import ThinkingText from './ThinkingText';
 import Activity, { type ActivityBlock } from './Activity';
 import ViewRenderer from './ViewRenderer';
 import type { Block, SkillTag } from '../lib/blocks';
-import { viewsForTool } from '../lib/views';
+import { cardViewsOf } from '../lib/views';
 import type { ViewDescriptor } from '@lane/lane-protocol';
 import laneIcon from '@assets/favicon.svg';
 import laneIconMark from '@assets/lane-agent-mark.svg';
@@ -146,9 +146,9 @@ const SUGGESTIONS: PromptsItemType[] = [
 function toViewItems(blocks: Block[]): ViewItem[] {
   const items: ViewItem[] = [];
   for (const block of blocks) {
-    // 有视图的工具单独成卡片，方便直接看到 diff；未知视图由 ViewRenderer 回退。
+    // 文件 diff 等卡片类视图单独展示；终端/搜索/Web 仍归入活动组。
     if (block.kind === 'tool') {
-      const views = viewsForTool(block);
+      const views = cardViewsOf(block);
       if (views.length) {
         items.push({ key: block.id, role: 'change', block, views });
         continue;

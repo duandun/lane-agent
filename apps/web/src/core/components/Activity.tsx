@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { BulbOutlined, CodeOutlined, ThunderboltFilled } from '@ant-design/icons';
 import DisclosureRow from './DisclosureRow';
 import Markdown from './Markdown';
+import ViewRenderer from './ViewRenderer';
 import type { Block } from '../lib/blocks';
+import { activityViewsOf, viewPreview } from '../lib/views';
 
 export type ActivityBlock = Extract<Block, { kind: 'reasoning' | 'tool' }>;
 
@@ -57,8 +59,9 @@ function formatDuration(ms: number): string {
 function ProcessRow({ block, active }: { block: ActivityBlock; active: boolean }) {
   const [open, setOpen] = useState(false);
   const reasoning = block.kind === 'reasoning';
+  const views = reasoning ? [] : activityViewsOf(block);
   const text = reasoning ? block.text : block.detail;
-  const preview = text.trim().replace(/\n/g, '');
+  const preview = (views[0] ? viewPreview(views[0]) : text).trim().replace(/\n/g, '');
 
   return (
     <DisclosureRow
@@ -78,7 +81,17 @@ function ProcessRow({ block, active }: { block: ActivityBlock; active: boolean }
       open={open}
       onToggle={() => setOpen((value) => !value)}
     >
-      {text && (
+      {views.length > 0 ? (
+        <div className="mt-0.5 mx-1.5 mb-1.5 ml-[27px] flex flex-col gap-1.5">
+          {views.map((view, index) => (
+            <ViewRenderer
+              key={`${view.kind}:${index}`}
+              descriptor={view}
+              status={block.kind === 'tool' ? block.status : 'ok'}
+            />
+          ))}
+        </div>
+      ) : text ? (
         <div
           className={`mt-0.5 mx-1.5 mb-1.5 ml-[27px] animate-[process-in_180ms_ease-out] text-(--text) motion-reduce:animate-none ${
             reasoning
@@ -88,7 +101,7 @@ function ProcessRow({ block, active }: { block: ActivityBlock; active: boolean }
         >
           {reasoning ? <Markdown text={text} /> : text}
         </div>
-      )}
+      ) : null}
     </DisclosureRow>
   );
 }
