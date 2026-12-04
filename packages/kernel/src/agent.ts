@@ -44,13 +44,7 @@ import {
 } from './compaction';
 import { readInstructions, type LaneConfig } from './config';
 import type { AskForm } from './forms';
-import {
-  catalog,
-  createLanguageModel,
-  defaultModelRef,
-  selectModel,
-  type ModelFactory,
-} from './models';
+import { catalog, defaultModelRef, selectModel, type ModelResolver } from './models';
 import { resolveSkills, SkillNotFoundError } from './skills';
 import type { KernelTool } from './tools';
 import { isDeepSeekBaseURL } from './websearch';
@@ -460,7 +454,8 @@ export type StartChatInput = {
   instructionPaths: string[];
   configPaths: string[];
   skillsRoot: string;
-  modelFactory?: ModelFactory;
+  /** 插件模型适配器解析出的模型。 */
+  resolveModel?: ModelResolver;
   summarize?: Summarizer;
   askForm?: AskForm;
   /** 静态工具；测试/直接调用可用。 */
@@ -510,7 +505,14 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   }
   const info = entry.info;
   const deepseekSearchKey = isDeepSeekBaseURL(entry.baseURL) ? entry.apiKey : undefined;
-  const model = input.modelFactory?.(entry) ?? createLanguageModel(entry, input.dev);
+  const model = input.resolveModel?.(entry, { dev: input.dev });
+  if (!model) {
+    return ref
+      ? failure(400, 'invalid-request', '模型不可用')
+      : failure(500, 'internal', '没有可用模型');
+  }
+  // 闭包里的 startRun 需要确定类型，先收窄成非 undefined 的别名。
+  const languageModel: LanguageModel = model;
 
   let skills: Array<{ id: string; name: string; text: string }>;
   try {
@@ -578,7 +580,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   ): Promise<ChatRun> {
     return runChat({
       sessionID: input.sessionID,
-      model,
+      model: languageModel,
       modelRef: { providerID: info.provider, id: info.id },
       modelInfo: info,
       root: input.location,
@@ -672,7 +674,8 @@ export type GenerateInput = {
   system?: string;
   /** 内置技能 id（如 create-skill），正文拼进 system。 */
   skill?: string;
-  modelFactory?: ModelFactory;
+  /** 插件模型适配器解析出的模型。 */
+  resolveModel?: ModelResolver;
   /** dev 模式：失败时展示上游原始错误。 */
   dev?: boolean;
 };
@@ -712,7 +715,15 @@ function resolveGenerate(
         : { status: 500, code: 'internal', message: '没有可用模型', retryable: false },
     };
   }
-  const model = input.modelFactory?.(entry) ?? createLanguageModel(entry, input.dev);
+  const model = input.resolveModel?.(entry, { dev: input.dev });
+  if (!model) {
+    return {
+      ok: false,
+      failure: ref
+        ? { status: 400, code: 'invalid-request', message: '模型不可用', retryable: false }
+        : { status: 500, code: 'internal', message: '没有可用模型', retryable: false },
+    };
+  }
   const system = [input.system, agent?.system, builtin]
     .filter((value): value is string => typeof value === 'string' && value.length > 0)
     .join('\n\n');

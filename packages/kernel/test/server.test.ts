@@ -11,6 +11,26 @@ import type { LanePlugin } from '@lane/lane-plugin';
 import { createLaneServer, issueToken } from '../src/server';
 import { uiMessageSchema } from '@lane/lane-protocol';
 
+/** 测试用模型适配器插件：让聊天走正常 adapter 解析路径。 */
+function modelAdapterPlugin(create: (entry: any) => unknown): LanePlugin {
+  return {
+    manifest: {
+      id: 'test.model.adapter',
+      version: '0.1.0',
+      apiVersion: '1',
+      kind: 'model',
+      permissions: [],
+    },
+    setup(ctx) {
+      ctx.models.register({
+        id: 'test-adapter',
+        supports: () => true,
+        create: (entry) => create(entry) as any,
+      });
+    },
+  };
+}
+
 async function start(
   model: unknown,
   ttlMs = 60_000,
@@ -18,7 +38,7 @@ async function start(
     agents?: Record<string, unknown>;
     model?: string;
     modelID?: string;
-    factory?: (entry: any) => unknown;
+    factory?: ((entry: any) => unknown) | null;
     limit?: { context: number; output: number };
     summarize?: (input: { model: any; prompt: string; signal?: AbortSignal }) => Promise<string>;
     cors?: string[];
@@ -55,12 +75,14 @@ async function start(
     databasePath: join(root, 'kernel.db'),
     configPath,
     defaultLocation: extra.defaultLocation ?? root,
-    modelFactory: (extra.factory ?? (() => model)) as any,
+    plugins: [
+      modelAdapterPlugin((extra.factory ?? (() => model)) as any),
+      ...(extra.plugins ?? []),
+    ],
     skillsRoot: join(root, 'skills'),
     ...(extra.summarize ? { summarize: extra.summarize } : {}),
     ...(extra.cors ? { cors: extra.cors } : {}),
     ...(extra.dev ? { dev: true } : {}),
-    ...(extra.plugins ? { plugins: extra.plugins } : {}),
   });
   const server = app.listen(0);
   servers.push(server);
@@ -1040,7 +1062,7 @@ describe('聊天历史与上下文', () => {
     expect(second.status).toBe(200);
   });
 
-  it('modelFactory 收到 modelID 对应的 upstreamID', async () => {
+  it('模型适配器收到 modelID 对应的 upstreamID', async () => {
     let seen: any;
     const { baseUrl, token } = await start(mockModel([[jsonReply('好')]]), 60_000, {
       modelID: 'real-model',
@@ -1542,6 +1564,7 @@ describe('插件宿主', () => {
         'lane.tool.shell',
         'lane.tool.web',
         'lane.tool.question',
+        'lane.model.openai-compatible',
         'test.echo',
       ])
     );
@@ -1550,6 +1573,9 @@ describe('插件宿主', () => {
     const shellPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.shell');
     const webPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.web');
     const questionPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.question');
+    const modelPlugin = list.plugins.find(
+      (item: any) => item.id === 'lane.model.openai-compatible'
+    );
     expect(fsPlugin?.status).toBe('loaded');
     expect(fsPlugin?.registrations.tools).toEqual(
       expect.arrayContaining(['read', 'write', 'edit'])
@@ -1558,6 +1584,7 @@ describe('插件宿主', () => {
     expect(shellPlugin?.registrations.tools).toEqual(['bash']);
     expect(webPlugin?.registrations.tools).toEqual(['web_search']);
     expect(questionPlugin?.registrations.tools).toEqual(['question']);
+    expect(modelPlugin?.registrations.models).toEqual(['openai-compatible']);
 
     const session = await createSession(baseUrl, token);
     const result = await chat(baseUrl, token, session.id, [userMsg('echo')]);
@@ -1595,5 +1622,34 @@ describe('插件宿主', () => {
 
     expect(result.status).toBe(200);
     expect(result.chunks.some((chunk) => chunk.type === 'tool-approval-request')).toBe(true);
+  });
+
+  it('模型适配器插件可以驱动一轮聊天', async () => {
+    const model = mockModel([[textDelta('adapter-ok'), finish()]]);
+    const plugin: LanePlugin = {
+      manifest: {
+        id: 'test.model',
+        version: '0.1.0',
+        apiVersion: '1',
+        kind: 'model',
+        permissions: [],
+      },
+      setup(ctx) {
+        ctx.models.register({
+          id: 'test-adapter',
+          supports: (entry) => (entry as { info: { provider: string } }).info.provider === 'test',
+          create: () => model as any,
+        });
+      },
+    };
+    const { baseUrl, token } = await start(model, 60_000, {
+      factory: null,
+      plugins: [plugin],
+    });
+    const session = await createSession(baseUrl, token);
+    const result = await chat(baseUrl, token, session.id, [userMsg('hi')]);
+
+    expect(result.status).toBe(200);
+    expect(result.body).toContain('adapter-ok');
   });
 });

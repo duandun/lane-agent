@@ -102,7 +102,24 @@ describe('端到端闭环', () => {
       databasePath: join(root, 'kernel.db'),
       configPath,
       defaultLocation: root,
-      modelFactory: () => model,
+      plugins: [
+        {
+          manifest: {
+            id: 'test.model',
+            version: '0.1.0',
+            apiVersion: '1',
+            kind: 'model',
+            permissions: [],
+          },
+          setup(ctx: any) {
+            ctx.models.register({
+              id: 'test-adapter',
+              supports: () => true,
+              create: () => model as any,
+            });
+          },
+        },
+      ],
     });
     const server: Server = app.listen(0);
     await new Promise((r) => server.once('listening', r));

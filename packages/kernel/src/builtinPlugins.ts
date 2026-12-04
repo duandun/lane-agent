@@ -1,5 +1,6 @@
 import type { LanePlugin } from '@lane/lane-plugin';
 import { makeQuestionTool, type AskForm } from './forms';
+import { openAICompatibleModelAdapter } from './models';
 import { makeFileTools } from './tools';
 import { makeWebSearchTool } from './websearch';
 
@@ -39,6 +40,22 @@ export function createShellToolsPlugin(): LanePlugin {
         name: 'bash',
         create: ({ root }) => makeFileTools(root).bash,
       });
+    },
+  };
+}
+
+/** 内置模型插件：OpenAI 兼容 provider 的模型构造。 */
+export function createOpenAICompatibleModelPlugin(): LanePlugin {
+  return {
+    manifest: {
+      id: 'lane.model.openai-compatible',
+      version: '0.0.0',
+      apiVersion: '1',
+      kind: 'model',
+      permissions: ['net'],
+    },
+    setup(ctx) {
+      ctx.models.register(openAICompatibleModelAdapter);
     },
   };
 }

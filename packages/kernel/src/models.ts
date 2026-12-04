@@ -1,5 +1,6 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createProviderRegistry, wrapLanguageModel, type LanguageModel } from 'ai';
+import type { ModelAdapter } from '@lane/lane-plugin';
 import type { LaneModelInfo, ModelRef } from '@lane/lane-protocol';
 import type { LaneConfig, ModelConfig, ProviderConfig } from './config';
 import { devToolsMiddleware } from '@ai-sdk/devtools';
@@ -12,7 +13,21 @@ export type ModelEntry = {
   upstreamID: string;
 };
 
-export type ModelFactory = (entry: ModelEntry) => LanguageModel;
+/** 插件/适配器提供的模型解析；返回 undefined 表示当前没有可用适配器。 */
+export type ModelResolver = (
+  entry: ModelEntry,
+  options: { dev?: boolean }
+) => LanguageModel | undefined;
+
+/** 内核侧模型适配器；目录已过滤成 OpenAI 兼容 provider。 */
+export type KernelModelAdapter = ModelAdapter<ModelEntry, LanguageModel>;
+
+/** 内置 OpenAI 兼容适配器：所有目录条目都支持。 */
+export const openAICompatibleModelAdapter: KernelModelAdapter = {
+  id: 'openai-compatible',
+  supports: () => true,
+  create: (entry, { dev }) => createLanguageModel(entry, dev),
+};
 
 /** 静态元数据表：只补 name/capabilities/limit/cost，不决定模型是否存在。 */
 const MODELS: LaneModelInfo[] = [

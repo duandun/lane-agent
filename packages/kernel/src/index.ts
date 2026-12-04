@@ -13,7 +13,7 @@ export { createLaneServer } from './server';
 export type { LaneServerOptions } from './server';
 export { issueToken, requireToken } from './auth';
 export { catalog, createLanguageModel, defaultModelRef, listModels, selectModel } from './models';
-export type { ModelEntry, ModelFactory } from './models';
+export type { ModelEntry } from './models';
 export type { LaneModelInfo } from '@lane/lane-protocol';
 export { loadLaneConfig, readInstructions } from './config';
 export type { LaneConfig, ProviderConfig, ModelConfig, AgentConfig, LoadedConfig } from './config';
