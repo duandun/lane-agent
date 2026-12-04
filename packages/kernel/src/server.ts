@@ -18,7 +18,7 @@ import {
   createUIMessageStreamResponse,
   safeValidateUIMessages,
 } from 'ai';
-import { createPluginHost, type LanePlugin } from '@lane/lane-plugin';
+import { createPluginHost, type LanePlugin, type PluginProfile } from '@lane/lane-plugin';
 import type {
   FileEntry,
   LaneErrorBody,
@@ -46,16 +46,7 @@ import {
 } from './agent';
 import { listAgents } from './agents';
 import { requireToken } from './auth';
-import {
-  createFileToolsPlugin,
-  createLocalSkillPlugin,
-  createOpenAICompatibleModelPlugin,
-  createPermissionPolicyPlugin,
-  createQuestionToolPlugin,
-  createSearchToolsPlugin,
-  createShellToolsPlugin,
-  createWebSearchToolsPlugin,
-} from './builtinPlugins';
+import { resolveBuiltinProfile, type BuiltinProfileID } from './profiles';
 import { loadLaneConfig } from './config';
 import {
   ConfigApiError,
@@ -89,8 +80,12 @@ export type LaneServerOptions = {
   summarize?: Summarizer;
   /** 只给测试注入；默认 ~/.agents/skills。 */
   skillsRoot?: string;
-  /** 额外加载的插件；内置 read 插件永远先加载。 */
+  /** 额外加载的插件；profile 先加载，这些插件在之后追加。 */
   plugins?: LanePlugin[];
+  /** 插件 profile；默认 desktop-local（与现有桌面/浏览器行为等价）。 */
+  profile?: BuiltinProfileID | PluginProfile;
+  /** 运行时插件配置 patch，优先级高于 lane.json 和 profile 配置。 */
+  pluginConfig?: Record<string, unknown>;
   /** dev 模式：模型调用失败时把上游原始错误返回给渲染端。 */
   dev?: boolean;
 };
@@ -125,20 +120,22 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     config: { path: opts.databasePath },
   });
   const plugins = createPluginHost();
-  for (const plugin of [
-    createFileToolsPlugin(),
-    createSearchToolsPlugin(),
-    createShellToolsPlugin(),
-    createWebSearchToolsPlugin(),
-    createQuestionToolPlugin(),
-    createOpenAICompatibleModelPlugin(),
-    createPermissionPolicyPlugin(),
-    createLocalSkillPlugin(),
-  ]) {
-    const loaded = plugins.load(plugin);
-    if (!loaded.ok) {
-      console.error(`内置插件 ${plugin.manifest.id} 加载失败：`, loaded.error.message);
-    }
+  const profileID =
+    typeof opts.profile === 'string' ? opts.profile : (opts.profile?.id ?? 'desktop-local');
+  const profile =
+    typeof opts.profile === 'object' ? opts.profile : resolveBuiltinProfile(profileID);
+  if (!profile) throw new Error(`未知插件 profile：${profileID}`);
+  // 全局 → 项目两层插件配置已在 loadLaneConfig 合并；profile 和 runtime patch 由宿主叠加。
+  const pluginBaseConfig = loadLaneConfig({
+    globalPath: opts.configPath,
+    location: opts.defaultLocation,
+  }).config.plugins;
+  const profileResult = plugins.loadProfile(profile, {
+    config: pluginBaseConfig,
+    runtime: opts.pluginConfig,
+  });
+  for (const failure of profileResult.failed) {
+    console.error(`插件 ${failure.id} 加载失败：`, failure.error.message);
   }
   for (const plugin of opts.plugins ?? []) {
     const loaded = plugins.load(plugin);

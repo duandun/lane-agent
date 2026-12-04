@@ -56,6 +56,26 @@ describe('loadLaneConfig', () => {
     ]);
   });
 
+  it('插件配置按全局 → 项目逐层覆盖', async () => {
+    const { location, globalPath } = await setup();
+    await writeFile(
+      globalPath,
+      JSON.stringify({
+        plugins: { 'p.one': { value: 'global', keep: 1 }, 'p.two': { value: 'g' } },
+      })
+    );
+    await writeFile(
+      join(location, '.lane', 'lane.json'),
+      JSON.stringify({ plugins: { 'p.one': { value: 'project' } } })
+    );
+
+    const loaded = loadLaneConfig({ globalPath, location });
+    expect(loaded.config.plugins).toEqual({
+      'p.one': { value: 'project', keep: 1 },
+      'p.two': { value: 'g' },
+    });
+  });
+
   it('非法 JSON 层被忽略，另一层仍生效', async () => {
     const { location, globalPath } = await setup();
     await writeFile(globalPath, '{ not json');

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   createPluginHost,
+  mergePluginConfig,
   PLUGIN_API_VERSION,
   type LanePlugin,
   type PluginContext,
@@ -296,5 +297,65 @@ describe('createPluginHost', () => {
       status: 'loaded',
       registrations: { tools: ['demo'] },
     });
+  });
+});
+
+describe('profile 与配置分层', () => {
+  const silent = { debug() {}, info() {}, warn() {}, error() {} };
+  const configSchema = z.object({ value: z.string() });
+
+  it('按 base → profile → runtime 合并插件配置，并记录 profile', () => {
+    const seen: Record<string, unknown> = {};
+    const make = (id: string) =>
+      plugin(
+        id,
+        (_ctx, config) => {
+          seen[id] = config;
+        },
+        { configSchema }
+      );
+
+    const host = createPluginHost({ logger: silent });
+    const result = host.loadProfile(
+      {
+        id: 'test',
+        plugins: [make('p.one'), make('p.two')],
+        config: { 'p.one': { value: 'profile' } },
+      },
+      {
+        config: { 'p.one': { value: 'base' }, 'p.two': { value: 'base' } },
+        runtime: { 'p.one': { value: 'runtime' } },
+      }
+    );
+
+    expect(result).toEqual({ profile: 'test', loaded: ['p.one', 'p.two'], failed: [] });
+    expect(seen).toEqual({ 'p.one': { value: 'runtime' }, 'p.two': { value: 'base' } });
+    expect(host.snapshot().profile).toBe('test');
+  });
+
+  it('单个插件的合并配置不合法时只禁用该插件', () => {
+    const host = createPluginHost({ logger: silent });
+    const result = host.loadProfile(
+      {
+        id: 'test',
+        plugins: [
+          plugin('p.good', () => {}, { configSchema }),
+          plugin('p.bad', () => {}, { configSchema }),
+        ],
+      },
+      { config: { 'p.good': { value: 'ok' }, 'p.bad': { value: 1 } } }
+    );
+
+    expect(result.loaded).toEqual(['p.good']);
+    expect(result.failed.map((item) => item.id)).toEqual(['p.bad']);
+    expect(host.snapshot().plugins.find((item) => item.id === 'p.bad')?.status).toBe('failed');
+  });
+
+  it('mergePluginConfig 逐层覆盖，未涉及的插件保持原值', () => {
+    expect(
+      mergePluginConfig({ a: { x: 1, y: 1 }, b: { z: 1 } }, { a: { y: 2 } }, undefined, {
+        c: { w: 1 },
+      })
+    ).toEqual({ a: { x: 1, y: 2 }, b: { z: 1 }, c: { w: 1 } });
   });
 });
