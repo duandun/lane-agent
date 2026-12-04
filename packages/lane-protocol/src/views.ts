@@ -38,6 +38,10 @@ export type SearchViewProps =
   | { mode: 'grep'; pattern: string; matches: SearchMatch[]; total: number }
   | { mode: 'glob'; pattern: string; files: string[]; total: number };
 
+/** Web 视图：结构化来源列表；没有结构化结果时可带原始文本。 */
+export type WebSearchSource = { title: string; url: string; snippet: string };
+export type WebViewProps = { query: string; sources: WebSearchSource[]; text?: string };
+
 /**
  * write/edit 的纯 presenter：只从工具输入提取路径和前后文本，不读文件、不访问会话。
  * 没有任何改动（例如写空文件）时返回 null，与现有卡片的行为一致。
@@ -123,4 +127,37 @@ export function searchView(name: string, input: unknown, output: unknown): ViewD
   }
 
   return null;
+}
+
+/**
+ * web_search 的纯 presenter：把已落库的结构化来源转成 Web 视图。
+ * 空结果是合法结果，仍生成描述符让界面显示「没有找到结果」。
+ */
+export function webSearchView(
+  name: string,
+  input: unknown,
+  output: unknown
+): ViewDescriptor | null {
+  if (name !== 'web_search' || !output || typeof output !== 'object') return null;
+  const query =
+    input && typeof input === 'object' ? (input as { query?: unknown }).query : undefined;
+  if (typeof query !== 'string' || !query) return null;
+
+  const value = output as Record<string, unknown>;
+  const sources: WebSearchSource[] = [];
+  if (Array.isArray(value.results)) {
+    for (const item of value.results) {
+      if (!item || typeof item !== 'object') continue;
+      const source = item as Record<string, unknown>;
+      sources.push({
+        title: typeof source.title === 'string' ? source.title : '(无标题)',
+        url: typeof source.url === 'string' ? source.url : '',
+        snippet: typeof source.snippet === 'string' ? source.snippet : '',
+      });
+    }
+  }
+
+  const props: WebViewProps = { query, sources };
+  if (typeof value.text === 'string' && value.text) props.text = value.text;
+  return { kind: 'web', version: 1, props };
 }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { fileDiffView, searchView, terminalView, ViewDescriptorSchema } from '@lane/lane-protocol';
+import {
+  fileDiffView,
+  searchView,
+  terminalView,
+  ViewDescriptorSchema,
+  webSearchView,
+} from '@lane/lane-protocol';
 
 describe('ViewDescriptorSchema', () => {
   it('接受 kind/version/props/actions', () => {
@@ -112,5 +118,49 @@ describe('searchView presenter', () => {
     expect(searchView('grep', { pattern: '' }, { matches: [] })).toBeNull();
     expect(searchView('grep', { pattern: 'x' }, { files: [] })).toBeNull();
     expect(searchView('read', { pattern: 'x' }, { matches: [] })).toBeNull();
+  });
+});
+
+describe('webSearchView presenter', () => {
+  it('结构化来源进入 props，空结果也生成视图', () => {
+    expect(
+      webSearchView(
+        'web_search',
+        { query: 'lane' },
+        { query: 'lane', results: [{ title: 'Lane', url: 'https://lane.dev', snippet: '摘要' }] }
+      )
+    ).toEqual({
+      kind: 'web',
+      version: 1,
+      props: {
+        query: 'lane',
+        sources: [{ title: 'Lane', url: 'https://lane.dev', snippet: '摘要' }],
+      },
+    });
+    expect(webSearchView('web_search', { query: 'lane' }, { query: 'lane', results: [] })).toEqual({
+      kind: 'web',
+      version: 1,
+      props: { query: 'lane', sources: [] },
+    });
+  });
+
+  it('只有原始文本时保留 text，缺字段的来源按默认值补齐', () => {
+    expect(
+      webSearchView('web_search', { query: 'q' }, { results: [{}], text: '原始结果' })
+    ).toEqual({
+      kind: 'web',
+      version: 1,
+      props: {
+        query: 'q',
+        sources: [{ title: '(无标题)', url: '', snippet: '' }],
+        text: '原始结果',
+      },
+    });
+  });
+
+  it('非 web_search、缺 query 或没有输出时返回 null', () => {
+    expect(webSearchView('read', { query: 'q' }, { results: [] })).toBeNull();
+    expect(webSearchView('web_search', {}, { results: [] })).toBeNull();
+    expect(webSearchView('web_search', { query: 'q' }, undefined)).toBeNull();
   });
 });

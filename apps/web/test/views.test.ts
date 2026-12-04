@@ -99,7 +99,29 @@ describe('view descriptors on messages', () => {
     ]);
   });
 
-  it('liveViews 对非文件/终端/搜索工具返回空列表', () => {
+  it('web_search 现场生成 Web 视图，空结果保留可读状态', () => {
+    expect(
+      viewsForTool({
+        name: 'web_search',
+        input: { query: 'lane' },
+        output: { results: [{ title: 'Lane', url: 'https://lane.dev', snippet: '摘要' }] },
+      })
+    ).toEqual([
+      {
+        kind: 'web',
+        version: 1,
+        props: {
+          query: 'lane',
+          sources: [{ title: 'Lane', url: 'https://lane.dev', snippet: '摘要' }],
+        },
+      },
+    ]);
+    expect(
+      viewsForTool({ name: 'web_search', input: { query: 'lane' }, output: { results: [] } })
+    ).toEqual([{ kind: 'web', version: 1, props: { query: 'lane', sources: [] } }]);
+  });
+
+  it('liveViews 对非文件/终端/搜索/Web 工具返回空列表', () => {
     expect(liveViews('read', { path: 'b.txt' })).toEqual([]);
   });
 });

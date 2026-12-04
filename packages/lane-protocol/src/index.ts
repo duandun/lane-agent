@@ -7,6 +7,8 @@ export type {
   TerminalViewProps,
   SearchMatch,
   SearchViewProps,
+  WebSearchSource,
+  WebViewProps,
 } from './views';
 export {
   ViewActionSchema,
@@ -14,6 +16,7 @@ export {
   fileDiffView,
   terminalView,
   searchView,
+  webSearchView,
 } from './views';
 
 export type {
