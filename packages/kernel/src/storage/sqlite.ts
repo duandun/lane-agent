@@ -27,7 +27,13 @@ export const SQLITE_STORAGE_ID = 'sqlite';
  * 内部复用现有同步 SQLite 函数；schema、游标和排序行为保持不变。
  */
 export async function openSqliteStorage(options: StorageOpenOptions): Promise<SessionStore> {
-  const db = openDatabase(join(options.dataDir, 'lane.db'));
+  // config.path 兼容现有 databasePath；未提供时用 dataDir/lane.db。
+  const config = options.config as { path?: unknown } | undefined;
+  const path =
+    typeof config?.path === 'string' && config.path
+      ? config.path
+      : join(options.dataDir, 'lane.db');
+  const db = openDatabase(path);
   let closed = false;
 
   return {

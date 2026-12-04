@@ -97,7 +97,7 @@ describe('端到端闭环', () => {
         model: 'test/m',
       })
     );
-    const app = createLaneServer({
+    const app = await createLaneServer({
       token,
       databasePath: join(root, 'kernel.db'),
       configPath,
