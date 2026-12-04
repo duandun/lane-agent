@@ -1,88 +1,21 @@
 import type {
-  AgentInfo,
   AgentTemplatesResponse,
-  AgentWrite,
   ConfigResponse,
   FileListResponse,
   FileUploadComplete,
   IdentityResponse,
   InfoResponse,
-  LaneFormAnswer,
-  LaneMessage,
-  LaneModelInfo,
-  ModelPatch,
-  ModelRef,
-  ModelWrite,
-  SaveSkillRequest,
   SaveSkillResult,
   SeedAgentsResponse,
-  SessionInfo,
   SkillListResponse,
-  SteerRequest,
 } from '@lane/lane-protocol';
+import type { LaneClient } from './types';
 import { createRequest, toBase64, withQuery } from './http';
 
 export { LaneClientError } from './http';
 
-export type LaneClient = {
-  health(): Promise<{ version: string; capabilities: string[] }>;
-  session: {
-    list(input?: {
-      location?: string;
-      limit?: number;
-      cursor?: string;
-      archived?: boolean;
-    }): Promise<{ data: SessionInfo[]; next: string | null }>;
-    create(input?: { location?: string; title?: string }): Promise<SessionInfo>;
-    get(id: string): Promise<SessionInfo>;
-    update(id: string, patch: { title: string }): Promise<SessionInfo>;
-    delete(id: string): Promise<{ ok: boolean }>;
-    messages(
-      id: string,
-      input?: { limit?: number; cursor?: string }
-    ): Promise<{ data: LaneMessage[]; next: string | null }>;
-    interrupt(id: string): Promise<{ ok: boolean }>;
-    steer(id: string, input: SteerRequest): Promise<{ ok: boolean }>;
-  };
-  model: { list(input?: { location?: string }): Promise<{ data: LaneModelInfo[] }> };
-  agent: { list(input?: { location?: string }): Promise<{ data: AgentInfo[] }> };
-  skill: {
-    list(input?: { location?: string }): Promise<SkillListResponse>;
-    save(input: SaveSkillRequest): Promise<SaveSkillResult>;
-  };
-  file: {
-    read(input: { location?: string; path: string }): Promise<string>;
-    write(input: { location?: string; path: string; content: string }): Promise<void>;
-    list(input?: { location?: string; dir?: string }): Promise<FileListResponse>;
-    writeBytes(input: { location?: string; path: string; data: Uint8Array }): Promise<void>;
-    /** 分片写入工作区；大文件不会撑爆单次请求体。 */
-    upload(input: { location?: string; path: string; data: Uint8Array }): Promise<FileUploadComplete>;
-  };
-  config: {
-    read(input?: { location?: string; layer?: 'global' | 'project' }): Promise<ConfigResponse>;
-    putModel(input: { providerID: string; modelID: string } & ModelWrite): Promise<void>;
-    patchModel(input: { providerID: string; modelID: string } & ModelPatch): Promise<void>;
-    deleteModel(input: { providerID: string; modelID: string }): Promise<void>;
-    agentTemplates(): Promise<AgentTemplatesResponse>;
-    putAgent(input: { location?: string; id: string } & AgentWrite): Promise<void>;
-    deleteAgent(input: { location?: string; id: string }): Promise<void>;
-    seedAgents(input?: { location?: string }): Promise<SeedAgentsResponse>;
-    ensureIdentity(): Promise<IdentityResponse>;
-  };
-  info(): Promise<InfoResponse>;
-  location: { resolve(path: string): Promise<{ location: string }> };
-  generate: {
-    text(input: {
-      location?: string;
-      model?: ModelRef;
-      agent?: string;
-      prompt: string;
-      system?: string;
-    }): Promise<{ text: string }>;
-  };
-  form: { reply(sessionID: string, formID: string, answer: LaneFormAnswer): Promise<void> };
-};
-
+/** 内核 /v1 HTTP 客户端；`location` 缺省时由内核使用默认工作区。 */
+/** 用内核地址和 token 创建客户端；token 以 Bearer 发送。 */
 export function createLaneClient(opts: { baseUrl: string; token: string }): LaneClient {
   const request = createRequest(opts);
 
