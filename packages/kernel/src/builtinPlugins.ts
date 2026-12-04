@@ -1,4 +1,5 @@
 import type { LanePlugin } from '@lane/lane-plugin';
+import { makeQuestionTool, type AskForm } from './forms';
 import { makeFileTools } from './tools';
 import { makeWebSearchTool } from './websearch';
 
@@ -37,6 +38,26 @@ export function createShellToolsPlugin(): LanePlugin {
       ctx.tools.register({
         name: 'bash',
         create: ({ root }) => makeFileTools(root).bash,
+      });
+    },
+  };
+}
+
+/** 内置 question 插件：只有本轮提供了表单回调时才解析出工具。 */
+export function createQuestionToolPlugin(): LanePlugin {
+  return {
+    manifest: {
+      id: 'lane.tool.question',
+      version: '0.0.0',
+      apiVersion: '1',
+      kind: 'tool',
+      permissions: [],
+    },
+    setup(ctx) {
+      ctx.tools.register({
+        name: 'question',
+        create: ({ sessionID, askForm }) =>
+          sessionID && askForm ? makeQuestionTool(sessionID, askForm as AskForm) : undefined,
       });
     },
   };

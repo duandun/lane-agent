@@ -97,13 +97,16 @@ export type ToolRuntimeContext = {
   webSearchKey?: string;
   /** 本轮 DeepSeek Search API key；仅在模型属于官方 DeepSeek provider 时提供。 */
   deepseekSearchKey?: string;
+  /** question 表单工具使用的回调；由内核提供，插件按自身表单类型收窄。 */
+  askForm?: unknown;
 };
 
 /** 一次工具注册：宿主按运行时上下文调用 create 得到实际工具。 */
 export type ToolRegistration = {
   /** 注册名，必须与 create 返回的工具 name 一致。 */
   name: string;
-  create(context: ToolRuntimeContext): PluginTool;
+  /** 返回 undefined 表示当前上下文不提供该工具（例如没有表单回调时的 question）。 */
+  create(context: ToolRuntimeContext): PluginTool | undefined;
 };
 
 /** 一种能力的注册表；register 返回撤销函数。 */
@@ -495,7 +498,8 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       if (entry.status !== 'loaded') continue;
       for (const registration of entry.tools) {
         try {
-          resolved[registration.name] = registration.create(context);
+          const tool = registration.create(context);
+          if (tool) resolved[registration.name] = tool;
         } catch (error) {
           logger.error(
             `[plugin] ${entry.plugin.manifest.id} 工具 ${registration.name} 创建失败`,

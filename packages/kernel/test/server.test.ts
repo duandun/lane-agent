@@ -1541,6 +1541,7 @@ describe('插件宿主', () => {
         'lane.tool.search',
         'lane.tool.shell',
         'lane.tool.web',
+        'lane.tool.question',
         'test.echo',
       ])
     );
@@ -1548,6 +1549,7 @@ describe('插件宿主', () => {
     const searchPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.search');
     const shellPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.shell');
     const webPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.web');
+    const questionPlugin = list.plugins.find((item: any) => item.id === 'lane.tool.question');
     expect(fsPlugin?.status).toBe('loaded');
     expect(fsPlugin?.registrations.tools).toEqual(
       expect.arrayContaining(['read', 'write', 'edit'])
@@ -1555,6 +1557,7 @@ describe('插件宿主', () => {
     expect(searchPlugin?.registrations.tools).toEqual(expect.arrayContaining(['grep', 'glob']));
     expect(shellPlugin?.registrations.tools).toEqual(['bash']);
     expect(webPlugin?.registrations.tools).toEqual(['web_search']);
+    expect(questionPlugin?.registrations.tools).toEqual(['question']);
 
     const session = await createSession(baseUrl, token);
     const result = await chat(baseUrl, token, session.id, [userMsg('echo')]);

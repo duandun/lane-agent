@@ -48,6 +48,7 @@ import { listAgents } from './agents';
 import { requireToken } from './auth';
 import {
   createFileToolsPlugin,
+  createQuestionToolPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
   createWebSearchToolsPlugin,
@@ -137,6 +138,7 @@ export function createLaneServer(opts: LaneServerOptions): Express {
     createSearchToolsPlugin(),
     createShellToolsPlugin(),
     createWebSearchToolsPlugin(),
+    createQuestionToolPlugin(),
   ]) {
     const loaded = plugins.load(plugin);
     if (!loaded.ok) {
