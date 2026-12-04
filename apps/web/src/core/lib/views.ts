@@ -5,15 +5,31 @@ import {
   terminalView,
   ViewDescriptorSchema,
   webSearchView,
+  type LaneForm,
   type ViewDescriptor,
 } from '@lane/lane-protocol';
 import type { ToolStatus } from './blocks';
+
+/** question 视图的交互上下文；由调用方提供，不进入持久化描述符。 */
+export type QuestionViewContext = {
+  form: LaneForm;
+  count: number;
+  pending: boolean;
+  onReply: (answer: Record<string, unknown>) => void;
+  onCancel: () => void;
+};
+
+export type ViewComponentProps = {
+  descriptor: ViewDescriptor;
+  status: ToolStatus;
+  question?: QuestionViewContext;
+};
 
 /** 一种视图的渲染定义：kind + 版本 + 组件。 */
 export type ViewDefinition = {
   kind: string;
   version: number;
-  component: ComponentType<{ descriptor: ViewDescriptor; status: ToolStatus }>;
+  component: ComponentType<ViewComponentProps>;
 };
 
 export type ViewRegistry = {

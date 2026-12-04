@@ -38,11 +38,11 @@ import Companion, { type CompanionState } from '@core/components/companion';
 import Messages from '@core/components/Messages';
 import PermissionModal from '@core/components/PermissionModal';
 import PhoneConnect from '@core/components/PhoneConnect';
-import QuestionPrompt from '@core/components/QuestionPrompt';
 import SaveSkillModal from '@core/components/SaveSkillModal';
 import SessionList from '@core/components/SessionList';
 import SkillPicker from '@core/components/SkillPicker';
 import TrajectoryView from '@core/components/TrajectoryView';
+import ViewRenderer from '@core/components/ViewRenderer';
 import { useAttachments } from '@core/hooks/useAttachments';
 import { useLaneSession } from '@core/hooks/useLaneSession';
 import { useRunEnded } from '@core/hooks/useSessionChats';
@@ -104,6 +104,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
     activity,
     queue,
     forms,
+    questionView,
     error,
     clearError,
     send,
@@ -555,13 +556,17 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
             view === 'trajectory' ? 'max-w-none' : 'max-w-[900px]'
           }`}
         >
-          {forms[0] ? (
-            <QuestionPrompt
-              form={forms[0]}
-              count={forms.length}
-              pending={false}
-              onReply={(answer) => void replyForm(answer)}
-              onCancel={() => void cancelForm()}
+          {forms[0] && questionView ? (
+            <ViewRenderer
+              descriptor={questionView}
+              status="running"
+              question={{
+                form: forms[0],
+                count: forms.length,
+                pending: false,
+                onReply: (answer) => void replyForm(answer),
+                onCancel: () => void cancelForm(),
+              }}
             />
           ) : (
             <div className={busy ? 'sender-glow' : undefined}>

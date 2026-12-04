@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   fileDiffView,
+  questionView,
   searchView,
   terminalView,
   ViewDescriptorSchema,
@@ -162,5 +163,55 @@ describe('webSearchView presenter', () => {
     expect(webSearchView('read', { query: 'q' }, { results: [] })).toBeNull();
     expect(webSearchView('web_search', {}, { results: [] })).toBeNull();
     expect(webSearchView('web_search', { query: 'q' }, undefined)).toBeNull();
+  });
+});
+
+describe('questionView presenter', () => {
+  it('单选/多选、选项和自定义答案映射成表单字段', () => {
+    expect(
+      questionView('question', {
+        questions: [
+          {
+            question: '选哪个？',
+            header: '方案',
+            options: [{ label: 'A', description: '甲' }, { label: 'B' }],
+          },
+          { question: '补充说明', multiple: true, options: [{ label: 'X' }] },
+        ],
+      })
+    ).toEqual({
+      kind: 'question',
+      version: 1,
+      props: {
+        title: '问题',
+        fields: [
+          {
+            key: 'q0',
+            title: '方案',
+            description: '选哪个？',
+            type: 'string',
+            options: [
+              { value: 'A', label: 'A', description: '甲' },
+              { value: 'B', label: 'B' },
+            ],
+            custom: true,
+          },
+          {
+            key: 'q1',
+            description: '补充说明',
+            type: 'multiselect',
+            options: [{ value: 'X', label: 'X' }],
+            custom: true,
+          },
+        ],
+      },
+    });
+  });
+
+  it('非 question、空问题或非法输入返回 null', () => {
+    expect(questionView('read', { questions: [{ question: 'x' }] })).toBeNull();
+    expect(questionView('question', { questions: [] })).toBeNull();
+    expect(questionView('question', { questions: [{}] })).toBeNull();
+    expect(questionView('question', null)).toBeNull();
   });
 });

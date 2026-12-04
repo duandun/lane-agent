@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { questionView, type QuestionViewProps } from '@lane/lane-protocol';
 import type { LaneForm, LaneFormAnswer } from '@lane/lane-protocol';
 import type { KernelTool } from './tools';
 
@@ -28,22 +29,14 @@ export function toLaneForm(
   input: QuestionInputType,
   ids: { id: string; sessionID: string }
 ): LaneForm {
+  // 字段映射与渲染端共用同一个 presenter，避免表单形状分叉。
+  const view = questionView('question', input);
+  const props = (view?.props ?? {}) as QuestionViewProps;
   return {
     id: ids.id,
     sessionID: ids.sessionID,
-    title: '问题',
-    fields: input.questions.map((question, index) => ({
-      key: `q${index}`,
-      title: question.header,
-      description: question.question,
-      type: question.multiple ? 'multiselect' : 'string',
-      options: question.options.map((option) => ({
-        value: option.label,
-        label: option.label,
-        description: option.description,
-      })),
-      custom: true,
-    })),
+    title: props.title ?? '问题',
+    fields: props.fields ?? [],
   };
 }
 
@@ -63,6 +56,10 @@ export function makeQuestionTool(sessionID: string, ask: AskForm): KernelTool {
       'Ask the user structured questions to clarify requirements, collect preferences, or choose between implementation directions. Each question may have options; the user can also type a custom answer. Put the recommended option first and append “（推荐）” to its label.',
     schema: QuestionInput,
     requiresPermission: false,
+    present(input) {
+      const view = questionView('question', input);
+      return view ? [view] : undefined;
+    },
     async execute(raw, ctx) {
       const input = QuestionInput.parse(raw);
       if (!ctx?.toolCallId) throw new Error('question 工具缺少 toolCallId');

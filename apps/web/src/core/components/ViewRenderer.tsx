@@ -1,11 +1,12 @@
 import type { ViewDescriptor } from '@lane/lane-protocol';
 import FileChange from './FileChange';
+import QuestionView from './QuestionView';
 import SearchView from './SearchView';
 import TerminalView from './TerminalView';
 import WebView from './WebView';
 import type { ToolStatus } from '../lib/blocks';
 import { fileDiffFromViewProps } from '../lib/diff';
-import { createViewRegistry, resolveView } from '../lib/views';
+import { createViewRegistry, resolveView, type QuestionViewContext } from '../lib/views';
 
 /** 文件 diff 视图：props 只有两段文本，行级差异在这里算，组件保持纯展示。 */
 function FileDiffView({ descriptor, status }: { descriptor: ViewDescriptor; status: ToolStatus }) {
@@ -33,17 +34,20 @@ export const viewRegistry = createViewRegistry([
   { kind: 'terminal', version: 1, component: TerminalView },
   { kind: 'search', version: 1, component: SearchView },
   { kind: 'web', version: 1, component: WebView },
+  { kind: 'question', version: 1, component: QuestionView },
 ]);
 
 export default function ViewRenderer({
   descriptor,
   status,
+  question,
 }: {
   descriptor: ViewDescriptor;
   status: ToolStatus;
+  question?: QuestionViewContext;
 }) {
   const definition = resolveView(viewRegistry, descriptor);
   if (!definition) return <ViewFallback descriptor={descriptor} />;
   const Component = definition.component;
-  return <Component descriptor={descriptor} status={status} />;
+  return <Component descriptor={descriptor} status={status} question={question} />;
 }

@@ -5,7 +5,8 @@ import {
   isTextUIPart,
   isToolUIPart,
 } from 'ai';
-import type { LaneForm, LaneMessage } from '@lane/lane-protocol';
+import type { LaneForm, LaneMessage, ViewDescriptor } from '@lane/lane-protocol';
+import { questionView, type QuestionViewProps } from '@lane/lane-protocol';
 import type { Block, SessionMessageInfo, StepInfo, TokenUsage, ToolStatus } from './blocks';
 import { readPersistedViews } from './views';
 
@@ -183,9 +184,11 @@ export function stepsFromUIMessages(messages: LaneMessage[]): Record<string, Ste
   return steps;
 }
 
-/** 待回答的 question 工具表单。 */
-export function formsFromUIMessages(messages: LaneMessage[]): LaneForm[] {
-  const forms: LaneForm[] = [];
+/** 挂起中的 question 表单：描述符优先取落库版本，没有时从工具输入现场生成。 */
+export type PendingQuestion = { view: ViewDescriptor; form: LaneForm };
+
+export function questionViewsFromUIMessages(messages: LaneMessage[]): PendingQuestion[] {
+  const questions: PendingQuestion[] = [];
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const part of message.parts) {
@@ -193,27 +196,28 @@ export function formsFromUIMessages(messages: LaneMessage[]): LaneForm[] {
         continue;
       }
       if (part.state !== 'input-available' || !part.input) continue;
-      const input = part.input as { questions?: Array<any> };
-      forms.push({
-        id: part.toolCallId,
-        sessionID: '',
-        title: '问题',
-        fields: (input.questions ?? []).map((question, index) => ({
-          key: `q${index}`,
-          title: question.header,
-          description: question.question,
-          type: question.multiple ? 'multiselect' : 'string',
-          options: (question.options ?? []).map((option: any) => ({
-            value: option.label,
-            label: option.label,
-            description: option.description,
-          })),
-          custom: true,
-        })),
+      const view =
+        readPersistedViews(part.toolMetadata)?.find((item) => item.kind === 'question') ??
+        questionView('question', part.input);
+      if (!view) continue;
+      const props = view.props as QuestionViewProps;
+      questions.push({
+        view,
+        form: {
+          id: part.toolCallId,
+          sessionID: '',
+          title: props.title,
+          fields: props.fields,
+        },
       });
     }
   }
-  return forms;
+  return questions;
+}
+
+/** 待回答的 question 工具表单。 */
+export function formsFromUIMessages(messages: LaneMessage[]): LaneForm[] {
+  return questionViewsFromUIMessages(messages).map((question) => question.form);
 }
 
 /** LaneMessage → 轨迹适配形状。 */

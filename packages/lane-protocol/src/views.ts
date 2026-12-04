@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { LaneFormField } from './schemas';
 
 /** 视图上的可交互动作；本期只有静态展示，动作由渲染端按 id 解释。 */
 export const ViewActionSchema = z.object({
@@ -41,6 +42,9 @@ export type SearchViewProps =
 /** Web 视图：结构化来源列表；没有结构化结果时可带原始文本。 */
 export type WebSearchSource = { title: string; url: string; snippet: string };
 export type WebViewProps = { query: string; sources: WebSearchSource[]; text?: string };
+
+/** 表单视图：字段形状与 LaneForm 一致，提交/取消由渲染端交互提供。 */
+export type QuestionViewProps = { title: string; fields: LaneFormField[] };
 
 /**
  * write/edit 的纯 presenter：只从工具输入提取路径和前后文本，不读文件、不访问会话。
@@ -160,4 +164,46 @@ export function webSearchView(
   const props: WebViewProps = { query, sources };
   if (typeof value.text === 'string' && value.text) props.text = value.text;
   return { kind: 'web', version: 1, props };
+}
+
+/**
+ * question 的纯 presenter：把模型给出的问题映射成表单字段。
+ * 只依赖工具输入，所以挂起期间也能从消息重放。
+ */
+export function questionView(name: string, input: unknown): ViewDescriptor | null {
+  if (name !== 'question' || !input || typeof input !== 'object') return null;
+  const questions = (input as { questions?: unknown }).questions;
+  if (!Array.isArray(questions) || questions.length === 0) return null;
+
+  const fields: LaneFormField[] = [];
+  questions.forEach((item, index) => {
+    if (!item || typeof item !== 'object') return;
+    const question = item as Record<string, unknown>;
+    if (typeof question.question !== 'string') return;
+    const options = Array.isArray(question.options)
+      ? question.options.flatMap((option) => {
+          if (!option || typeof option !== 'object') return [];
+          const value = option as Record<string, unknown>;
+          if (typeof value.label !== 'string') return [];
+          return [
+            {
+              value: value.label,
+              label: value.label,
+              ...(typeof value.description === 'string' ? { description: value.description } : {}),
+            },
+          ];
+        })
+      : [];
+    fields.push({
+      key: `q${index}`,
+      ...(typeof question.header === 'string' ? { title: question.header } : {}),
+      description: question.question,
+      type: question.multiple === true ? 'multiselect' : 'string',
+      options,
+      custom: true,
+    });
+  });
+
+  if (fields.length === 0) return null;
+  return { kind: 'question', version: 1, props: { title: '问题', fields } };
 }
