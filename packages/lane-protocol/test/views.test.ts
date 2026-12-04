@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  approvalView,
   fileDiffView,
   questionView,
   searchView,
@@ -213,5 +214,24 @@ describe('questionView presenter', () => {
     expect(questionView('question', { questions: [] })).toBeNull();
     expect(questionView('question', { questions: [{}] })).toBeNull();
     expect(questionView('question', null)).toBeNull();
+  });
+});
+
+describe('approvalView presenter', () => {
+  it('工具名与参数进入 props，缺参数时用空对象', () => {
+    expect(approvalView('bash', { command: 'rm -rf x' })).toEqual({
+      kind: 'approval',
+      version: 1,
+      props: { toolName: 'bash', input: { command: 'rm -rf x' } },
+    });
+    expect(approvalView('write', undefined)).toEqual({
+      kind: 'approval',
+      version: 1,
+      props: { toolName: 'write', input: {} },
+    });
+  });
+
+  it('没有工具名时返回 null', () => {
+    expect(approvalView('', {})).toBeNull();
   });
 });

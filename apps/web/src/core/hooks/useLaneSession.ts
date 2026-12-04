@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { getToolName, isDynamicToolUIPart, isToolUIPart } from 'ai';
+import type { ViewDescriptor } from '@lane/lane-protocol';
 import type { Client, Conn } from '../lib/client';
 import { createSessionStore } from '../lib/sessionStore';
 import { useAppStore, type PermissionMode, type SavedModel } from '../lib/store';
 import { bootAction, displayModel } from '../lib/sessionBootstrap';
 import {
+  approvalViewsFromUIMessages,
   blocksFromUIMessages,
   formsFromUIMessages,
   questionViewsFromUIMessages,
@@ -17,6 +18,8 @@ export type ApprovalRequest = {
   sessionID: string;
   toolName: string;
   input: unknown;
+  /** 审批视图描述符；从消息里的 approval-requested 现场生成。 */
+  view: ViewDescriptor;
 };
 
 /** 渲染端会话状态：每个 session 一个常驻 Chat，当前会话由 store 的 activeID 订阅。 */
@@ -182,25 +185,13 @@ export function useLaneSession({
     useAppStore.getState().setPermissionMode(mode);
   }
 
-  const queue: ApprovalRequest[] = messages.flatMap((message) => {
-    if (message.role !== 'assistant') return [];
-    return message.parts.flatMap((part) => {
-      if (
-        (!isToolUIPart(part) && !isDynamicToolUIPart(part)) ||
-        part.state !== 'approval-requested'
-      ) {
-        return [];
-      }
-      return [
-        {
-          id: part.approval?.id ?? part.toolCallId,
-          sessionID: sessionID ?? '',
-          toolName: getToolName(part),
-          input: part.input,
-        },
-      ];
-    });
-  });
+  const queue: ApprovalRequest[] = approvalViewsFromUIMessages(messages).map((approval) => ({
+    id: approval.id,
+    sessionID: sessionID ?? '',
+    toolName: approval.toolName,
+    input: approval.input,
+    view: approval.view,
+  }));
 
   function reply(decision: 'once' | 'always' | 'reject') {
     const request = queue[0];
