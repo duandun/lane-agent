@@ -301,14 +301,28 @@ export type PluginHost = {
   snapshot(): PluginSnapshot;
   /** 按 root/session 解析所有已加载插件的工具。 */
   resolveTools(context: ToolRuntimeContext): Record<string, PluginTool>;
+  /**
+   * 跨插件的选择规则：
+   * - tool / view：全部生效，重名或同 kind@version 在注册时报错；
+   * - model：后加载的 adapter 优先；
+   * - policy：同 id 后加载者覆盖，无匹配时退回首个策略；
+   * - skill：首个注册的来源生效；
+   * - storage：按配置选择一个，运行期不切换。
+   */
   /** 已加载插件注册的模型适配器，按加载顺序返回。 */
   models(): ModelAdapter[];
+  /** 按逆序尝试模型 adapter；后加载的插件优先。 */
+  resolveModel<TEntry, TModel>(entry: TEntry, options: { dev?: boolean }): TModel | undefined;
   /** 已加载插件注册的权限策略，按加载顺序返回。 */
   policies(): ApprovalPolicy[];
+  /** 按 id 取策略；同 id 以最后加载的为准，没有匹配时退回首个策略。 */
+  policyFor(id: string): ApprovalPolicy | undefined;
   /** 已加载插件注册的视图定义，按加载顺序返回。 */
   views(): KernelViewDefinition[];
   /** 已加载插件注册的技能来源，按加载顺序返回。 */
   skills(): SkillSource[];
+  /** 首个注册的技能来源。 */
+  skillSource(): SkillSource | undefined;
   /** 已加载插件注册的存储提供者，按加载顺序返回。 */
   storageProviders(): StorageProvider[];
   /** 触发宿主事件；监听异常会被隔离。 */
@@ -437,6 +451,30 @@ function labelOf(item: unknown, index: number): string {
     }
   }
   return String(index);
+}
+
+/**
+ * 批次内按 manifest.dependencies 做稳定拓扑排序。
+ * 依赖不在批次内或成环时保持原相对顺序，由 load() 报缺失依赖。
+ */
+function orderByDependencies<T extends { manifest: PluginManifest }>(items: T[]): T[] {
+  const byID = new Map<string, T>();
+  for (const item of items) {
+    if (!byID.has(item.manifest.id)) byID.set(item.manifest.id, item);
+  }
+  const ordered: T[] = [];
+  const seen = new Set<T>();
+  const visit = (item: T): void => {
+    if (seen.has(item)) return;
+    seen.add(item);
+    for (const id of Object.keys(item.manifest.dependencies ?? {})) {
+      const dependency = byID.get(id);
+      if (dependency && dependency !== item) visit(dependency);
+    }
+    ordered.push(item);
+  };
+  for (const item of items) visit(item);
+  return ordered;
 }
 
 export function createPluginHost(options: { logger?: Logger } = {}): PluginHost {
@@ -697,7 +735,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
 
   /**
    * 按 profile 加载：配置按 base（全局+项目）→ profile → runtime 合并，
-   * 每个插件用合并后的配置走 load()，因此 schema 校验和失败隔离与单插件加载一致。
+   * 每个插件用合并后的配置走 load()；依赖在批次内做稳定拓扑排序。
    */
   function loadProfile(
     profile: PluginProfile,
@@ -705,11 +743,24 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   ): ProfileLoadResult {
     currentProfile = profile.id;
     const config = mergePluginConfig(options.config, profile.config, options.runtime);
+    const nodes = profile.plugins.map((plugin, index) => ({
+      index,
+      plugin,
+      manifest: plugin.manifest,
+    }));
+    const outcomes: Array<PluginLoadResult | undefined> = new Array(nodes.length);
+    for (const node of orderByDependencies(nodes)) {
+      outcomes[node.index] = load(node.plugin, config[node.plugin.manifest.id]);
+    }
     const result: ProfileLoadResult = { profile: profile.id, loaded: [], failed: [] };
-    for (const plugin of profile.plugins) {
-      const loaded = load(plugin, config[plugin.manifest.id]);
-      if (loaded.ok) result.loaded.push(plugin.manifest.id);
-      else result.failed.push({ id: plugin.manifest.id, error: loaded.error });
+    for (const [index, plugin] of profile.plugins.entries()) {
+      const outcome = outcomes[index];
+      if (outcome?.ok) result.loaded.push(plugin.manifest.id);
+      else
+        result.failed.push({
+          id: plugin.manifest.id,
+          error: outcome?.error ?? new Error('插件未加载'),
+        });
     }
     return result;
   }
@@ -776,10 +827,32 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       .flatMap((entry) => entry.models);
   }
 
+  /** 后加载的 adapter 优先；与 models() 的加载顺序相反。 */
+  function resolveModel<TEntry, TModel>(
+    entry: TEntry,
+    options: { dev?: boolean }
+  ): TModel | undefined {
+    const adapters = models() as Array<ModelAdapter<TEntry, TModel>>;
+    for (let i = adapters.length - 1; i >= 0; i--) {
+      const model = adapters[i].create(entry, options);
+      if (model) return model;
+    }
+    return undefined;
+  }
+
   function policies(): ApprovalPolicy[] {
     return [...entries.values()]
       .filter((entry) => entry.status === 'loaded')
       .flatMap((entry) => entry.policies);
+  }
+
+  /** 同 id 后加载者覆盖；没有匹配时退回首个策略。 */
+  function policyFor(id: string): ApprovalPolicy | undefined {
+    const list = policies();
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].id === id) return list[i];
+    }
+    return list[0];
   }
 
   function views(): KernelViewDefinition[] {
@@ -792,6 +865,11 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     return [...entries.values()]
       .filter((entry) => entry.status === 'loaded')
       .flatMap((entry) => entry.skills);
+  }
+
+  /** 首个注册的技能来源生效；内置本地来源通常最先加载。 */
+  function skillSource(): SkillSource | undefined {
+    return skills()[0];
   }
 
   function storageProviders(): StorageProvider[] {
@@ -808,9 +886,12 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     snapshot,
     resolveTools,
     models,
+    resolveModel,
     policies,
+    policyFor,
     views,
     skills,
+    skillSource,
     storageProviders,
     emit,
   };
@@ -874,9 +955,17 @@ function pluginConfigFor(id: string, sourceConfig: unknown, options: LoadPlugins
   return out;
 }
 
+type SourceNode = {
+  source: PluginSource;
+  plugin: LanePlugin;
+  module: string;
+  index: number;
+  manifest: PluginManifest;
+};
+
 /**
- * 按顺序加载实例/模块来源；单个来源失败只记录，不影响后续来源。
- * 模块路径只允许可信本地路径或包名，启动期解析，不做运行期热加载。
+ * 加载实例/模块来源；按 manifest.dependencies 做稳定拓扑排序后加载。
+ * 单个来源失败只记录，不影响后续来源；结果顺序仍按输入顺序。
  */
 export async function loadPlugins(
   host: PluginHost,
@@ -885,47 +974,51 @@ export async function loadPlugins(
 ): Promise<PluginSourceResult[]> {
   const baseDir = options.baseDir ?? process.cwd();
   if (options.profile) host.setProfile(options.profile);
-  const results: PluginSourceResult[] = [];
 
-  for (const source of sources) {
+  const nodes: SourceNode[] = [];
+  const results: Array<PluginSourceResult | undefined> = new Array(sources.length);
+
+  for (const [index, source] of sources.entries()) {
     if (source.type === 'instance') {
-      const id = source.plugin.manifest.id;
-      const loaded = host.load(source.plugin, pluginConfigFor(id, source.config, options));
-      const renderer = rendererPathOf(source.plugin.manifest.renderer, undefined, baseDir);
-      results.push({
-        id,
+      nodes.push({
+        source,
+        plugin: source.plugin,
         module: '<instance>',
-        ...(renderer ? { renderer } : {}),
-        status: loaded.ok ? 'loaded' : 'failed',
-        ...(loaded.ok ? {} : { error: loaded.error.message }),
+        index,
+        manifest: source.plugin.manifest,
       });
       continue;
     }
-
-    let plugin: LanePlugin;
     try {
-      plugin = resolvePluginExport(await importPluginModule(source.module, baseDir));
+      const plugin = resolvePluginExport(await importPluginModule(source.module, baseDir));
+      nodes.push({ source, plugin, module: source.module, index, manifest: plugin.manifest });
     } catch (error) {
-      results.push({
+      results[index] = {
         ...(source.id ? { id: source.id } : {}),
         module: source.module,
         status: 'failed',
         error: error instanceof Error ? error.message : String(error),
-      });
-      continue;
+      };
     }
+  }
 
-    const id = plugin.manifest.id;
-    const loaded = host.load(plugin, pluginConfigFor(id, undefined, options));
-    const renderer = rendererPathOf(plugin.manifest.renderer, source.module, baseDir);
-    results.push({
+  for (const node of orderByDependencies(nodes)) {
+    const id = node.plugin.manifest.id;
+    const config = node.source.type === 'instance' ? node.source.config : undefined;
+    const loaded = host.load(node.plugin, pluginConfigFor(id, config, options));
+    const renderer = rendererPathOf(
+      node.plugin.manifest.renderer,
+      node.source.type === 'module' ? node.source.module : undefined,
+      baseDir
+    );
+    results[node.index] = {
       id,
-      module: source.module,
+      module: node.module,
       ...(renderer ? { renderer } : {}),
       status: loaded.ok ? 'loaded' : 'failed',
       ...(loaded.ok ? {} : { error: loaded.error.message }),
-    });
+    };
   }
 
-  return results;
+  return results.filter((item): item is PluginSourceResult => item !== undefined);
 }
