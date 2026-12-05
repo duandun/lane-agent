@@ -5,6 +5,7 @@ import {
   labelOf,
   type CapabilityDefinition,
   type CapabilityKey,
+  type PluginRegistryKey,
 } from './capabilities';
 import type { Entry, PluginStatus } from './entry';
 import { PLUGIN_API_VERSION, type PluginKind } from './manifest';
@@ -19,7 +20,7 @@ export type PluginSnapshotEntry = {
   /** 加载失败原因；loaded 时没有。 */
   error?: string;
   /** 能力分组 → 已注册项名称。 */
-  registrations: Record<string, string[]>;
+  registrations: Record<PluginRegistryKey, string[]>;
   /** 视图元数据；没有视图时为空数组。 */
   views: Array<{ kind: string; version: number; surface: ViewSurface }>;
 };
@@ -57,7 +58,7 @@ export function snapshotOf(entries: Iterable<Entry>, profile?: string): PluginSn
             const definition = CAPABILITIES[key] as CapabilityDefinition<unknown>;
             return [definition.contextKey, names(entry, key)];
           })
-        ),
+        ) as Record<PluginRegistryKey, string[]>,
         views: (entry.registrations.view as KernelViewDefinition[]).map(
           ({ kind, version, surface }) => ({ kind, version, surface })
         ),

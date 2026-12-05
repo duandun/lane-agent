@@ -1,8 +1,8 @@
 import { runPluginSetup } from './lifecycle';
 import { allowsCapability, satisfies, validateManifest, type PluginKind } from './manifest';
-import { createRegistrations } from './registration';
-import { makeEntry, type Entry } from './entry';
-import { snapshotOf, type PluginSnapshot } from './diagnostics';
+import { createPluginRegistry } from './registry';
+import { makeEntry } from './entry';
+import type { PluginSnapshot } from './diagnostics';
 import type { CapabilityKey } from './capabilities';
 import type { ApprovalPolicy, SkillSource } from './contracts';
 import type { StorageProvider } from './storage';
@@ -75,10 +75,9 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   // 宿主日志出口；默认 console，测试可注入静默 logger。
   const logger = options.logger ?? defaultLogger;
   // 已加载/失败的插件条目，按插件 id 索引；失败条目保留用于诊断和重试。
-  const entries = new Map<string, Entry>();
   // 事件名 → 监听器集合；注册时包一层 wrapper，卸载时按插件撤销。
   const listeners = new Map<string, Set<Handler>>();
-  const registrations = createRegistrations(entries, logger);
+  const registry = createPluginRegistry(logger);
   // 最近一次 loadProfile 的 id，供 /v1/plugins 诊断。
   let currentProfile: string | undefined;
 
@@ -94,27 +93,27 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
 
   function load(plugin: LanePlugin, config?: unknown): PluginLoadResult {
     const manifest = plugin.manifest;
-    const existing = entries.get(manifest.id);
+    const existing = registry.get(manifest.id);
     if (existing?.status === 'loaded') return failure(`插件已加载：${manifest.id}`);
     // 失败条目允许重试；重试前先清掉上次残留。
-    if (existing) registrations.removeEntry(manifest.id);
+    if (existing) registry.remove(manifest.id);
 
     const invalid = validateManifest(manifest);
     if (invalid) {
-      entries.set(manifest.id, makeEntry(plugin, 'failed', invalid));
+      registry.add(makeEntry(plugin, 'failed', invalid));
       return { ok: false, error: invalid };
     }
 
     for (const [id, range] of Object.entries(manifest.dependencies ?? {})) {
-      const dependency = entries.get(id);
+      const dependency = registry.get(id);
       if (!dependency || dependency.status !== 'loaded') {
         const error = new Error(`缺少依赖插件：${id}`);
-        entries.set(manifest.id, makeEntry(plugin, 'failed', error));
+        registry.add(makeEntry(plugin, 'failed', error));
         return { ok: false, error };
       }
       if (!satisfies(dependency.plugin.manifest.version, range)) {
         const error = new Error(`依赖版本不满足：${id}@${range}`);
-        entries.set(manifest.id, makeEntry(plugin, 'failed', error));
+        registry.add(makeEntry(plugin, 'failed', error));
         return { ok: false, error };
       }
     }
@@ -124,18 +123,18 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       const parsed = manifest.configSchema.safeParse(config ?? {});
       if (!parsed.success) {
         const error = new Error(`插件配置不合法：${manifest.id}`);
-        entries.set(manifest.id, makeEntry(plugin, 'failed', error));
+        registry.add(makeEntry(plugin, 'failed', error));
         return { ok: false, error };
       }
       resolvedConfig = parsed.data;
     }
 
     const entry = makeEntry(plugin, 'loaded');
-    entries.set(manifest.id, entry);
+    registry.add(entry);
 
     const kinds = manifest.kinds;
     const allow = (capability: PluginKind) => allowsCapability(kinds, capability);
-    const registries = registrations.contextRegistries(entry, allow);
+    const registries = registry.contextRegistries(entry, allow);
     const context = {
       ...registries,
       events: {
@@ -173,7 +172,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       runPluginSetup({
         setup: () => plugin.setup(context, resolvedConfig),
         disposers: entry.disposers,
-        dispose: () => registrations.disposePlugin(entry),
+        dispose: () => registry.dispose(entry),
         onAsyncError: (error) => {
           logger.error(`[plugin] ${manifest.id} 异步 setup 失败`, error);
         },
@@ -195,24 +194,24 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   }
 
   function unload(id: string): boolean {
-    if (!entries.has(id)) return false;
-    registrations.removeEntry(id);
+    if (!registry.has(id)) return false;
+    registry.remove(id);
     emit('plugin/unloaded', id);
     return true;
   }
 
   function close(): void {
-    for (const id of [...entries.keys()]) unload(id);
+    for (const id of registry.ids()) unload(id);
     listeners.clear();
   }
 
   function snapshot(): PluginSnapshot {
-    return snapshotOf(entries.values(), currentProfile);
+    return registry.snapshot(currentProfile);
   }
 
   function resolveTools(context: ToolRuntimeContext): Record<string, PluginTool> {
     const resolved: Record<string, PluginTool> = {};
-    for (const entry of entries.values()) {
+    for (const entry of registry.values()) {
       if (entry.status !== 'loaded') continue;
       for (const registration of entry.registrations.tool as ToolRegistration[]) {
         try {
@@ -230,7 +229,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   }
 
   function list<T>(key: CapabilityKey): T[] {
-    return [...entries.values()]
+    return [...registry.values()]
       .filter((entry) => entry.status === 'loaded')
       .flatMap((entry) => entry.registrations[key] as T[]);
   }
