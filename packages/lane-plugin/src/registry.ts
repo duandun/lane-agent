@@ -5,28 +5,33 @@ import {
   type CapabilityKey,
   type PluginRegistryKey,
 } from './capabilities';
+import { snapshotOf, type PluginSnapshot } from './diagnostics';
 import type { Entry } from './entry';
 import type { PluginKind } from './manifest';
 import type { Disposer } from './lifecycle';
 import type { Logger, Registry } from './types';
 
-export type Registrations = {
-  /** 声明了能力时用来绑定 Entry 的注册表。 */
-  capabilityRegistry<T>(entry: Entry, key: CapabilityKey): Registry<T>;
-  /** 未声明能力的注册表：注册时给出明确错误，列出为空。 */
-  denied<T>(pluginID: string, capability: PluginKind): Registry<T>;
-  /** 构建 PluginContext 上六种能力的注册表。 */
+/** 插件条目、注册和诊断的唯一所有者；host 只负责加载编排。 */
+export type PluginRegistry = {
+  add(entry: Entry): void;
+  get(id: string): Entry | undefined;
+  has(id: string): boolean;
+  ids(): string[];
+  values(): IterableIterator<Entry>;
+  remove(id: string): void;
+  /** 只调用插件自身的 dispose，保留失败条目供诊断。 */
+  dispose(entry: Entry): void;
   contextRegistries(
     entry: Entry,
     allow: (key: CapabilityKey) => boolean
   ): Record<PluginRegistryKey, Registry<unknown>>;
-  disposePlugin(entry: Entry): void;
-  removeEntry(id: string): void;
+  snapshot(profile?: string): PluginSnapshot;
 };
 
-/** 注册表/生命周期辅助；entries 由宿主持有，这里只操作传入的条目。 */
-export function createRegistrations(entries: Map<string, Entry>, logger: Logger): Registrations {
-  function disposePlugin(entry: Entry): void {
+export function createPluginRegistry(logger: Logger): PluginRegistry {
+  const entries = new Map<string, Entry>();
+
+  function dispose(entry: Entry): void {
     if (!entry.setupAttempted || entry.disposed) return;
     entry.disposed = true;
     try {
@@ -36,11 +41,11 @@ export function createRegistrations(entries: Map<string, Entry>, logger: Logger)
     }
   }
 
-  function removeEntry(id: string): void {
+  function remove(id: string): void {
     const entry = entries.get(id);
     if (!entry) return;
-    for (const dispose of entry.disposers.splice(0).reverse()) dispose();
-    disposePlugin(entry);
+    for (const disposer of entry.disposers.splice(0).reverse()) disposer();
+    dispose(entry);
     entries.delete(id);
   }
 
@@ -62,16 +67,16 @@ export function createRegistrations(entries: Map<string, Entry>, logger: Logger)
     const items = entry.registrations[key] as T[];
     items.push(value);
     let active = true;
-    const dispose = () => {
+    const disposer = () => {
       if (!active) return;
       active = false;
       const index = items.indexOf(value);
       if (index >= 0) items.splice(index, 1);
-      const disposerIndex = entry.disposers.indexOf(dispose);
+      const disposerIndex = entry.disposers.indexOf(disposer);
       if (disposerIndex >= 0) entry.disposers.splice(disposerIndex, 1);
     };
-    entry.disposers.push(dispose);
-    return dispose;
+    entry.disposers.push(disposer);
+    return disposer;
   }
 
   function capabilityRegistry<T>(entry: Entry, key: CapabilityKey): Registry<T> {
@@ -102,5 +107,17 @@ export function createRegistrations(entries: Map<string, Entry>, logger: Logger)
     ) as Record<PluginRegistryKey, Registry<unknown>>;
   }
 
-  return { capabilityRegistry, denied, contextRegistries, disposePlugin, removeEntry };
+  return {
+    add: (entry) => {
+      entries.set(entry.plugin.manifest.id, entry);
+    },
+    get: (id) => entries.get(id),
+    has: (id) => entries.has(id),
+    ids: () => [...entries.keys()],
+    values: () => entries.values(),
+    remove,
+    dispose,
+    contextRegistries,
+    snapshot: (profile) => snapshotOf(entries.values(), profile),
+  };
 }

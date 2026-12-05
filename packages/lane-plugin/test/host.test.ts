@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import type { PluginRegistryKey } from '../src/capabilities';
 import {
   createPluginHost,
   loadProfilePlugins,
@@ -115,7 +116,7 @@ describe('createPluginHost', () => {
     const cases: Array<{
       kind: 'tool' | 'model' | 'view' | 'policy' | 'skill-source' | 'storage';
       setup: (ctx: PluginContext) => void;
-      snapshot: string;
+      snapshot: PluginRegistryKey;
       label: string;
     }> = [
       {
