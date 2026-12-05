@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "zod": "^4.1.0",
-    "@lane/lane-protocol": "workspace:*"
+    "@lane/lane-protocol": "workspace:*",
+    "zod": "^4.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.5"

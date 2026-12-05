@@ -3,7 +3,7 @@
 联网查询天气并输出一张类似 Apple 天气的卡片，底色随晴天 / 多云 / 阴天 / 雨 / 雪 / 雷雨和昼夜变化：
 
 - `src/plugin.ts` — 内核入口：注册 `weather` 工具和 `weather-card` 视图定义。
-- `src/renderer.tsx` — 渲染端入口：注册 `weather-card` 组件，只用宿主注入的 React / zod。
+- `src/renderer.tsx` — 渲染端入口：注册 `weather-card` 组件，只用宿主注入的 React / zod；类型来自 `@lane/lane-view-api`。
 - `lane.json.example` — 加载构建产物。
 
 工具描述里明确让模型用 `weather` 代替 `web_search` 回答天气问题：模型传入城市名，插件先走
@@ -27,6 +27,9 @@ bun run build
 产物是 `dist/plugin.js` 和 `dist/renderer.js`。构建后的检查会确认 renderer 没有残留
 `react` / `antd` / `zod` / `react/jsx-runtime` 裸导入，并且是单文件（renderer 里有相对 import
 时无法被宿主以 Blob 方式加载）。
+
+示例只依赖 `@lane/lane-plugin` 和 `@lane/lane-view-api`：`add` / `check` 脚本在示例自己的 `scripts/` 里，
+`tsconfig.build.json` 继承 `@lane/lane-view-api` 的包内配置，因此可以把本目录作为独立包拿走。
 
 ## 一键加入 agent
 

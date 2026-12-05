@@ -1,7 +1,7 @@
 /** @jsx api.React.createElement */
 /** @jsxFrag api.React.Fragment */
 import type { CSSProperties } from 'react';
-import type { ViewPlugin, ViewPluginApi } from './api';
+import type { ViewPlugin, ViewPluginApi } from '@lane/lane-view-api';
 
 /** 白天按天气给渐变；夜间统一用深蓝，接近 Apple 天气的夜间配色。 */
 const DAY_GRADIENTS: Record<string, string> = {

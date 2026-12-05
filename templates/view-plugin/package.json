@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json && bun run check",
-    "check": "bun scripts/check-output.mjs",
+    "check": "bun scripts/check-output.mjs --renderer dist/plugin.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.build.json --noEmit"
   },
   "devDependencies": {
+    "@lane/lane-view-api": "workspace:*",
     "@types/react": "^19.0.0",
     "antd": "^6.7.0",
     "react": "^19.0.0",

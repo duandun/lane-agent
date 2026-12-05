@@ -17,7 +17,11 @@ bun run build
 
 ## 契约
 
+从 `@lane/lane-view-api` 导入类型，不要自己复制声明：
+
 ```ts
+import type { ViewPlugin, ViewPluginApi } from '@lane/lane-view-api';
+
 export default {
   setup(api) {
     api.register({
@@ -28,7 +32,7 @@ export default {
       render(props, { status }) { ... },
     });
   },
-};
+} satisfies ViewPlugin;
 ```
 
 - `api.React`、`api.ui`、`api.zod` 由宿主注入，必须使用它们，不要 `import` 这些包。
@@ -40,7 +44,7 @@ export default {
 
 ## JSX 是怎么编译的
 
-插件入口不允许裸导入，所以不能使用 React 的默认 JSX runtime。本模板用 TypeScript 的经典 JSX 模式，把 factory 指向注入的 `api`（`tsconfig.build.json`）：
+插件入口不允许裸导入，所以不能使用 React 的默认 JSX runtime。本模板用 TypeScript 的经典 JSX 模式，把 factory 指向注入的 `api`；这些设置由 `@lane/lane-view-api/tsconfig.plugin.json` 提供：
 
 ```json
 {
@@ -61,7 +65,7 @@ export default {
 
 - JSX 必须写在 `setup(api)` 或 `render` 内部，保证 `api` 在作用域里；模块顶层写 JSX 会找不到 `api`。
 - 编译用 `tsc -p tsconfig.build.json`，产物是单文件 ESM。
-- `jsx.d.ts` 为经典模式补上全局 JSX 命名空间（React 19 只提供 `React.JSX`）。
+- `jsx.d.ts` 不再需要：全局 JSX 命名空间由 `@lane/lane-view-api` 提供。
 - 类型检查需要 `react` / `antd` / `zod` 的类型包，但它们只用于类型，不会进入产物。
 
 ## 本地加载
@@ -73,11 +77,12 @@ export default {
 VITE_LANE_VIEW_PLUGINS=/path/to/plugin.mjs bun run dev
 ```
 
-生产的插件资源路由和启动发现由后续 ticket 提供；本模板只保证产物符合加载器的单文件 ESM 约束。
+生产环境由内核的 `/v1/plugins/:id/renderer` 资源路由发现并加载；插件 manifest 的 `renderer` 指向产物。本模板只保证产物符合加载器的单文件 ESM 约束。
 
 ## 文件
 
-- `src/index.tsx` — 示例插件
-- `src/api.ts` — 宿主 API 的类型镜像（API 发布为包后替换为包导入）
-- `scripts/check-output.mjs` — 检查产物没有裸导入
+- `src/plugin.tsx` — 示例插件
 - `tsconfig.json` — 类型检查配置
+- `tsconfig.build.json` — 构建配置，继承 `@lane/lane-view-api/tsconfig.plugin.json`
+
+构建和检查只依赖 `@lane/lane-view-api` 的包内 tsconfig；`scripts/check-output.mjs` 随模板走，可把本目录作为独立包拿走。

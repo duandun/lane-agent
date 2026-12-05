@@ -73,6 +73,7 @@
       "dependencies": {
         "@ai-sdk/react": "4.0.191",
         "@lane/lane-client": "workspace:*",
+        "@lane/lane-view-api": "workspace:*",
         "@lane/protocol": "workspace:*",
         "@tanstack/react-virtual": "^3.14.28",
         "ai": "^7.0.0",
@@ -140,14 +141,15 @@
       "name": "lane-domain-plugin-example",
       "version": "0.0.0",
       "dependencies": {
-        "@lane/lane-plugin": "workspace:*",
-        "commander": "^15.1.0",
         "zod": "^4.1.0",
       },
       "devDependencies": {
+        "@lane/lane-plugin": "workspace:*",
+        "@lane/lane-view-api": "workspace:*",
         "@types/node": "^22.20.5",
         "@types/react": "^19.0.0",
         "antd": "^6.7.0",
+        "commander": "^15.1.0",
         "react": "^19.0.0",
         "typescript": "^5.6.0",
       },
@@ -156,14 +158,15 @@
       "name": "lane-weather-plugin-example",
       "version": "0.0.0",
       "dependencies": {
-        "@lane/lane-plugin": "workspace:*",
-        "commander": "^15.1.0",
         "zod": "^4.1.0",
       },
       "devDependencies": {
+        "@lane/lane-plugin": "workspace:*",
+        "@lane/lane-view-api": "workspace:*",
         "@types/node": "^22.20.5",
         "@types/react": "^19.0.0",
         "antd": "^6.7.0",
+        "commander": "^15.1.0",
         "react": "^19.0.0",
         "typescript": "^5.6.0",
       },
@@ -220,6 +223,19 @@
         "ai": "^7.0.0",
       },
     },
+    "packages/lane-view-api": {
+      "name": "@lane/lane-view-api",
+      "version": "0.0.0",
+      "dependencies": {
+        "zod": "^4.1.0",
+      },
+      "devDependencies": {
+        "@types/react": "^19.0.0",
+        "antd": "^6.7.0",
+        "react": "^19.0.0",
+        "typescript": "^5.6.0",
+      },
+    },
     "packages/protocol": {
       "name": "@lane/protocol",
       "version": "0.0.0",
@@ -228,6 +244,7 @@
       "name": "lane-view-plugin-template",
       "version": "0.0.0",
       "devDependencies": {
+        "@lane/lane-view-api": "workspace:*",
         "@types/react": "^19.0.0",
         "antd": "^6.7.0",
         "react": "^19.0.0",
@@ -428,6 +445,8 @@
     "@lane/lane-plugin": ["@lane/lane-plugin@workspace:packages/lane-plugin"],
 
     "@lane/lane-protocol": ["@lane/lane-protocol@workspace:packages/lane-protocol"],
+
+    "@lane/lane-view-api": ["@lane/lane-view-api@workspace:packages/lane-view-api"],
 
     "@lane/protocol": ["@lane/protocol@workspace:packages/protocol"],
 

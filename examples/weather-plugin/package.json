@@ -6,16 +6,17 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && bun run check",
     "add": "bun run build && bun scripts/add-to-agent.mjs",
-    "check": "bun scripts/check-renderer.mjs",
+    "check": "bun scripts/check-output.mjs --renderer dist/renderer.js --plugin dist/plugin.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.build.json --noEmit"
   },
   "dependencies": {
-    "@lane/lane-plugin": "workspace:*",
-    "commander": "^15.1.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@lane/lane-plugin": "workspace:*",
+    "@lane/lane-view-api": "workspace:*",
     "@types/node": "^22.20.5",
+    "commander": "^15.1.0",
     "@types/react": "^19.0.0",
     "antd": "^6.7.0",
     "react": "^19.0.0",
