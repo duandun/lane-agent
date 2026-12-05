@@ -63,7 +63,7 @@ export default function PhoneConnect({ onMessage }: { onMessage: (text: string) 
         loading={pairing}
         onClick={() => void connect()}
       >
-        <span className="max-sm:hidden">手机连接</span>
+        <span className="max-sm:hidden @max-2xl:hidden">手机连接</span>
       </Button>
 
       <Modal

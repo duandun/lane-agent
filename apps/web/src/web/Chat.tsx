@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   Alert,
   App as AntdApp,
@@ -21,6 +28,7 @@ import {
   EditOutlined,
   EyeOutlined,
   FileAddOutlined,
+  GlobalOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuOutlined,
@@ -34,6 +42,7 @@ import type { PhoneForm } from '@lane/protocol';
 import AgentPicker from '@core/components/AgentPicker';
 import ModelPicker from '@core/components/ModelPicker';
 import AttachmentButton from '@core/components/AttachmentButton';
+import BrowserPanel from '@core/components/BrowserPanel';
 import Companion, { type CompanionState } from '@core/components/companion';
 import Messages from '@core/components/Messages';
 import PhoneConnect from '@core/components/PhoneConnect';
@@ -48,6 +57,12 @@ import { useRunEnded } from '@core/hooks/useSessionChats';
 import { usePhoneSync } from '@core/hooks/usePhoneSync';
 import { useWorkspaces } from '@core/hooks/useWorkspaces';
 import { appBridge } from '@core/lib/bridge';
+import {
+  browserWidthMax,
+  clampBrowserWidth,
+  DEFAULT_BROWSER_WIDTH,
+  MIN_BROWSER_WIDTH,
+} from '@core/lib/browserLayout';
 import { CHAT_SCOPE_ID } from '@core/lib/chatScope';
 import { makeClient, type Conn } from '@core/lib/client';
 import { errorText } from '@core/lib/error';
@@ -181,7 +196,101 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
   );
   const [saveSkillOpen, setSaveSkillOpen] = useState(false);
   const [view, setView] = useState<'chat' | 'trajectory'>('chat');
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [browserWidth, setBrowserWidth] = useState(DEFAULT_BROWSER_WIDTH);
+  const [browserResizing, setBrowserResizing] = useState(false);
+  const browserOpenRef = useRef(false);
+  const browserRef = useRef<HTMLElement | null>(null);
+  const browserDrag = useRef<{ startX: number; startWidth: number } | null>(null);
   const { message } = AntdApp.useApp();
+
+  useEffect(() => {
+    browserOpenRef.current = browserOpen;
+  }, [browserOpen]);
+
+  // 拖拽中途卸载（例如退出会话）时恢复页面光标和选择状态。
+  useEffect(
+    () => () => {
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    },
+    []
+  );
+
+  // 窗口变窄时收一下浏览器面板，给聊天区留出空间。
+  useEffect(() => {
+    const onResize = () => {
+      if (!browserOpenRef.current) return;
+      setBrowserWidth((width) => clampBrowserWidth(width, window.innerWidth));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const closeBrowser = () => {
+    browserOpenRef.current = false;
+    setBrowserOpen(false);
+  };
+
+  // 浏览器面板直接占用聊天区右侧宽度，窗口大小不变。
+  const toggleBrowser = () => {
+    if (browserOpen) {
+      closeBrowser();
+      return;
+    }
+    const bridge = appBridge?.browser;
+    if (!bridge) return;
+    void bridge
+      .openPanel()
+      .then(() => {
+        browserOpenRef.current = true;
+        setBrowserWidth((width) => clampBrowserWidth(width, window.innerWidth));
+        setBrowserOpen(true);
+      })
+      .catch(() => message.error('打开浏览器失败'));
+  };
+
+  const startBrowserResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const bridge = appBridge?.browser;
+    if (!bridge) return;
+    const width = browserRef.current?.getBoundingClientRect().width ?? browserWidth;
+    browserDrag.current = { startX: event.clientX, startWidth: width };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setBrowserResizing(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    // 原生视图会抢走拖拽经过它的指针事件，调整期间先隐藏，松手后再显示。
+    void bridge.setVisible(false);
+  };
+
+  const moveBrowserResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = browserDrag.current;
+    if (!drag) return;
+    setBrowserWidth(
+      clampBrowserWidth(drag.startWidth - (event.clientX - drag.startX), window.innerWidth)
+    );
+  };
+
+  const finishBrowserResize = () => {
+    if (!browserDrag.current) return;
+    browserDrag.current = null;
+    setBrowserResizing(false);
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    void appBridge?.browser.setVisible(true);
+  };
+
+  const endBrowserResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!browserDrag.current) return;
+    finishBrowserResize();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const nudgeBrowserWidth = (delta: number) => {
+    setBrowserWidth((width) => clampBrowserWidth(width + delta, window.innerWidth));
+  };
   const attachments = useAttachments({
     client,
     location: conn.directory,
@@ -402,10 +511,10 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
 
       <div
         id={CHAT_SCOPE_ID}
-        className="grid min-w-0 flex-1 grid-rows-[auto_1fr_auto] bg-(--bg) [contain:layout]"
+        className="@container grid min-w-0 flex-1 grid-rows-[auto_1fr_auto] bg-(--bg) [contain:layout]"
       >
         <header className="flex items-center justify-between gap-4 overflow-hidden border-b border-(--line) bg-(--bar) px-5 py-2.5 text-[13px] backdrop-blur-[10px] max-sm:px-3 max-sm:py-2">
-          <Flex align="center" gap={10} className="min-w-0 flex-1 overflow-hidden">
+          <Flex align="center" gap={10} className="shrink-0">
             <Button
               type="text"
               className="sm:hidden!"
@@ -424,7 +533,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
               Lane
             </Typography.Text>
           </Flex>
-          <Flex align="center" gap={8} className="shrink-0">
+          <Flex align="center" justify="flex-end" wrap gap={8} className="min-w-0 flex-1">
             <AgentPicker
               client={client}
               location={conn.directory}
@@ -432,12 +541,12 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
               modelOptions={agentModelOptions}
               onSwitch={setAgent}
             />
-            <Typography.Text type="secondary" className="text-xs!">
+            <Typography.Text type="secondary" className="text-xs! @max-3xl:hidden">
               {meta.label}
             </Typography.Text>
             {sessionID && (
               <Tooltip title="当前会话 ID">
-                <Tag variant="filled" color="blue" className="font-mono">
+                <Tag variant="filled" color="blue" className="font-mono @max-3xl:hidden">
                   {sessionID.slice(-8)}
                 </Tag>
               </Tooltip>
@@ -461,6 +570,7 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
                 />
               </span>
             </Tooltip>
+
             <PhoneConnect
               onMessage={(message) => {
                 setDraft(message);
@@ -505,6 +615,11 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
               <Button type="text" icon={<LogoutOutlined />} onClick={onDisconnect}>
                 断开
               </Button>
+            )}
+            {appBridge && (
+              <Tooltip title={browserOpen ? '关闭浏览器' : '打开浏览器'}>
+                <Button type="text" icon={<GlobalOutlined />} onClick={toggleBrowser} />
+              </Tooltip>
             )}
           </Flex>
         </header>
@@ -718,6 +833,40 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
           onSaved={(saved) => void handleSkillSaved(saved)}
         />
       </div>
+
+      {appBridge && browserOpen && (
+        <>
+          {/* 负 margin 让分隔条压在聊天列右缘，不额外占宽度，面板开关时聊天宽度不变。 */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整浏览器面板宽度"
+            aria-valuemin={MIN_BROWSER_WIDTH}
+            aria-valuemax={browserWidthMax(window.innerWidth)}
+            aria-valuenow={browserWidth}
+            tabIndex={0}
+            title="拖动调整浏览器面板宽度"
+            className="relative z-10 -ml-1.5 hidden w-1.5 shrink-0 touch-none cursor-col-resize bg-(--line) hover:bg-(--accent) focus-visible:bg-(--accent) md:block"
+            onPointerDown={startBrowserResize}
+            onPointerMove={moveBrowserResize}
+            onPointerUp={endBrowserResize}
+            onPointerCancel={endBrowserResize}
+            onLostPointerCapture={finishBrowserResize}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+              event.preventDefault();
+              nudgeBrowserWidth(event.key === 'ArrowLeft' ? 20 : -20);
+            }}
+          />
+          <aside
+            ref={browserRef}
+            style={{ width: browserWidth }}
+            className="hidden shrink-0 bg-(--bg) md:flex md:flex-col"
+          >
+            <BrowserPanel resizing={browserResizing} onClose={closeBrowser} />
+          </aside>
+        </>
+      )}
     </div>
   );
 }

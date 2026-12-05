@@ -1,10 +1,11 @@
-import { app, BrowserWindow, dialog, shell } from 'electron';
+import { app, BrowserWindow, dialog, screen, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { closeBrowserView, MIN_WINDOW_WIDTH, setBrowserWindow } from './browserView.js';
 import { registerIpc } from './ipc/index.js';
 import { ensureLocalService } from './service.js';
 import { stopEmbeddedService } from './embedded.js';
@@ -94,13 +95,18 @@ function fail(error: unknown) {
 }
 
 async function createWindow() {
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    // 初始对话面板更宽，但不超出当前屏幕工作区。
+    width: Math.min(1440, workArea.width),
+    height: Math.min(800, workArea.height),
+    // 右侧浏览器面板固定 480px，窗口再窄聊天区就没法用了。
+    minWidth: MIN_WINDOW_WIDTH,
     webPreferences: {
       preload: PRELOAD,
     },
   });
+  setBrowserWindow(win);
   // 外部链接交给系统浏览器，不在 Electron 里新开窗口。
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
@@ -132,6 +138,7 @@ app.on('before-quit', (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;
+  closeBrowserView();
   stopEmbeddedService()
     .catch((error) => console.error('停止内嵌服务失败：', error))
     .finally(() => app.quit());

@@ -1,3 +1,4 @@
+import { registerBrowserIpc } from './browser.js';
 import { registerDialogIpc } from './dialog.js';
 import { registerLanIpc } from './lan.js';
 import { registerLocalServiceIpc } from './local.js';
@@ -12,4 +13,5 @@ export function registerIpc() {
   registerDialogIpc();
   registerShellIpc();
   registerLanIpc();
+  registerBrowserIpc();
 }

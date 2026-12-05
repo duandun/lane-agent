@@ -11,7 +11,7 @@ Lane 的桌面端目前只能把网页交给系统浏览器打开。用户和 ag
 
 ## Solution
 
-桌面端聊天头部右上角增加一个浏览器按钮；点击后在右侧打开固定宽度的原生浏览器视图（WebContentsView）。面板顶部有地址栏、后退/前进、刷新、在系统浏览器打开和关闭。用户可以在面板里登录带登录态的站点，cookie 跨重启保留。
+桌面端聊天头部右上角增加一个浏览器按钮；点击后在右侧打开可调宽度的原生浏览器视图（WebContentsView）。面板顶部有地址栏、后退/前进、刷新、在系统浏览器打开和关闭。用户可以在面板里登录带登录态的站点，cookie 跨重启保留。
 
 agent 通过 5 个工具与页面交互：打开、快照、读取正文、点击、输入。快照只暴露可交互元素和稳定 ref；点击/输入使用 CDP 真实事件；每次动作后自动返回新快照。读和打开自动放行，点击/输入走现有审批。agent 也可以主动打开面板。网页内容被明确标记为不可信数据，密码框和文件上传不允许 agent 操作。
 
@@ -58,6 +58,10 @@ agent 通过 5 个工具与页面交互：打开、快照、读取正文、点�
 39. As a desktop user, I want quitting Lane to close the panel and the bridge, so that no background listener is left behind.
 40. As a desktop user, I want navigation timeouts to leave the panel usable, so that one bad page doesn't wedge the feature.
 41. As a desktop user, I want dialogs and toasts to stay inside the chat column, so that the native browser panel never covers them.
+42. As a desktop user, I want the browser panel to take its space from the chat column, so that the app window itself doesn't change size.
+43. As a desktop user, I want to drag the divider between the chat and the browser panel, so that I can rebalance their widths.
+44. As a desktop user, I want the browser width I chose to persist while the app is open, so that reopening the panel doesn't reset it.
+45. As a desktop user, I want the chat header and message content to adapt when the browser panel squeezes the chat, so that controls and content don't get clipped.
 
 ## Implementation Decisions
 
@@ -72,7 +76,10 @@ agent 通过 5 个工具与页面交互：打开、快照、读取正文、点�
 ### 面板
 
 - 聊天头部右上角新增浏览器按钮，仅在桌面端（存在 `appBridge`）显示；点击切换右侧面板开合。
-- 面板固定在右侧，单页面、无多标签；宽度约 480px。桌面窗口设置最小宽度，保证面板和聊天区同时可用。
+- 桌面窗口默认宽度约 1440px（不超过屏幕工作区），窗口最小宽度 960px。
+- 面板固定在右侧，单页面、无多标签；默认宽度约 480px，可在 280–900px 之间拖动调整，并给左侧会话栏 + 聊天区保留约 680px。拖动分隔条时临时隐藏原生视图，避免它抢走经过面板区域的指针事件；释放后恢复并按新尺寸显示。面板宽度在当前会话内保留。
+- 打开面板时浏览器直接占用聊天区右侧的宽度，窗口大小不变，聊天区随之变窄；关闭面板后聊天区恢复原宽度。
+- 聊天列是容器查询上下文：窗口被挤压后，头部次要信息（运行状态、会话 ID、手机连接文字）自动隐藏，其余控件换行；消息、代码块、表格和输入区跟随聊天列宽度收缩，不出现横向溢出。
 - 工具栏仍是 React 组件，包含地址栏、后退、前进、刷新、在系统浏览器打开、关闭；每个动作通过 IPC 交给主进程。主进程监听 `did-navigate` 和 `page-title-updated`，把 URL 和标题回推给渲染端。
 - 面板占位块用 `ResizeObserver` 把矩形通过 IPC 报给主进程；主进程调用 `setBounds` 保持原生视图与占位块一致，窗口缩放或工具栏变化时自动重算。面板关闭时渲染端发送 close，主进程移除并销毁视图；cookie 由持久 partition 保留。
 - 原生视图永远盖在 HTML 之上。聊天列内的 Modal 和 message 统一用 `getContainer` 挂到聊天列，并给聊天列加布局包含（`contain: layout`），使 fixed 定位相对聊天列而不是整个窗口；这是本期面板的前置调整，已在本分支完成。
@@ -121,7 +128,7 @@ agent 通过 5 个工具与页面交互：打开、快照、读取正文、点�
   - 错误码透传（no-panel、stale-ref 等）；
   - token 缺失/错误、命令白名单、请求体上限；
   - 命令串行化和超时。
-- 纯函数单测：URL 归一化/协议校验、快照文本格式化、正文截断。
+- 纯函数单测：URL 归一化/协议校验、面板宽度 clamp、快照文本格式化、正文截断。
 - prior art：内核的 `domain-plugin.test.ts`、`e2e.test.ts` 已经用真实 HTTP server + 假模型/假插件跑端到端；浏览器桥测试沿用这个形状。
 - 真实 CDP 和 `WebContentsView` 只能手动验证。验收步骤：`electron:dev` 启动，用本地带登录表单的测试页验证读取、点击、输入、提交、地址栏同步、窗口缩放时视图 bounds 跟随；确认 Modal 和 message 不会被原生视图盖住；再用一个 OAuth 弹窗页面验证登录态不丢。自动化测试不启动 Electron。
 
