@@ -1,12 +1,5 @@
 import type { LanePlugin } from '@lane/lane-plugin';
-import {
-  ApprovalViewPropsSchema,
-  FileDiffViewPropsSchema,
-  QuestionViewPropsSchema,
-  SearchViewPropsSchema,
-  TerminalViewPropsSchema,
-  WebViewPropsSchema,
-} from '@lane/lane-protocol';
+import { viewDefinition } from '@lane/lane-protocol';
 import { makeQuestionTool, type AskForm } from '../tools/forms';
 import { openAICompatibleModelAdapter } from '../agent/models';
 import { permissionModePolicy } from '../agent/policy';
@@ -48,12 +41,7 @@ export function createFileToolsPlugin(): LanePlugin {
           create: ({ root }) => makeFileTools(root)[name],
         });
       }
-      ctx.views.register({
-        kind: 'file-diff',
-        version: 1,
-        surface: 'card',
-        propsSchema: FileDiffViewPropsSchema,
-      });
+      ctx.views.register(viewDefinition('file-diff'));
     },
   };
 }
@@ -73,12 +61,7 @@ export function createShellToolsPlugin(): LanePlugin {
         name: 'bash',
         create: ({ root }) => makeFileTools(root).bash,
       });
-      ctx.views.register({
-        kind: 'terminal',
-        version: 1,
-        surface: 'activity',
-        propsSchema: TerminalViewPropsSchema,
-      });
+      ctx.views.register(viewDefinition('terminal'));
     },
   };
 }
@@ -96,12 +79,7 @@ export function createPermissionPolicyPlugin(): LanePlugin {
     setup(ctx) {
       ctx.policy.register(permissionModePolicy);
       // 审批描述符由渲染端生成；这里注册元数据供诊断和版本对齐。
-      ctx.views.register({
-        kind: 'approval',
-        version: 1,
-        surface: 'card',
-        propsSchema: ApprovalViewPropsSchema,
-      });
+      ctx.views.register(viewDefinition('approval'));
     },
   };
 }
@@ -154,12 +132,7 @@ export function createQuestionToolPlugin(): LanePlugin {
         create: ({ sessionID, askForm }) =>
           sessionID && askForm ? makeQuestionTool(sessionID, askForm as AskForm) : undefined,
       });
-      ctx.views.register({
-        kind: 'question',
-        version: 1,
-        surface: 'card',
-        propsSchema: QuestionViewPropsSchema,
-      });
+      ctx.views.register(viewDefinition('question'));
     },
   };
 }
@@ -180,12 +153,7 @@ export function createWebSearchToolsPlugin(): LanePlugin {
         create: ({ webSearchKey, deepseekSearchKey }) =>
           makeWebSearchTool({ apiKey: webSearchKey, deepseekApiKey: deepseekSearchKey }),
       });
-      ctx.views.register({
-        kind: 'web',
-        version: 1,
-        surface: 'activity',
-        propsSchema: WebViewPropsSchema,
-      });
+      ctx.views.register(viewDefinition('web'));
     },
   };
 }
@@ -207,12 +175,7 @@ export function createSearchToolsPlugin(): LanePlugin {
           create: ({ root }) => makeFileTools(root)[name],
         });
       }
-      ctx.views.register({
-        kind: 'search',
-        version: 1,
-        surface: 'activity',
-        propsSchema: SearchViewPropsSchema,
-      });
+      ctx.views.register(viewDefinition('search'));
     },
   };
 }

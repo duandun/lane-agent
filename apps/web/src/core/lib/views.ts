@@ -1,11 +1,8 @@
 import type { ComponentType } from 'react';
 import {
-  fileDiffView,
-  searchView,
-  terminalView,
   ViewDescriptorSchema,
   viewKey,
-  webSearchView,
+  viewsOfTool,
   type LaneForm,
   type ViewDescriptor,
 } from '@lane/lane-protocol';
@@ -93,12 +90,7 @@ export function readPersistedViews(toolMetadata: unknown): ViewDescriptor[] | un
 
 /** 实时流里还没有持久化描述符时，用同一套纯 presenter 现场生成。 */
 export function liveViews(name: string, input: unknown, output?: unknown): ViewDescriptor[] {
-  const view =
-    fileDiffView(name, input) ??
-    terminalView(name, input, output) ??
-    searchView(name, input, output) ??
-    webSearchView(name, input, output);
-  return view ? [view] : [];
+  return viewsOfTool(name, input, output, { liveOnly: true });
 }
 
 /**

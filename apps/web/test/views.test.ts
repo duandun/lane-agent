@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ViewDescriptor } from '@lane/lane-protocol';
+import { VIEW_KINDS, type ViewDescriptor } from '@lane/lane-protocol';
+import { viewRegistry } from '@core/components/ViewRenderer';
 import {
   activityViewsOf,
   cardViewsOf,
@@ -27,6 +28,18 @@ const classificationRegistry = createViewRegistry([
 ]);
 
 describe('view registry', () => {
+  it('内置注册表与 VIEW_KINDS 的元数据一致', () => {
+    for (const [kind, definition] of Object.entries(VIEW_KINDS)) {
+      const registered = viewRegistry.get(kind, definition.version);
+      expect(registered).toMatchObject({
+        kind,
+        version: definition.version,
+        surface: definition.surface,
+      });
+      expect(registered?.propsSchema).toBe(definition.propsSchema);
+    }
+  });
+
   it('按 kind 和 version 解析组件，未知 kind / 版本不兼容返回 undefined', () => {
     const registry = createViewRegistry([
       { kind: 'file-diff', version: 1, surface: 'card', component },
