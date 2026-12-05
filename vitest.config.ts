@@ -5,7 +5,9 @@ import { defineConfig } from 'vitest/config';
 const alias = (dir: string) => resolve(import.meta.dirname, dir);
 
 export default defineConfig({
-  globalSetup: ['./vitest.globalSetup.ts'],
+  test: {
+    globalSetup: ['./vitest.globalSetup.ts'],
+  },
   resolve: {
     alias: {
       '@core': alias('apps/web/src/core'),
