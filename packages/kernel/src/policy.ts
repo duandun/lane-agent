@@ -1,14 +1,4 @@
-import type { KernelTool } from './tools';
-
-/** 权限模式：只读 / 工作区内修改 / 完全权限。 */
-export type PermissionMode = 'read-only' | 'workspace' | 'full';
-
-/** 工具审批策略；返回 true 表示该工具本次需要用户审批。 */
-export type ApprovalPolicy = {
-  /** 策略 id，例如 permission-mode。 */
-  id: string;
-  requiresApproval(tool: KernelTool, context: { permissionMode: PermissionMode }): boolean;
-};
+import type { ApprovalPolicy } from '@lane/lane-plugin';
 
 /**
  * 默认策略：

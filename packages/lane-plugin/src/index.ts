@@ -5,6 +5,10 @@ import type { ViewDescriptor } from '@lane/lane-protocol';
 import type { StorageProvider } from './storage';
 
 export * from './storage';
+export * from './contracts';
+
+import type { ApprovalPolicy, SkillSource } from './contracts';
+import { ApprovalPolicySchema, SkillSourceSchema } from './contracts';
 
 /** 宿主支持的插件 API 主版本；manifest 必须与它一致。 */
 export const PLUGIN_API_VERSION = '1';
@@ -176,10 +180,10 @@ export type PluginContext = {
   models: Registry<ModelAdapter>;
   /** 视图定义注册表；只有声明 view 能力的插件可用。 */
   views: Registry<KernelViewDefinition>;
-  /** 权限策略注册表；后续 ticket 使用。 */
-  policy: Registry<unknown>;
-  /** 技能来源注册表；后续 ticket 使用。 */
-  skills: Registry<unknown>;
+  /** 权限策略注册表；注册时校验形状。 */
+  policy: Registry<ApprovalPolicy>;
+  /** 技能来源注册表；注册时校验形状。 */
+  skills: Registry<SkillSource>;
   /** 存储提供者注册表；同一宿主可注册多个，启动时选择一个。 */
   storage: Registry<StorageProvider>;
   /** 宿主事件总线；监听会随插件卸载撤销。 */
@@ -293,11 +297,11 @@ export type PluginHost = {
   /** 已加载插件注册的模型适配器，按加载顺序返回。 */
   models(): ModelAdapter[];
   /** 已加载插件注册的权限策略，按加载顺序返回。 */
-  policies(): unknown[];
+  policies(): ApprovalPolicy[];
   /** 已加载插件注册的视图定义，按加载顺序返回。 */
   views(): KernelViewDefinition[];
   /** 已加载插件注册的技能来源，按加载顺序返回。 */
-  skills(): unknown[];
+  skills(): SkillSource[];
   /** 已加载插件注册的存储提供者，按加载顺序返回。 */
   storageProviders(): StorageProvider[];
   /** 触发宿主事件；监听异常会被隔离。 */
@@ -340,8 +344,8 @@ type Entry = {
   tools: ToolRegistration[];
   models: ModelAdapter[];
   views: KernelViewDefinition[];
-  policies: unknown[];
-  skills: unknown[];
+  policies: ApprovalPolicy[];
+  skills: SkillSource[];
   storages: StorageProvider[];
   disposers: Disposer[];
   /** setup 是否真正执行过；校验失败的条目不应调用 dispose。 */
@@ -516,6 +520,30 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     };
   }
 
+  /** 注册前跑 schema 的注册表；形状错误在插件加载阶段直接失败。 */
+  function validatedRegistry<T>(
+    entry: Entry,
+    items: T[],
+    schema: z.ZodType<T>,
+    label: string
+  ): Registry<T> {
+    const base = registry(entry, items);
+    return {
+      register: (item) => {
+        const parsed = schema.safeParse(item);
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0];
+          const path = issue?.path.join('.');
+          throw new Error(
+            `${label}不合法：${path ? `${path} ` : ''}${issue?.message ?? '形状错误'}`
+          );
+        }
+        return base.register(parsed.data);
+      },
+      list: () => base.list(),
+    };
+  }
+
   function load(plugin: LanePlugin, config?: unknown): PluginLoadResult {
     const manifest = plugin.manifest;
     const existing = entries.get(manifest.id);
@@ -599,9 +627,11 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
             list: () => viewsRegistry.list(),
           }
         : denied(manifest.id, 'view'),
-      policy: allow('policy') ? registry(entry, entry.policies) : denied(manifest.id, 'policy'),
+      policy: allow('policy')
+        ? validatedRegistry(entry, entry.policies, ApprovalPolicySchema, '策略')
+        : denied(manifest.id, 'policy'),
       skills: allow('skill-source')
-        ? registry(entry, entry.skills)
+        ? validatedRegistry(entry, entry.skills, SkillSourceSchema, '技能来源')
         : denied(manifest.id, 'skill-source'),
       storage: allow('storage') ? registry(entry, entry.storages) : denied(manifest.id, 'storage'),
       events: {
@@ -739,7 +769,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       .flatMap((entry) => entry.models);
   }
 
-  function policies(): unknown[] {
+  function policies(): ApprovalPolicy[] {
     return [...entries.values()]
       .filter((entry) => entry.status === 'loaded')
       .flatMap((entry) => entry.policies);
@@ -751,7 +781,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       .flatMap((entry) => entry.views);
   }
 
-  function skills(): unknown[] {
+  function skills(): SkillSource[] {
     return [...entries.values()]
       .filter((entry) => entry.status === 'loaded')
       .flatMap((entry) => entry.skills);

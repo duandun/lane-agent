@@ -376,8 +376,13 @@ describe('manifest kinds 与能力隔离', () => {
             surface: 'card',
             propsSchema: z.any(),
           });
-          ctx.policy.register({ id: 'demo-policy' });
-          ctx.skills.register({ id: 'demo-skill' });
+          ctx.policy.register({ id: 'demo-policy', requiresApproval: () => false });
+          ctx.skills.register({
+            id: 'demo-skill',
+            list: () => [],
+            save: async () => ({ ok: true, path: 'x' }),
+            resolve: async () => [],
+          });
         },
         { kinds: ['tool', 'view', 'domain'] }
       )
@@ -459,6 +464,25 @@ describe('manifest kinds 与能力隔离', () => {
     expect(result.ok ? '' : result.error.message).toContain('未声明 model 能力');
     expect(host.snapshot().plugins.find((item) => item.id === 'tool.only')?.status).toBe('failed');
     expect(host.load(plugin('healthy', () => {})).ok).toBe(true);
+  });
+
+  it('policy / skill-source 形状错误在加载阶段暴露', () => {
+    const host = createPluginHost({ logger: silent });
+    const badPolicy = host.load(
+      plugin('bad.policy', (ctx) => ctx.policy.register({ id: 'broken' } as never), {
+        kinds: ['policy'],
+      })
+    );
+    expect(badPolicy.ok).toBe(false);
+    expect(badPolicy.ok ? '' : badPolicy.error.message).toContain('requiresApproval');
+
+    const badSkill = host.load(
+      plugin('bad.skill', (ctx) => ctx.skills.register({ id: 'broken', list: () => [] } as never), {
+        kinds: ['skill-source'],
+      })
+    );
+    expect(badSkill.ok).toBe(false);
+    expect(badSkill.ok ? '' : badSkill.error.message).toContain('save');
   });
 
   it('storage 能力可以注册 provider 并随卸载撤销', () => {

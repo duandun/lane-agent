@@ -1,0 +1,10 @@
+{
+  "plugins": {
+    "entries": [
+      {
+        "module": "/absolute/path/to/examples/domain-plugin/dist/plugin.js",
+        "renderer": "/absolute/path/to/examples/domain-plugin/dist/renderer.js"
+      }
+    ]
+  }
+}

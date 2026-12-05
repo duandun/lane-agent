@@ -32,4 +32,3 @@ export {
   resolveSkills,
   SkillNotFoundError,
 } from './skills';
-export type { SkillEntry } from './skills';
