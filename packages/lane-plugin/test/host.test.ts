@@ -649,6 +649,7 @@ describe('跨插件选择规则', () => {
       )
     );
     expect(host.resolveModel({ package: 'anthropic' }, {})).toBeUndefined();
+    expect(host.supportsModel({ package: 'anthropic' })).toBe(false);
     expect(blocked).not.toHaveBeenCalled();
 
     const create = vi.fn(() => ({ from: 'plugin' }));
@@ -666,6 +667,8 @@ describe('跨插件选择规则', () => {
     );
     expect(host.resolveModel({ package: 'anthropic' }, {})).toEqual({ from: 'plugin' });
     expect(host.resolveModel({ package: 'openai-compatible' }, {})).toBeUndefined();
+    expect(host.supportsModel({ package: 'anthropic' })).toBe(true);
+    expect(host.supportsModel({ package: 'openai-compatible' })).toBe(false);
     expect(create).toHaveBeenCalledTimes(1);
   });
 

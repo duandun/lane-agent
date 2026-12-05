@@ -36,6 +36,7 @@ export function generate(ctx: ServerContext): RequestHandler {
         system: req.body?.system,
         skill,
         resolveModel: ctx.resolveModel,
+        supportsModel: ctx.plugins.supportsModel,
         abortSignal: abort.signal,
       });
       if (!streamed.ok) {
@@ -58,6 +59,7 @@ export function generate(ctx: ServerContext): RequestHandler {
       system: req.body?.system,
       skill,
       resolveModel: ctx.resolveModel,
+      supportsModel: ctx.plugins.supportsModel,
     });
     if (!result.ok) {
       const { status, code, message, retryable } = result.failure;

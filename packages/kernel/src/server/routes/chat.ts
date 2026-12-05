@@ -130,6 +130,7 @@ export function chat(ctx: ServerContext): RequestHandler {
           skillIDs,
           instructionPaths: loaded.instructionPaths,
           resolveModel: ctx.resolveModel,
+          supportsModel: ctx.plugins.supportsModel,
           summarize: ctx.opts.summarize,
           resolveSkills: ctx.skillSourceOf()
             ? (ids, root) => ctx.skillSourceOf()!.resolve(ids, root)
