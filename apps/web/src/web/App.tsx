@@ -69,10 +69,20 @@ export default function App() {
       return;
     }
     let alive = true;
+    let dispose: (() => void) | undefined;
+    const controller = new AbortController();
     setPluginsReady(false);
-    void loadHostViewPlugins(conn, { registry: viewRegistry })
-      .then((results) => {
-        for (const result of results) {
+    void loadHostViewPlugins(conn, {
+      registry: viewRegistry,
+      signal: controller.signal,
+    })
+      .then((loaded) => {
+        if (!alive) {
+          loaded.dispose();
+          return;
+        }
+        dispose = loaded.dispose;
+        for (const result of loaded.results) {
           if (result.status === 'failed') {
             console.warn(`[view-plugin] ${result.module} 加载失败：${result.error}`);
           }
@@ -84,6 +94,8 @@ export default function App() {
       });
     return () => {
       alive = false;
+      controller.abort();
+      dispose?.();
     };
   }, [conn]);
 
