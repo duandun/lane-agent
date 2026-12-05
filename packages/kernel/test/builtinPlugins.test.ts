@@ -3,7 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPluginHost } from '@lane/lane-plugin';
-import { VIEW_KINDS } from '@lane/lane-protocol';
+import { VIEW_KINDS } from '@lane/lane-views';
 import {
   createFileToolsPlugin,
   createLocalSkillPlugin,

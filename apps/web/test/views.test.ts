@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { VIEW_KINDS, type ViewDescriptor } from '@lane/lane-protocol';
+import { VIEW_KINDS } from '@lane/lane-views';
+import type { ViewDescriptor } from '@lane/lane-protocol';
 import { viewRegistry } from '@core/components/ViewRenderer';
 import {
   activityViewsOf,

@@ -15,6 +15,7 @@ export default defineConfig({
       '@lane/kernel': alias('packages/kernel/src/index.ts'),
       '@lane/lane-client': alias('packages/lane-client/src/index.ts'),
       '@lane/lane-view-api': alias('packages/lane-view-api/src/index.ts'),
+      '@lane/lane-views': alias('packages/lane-views/src/index.ts'),
       '@lane/lane-plugin/lifecycle': alias('packages/lane-plugin/src/lifecycle.ts'),
       '@lane/lane-plugin': alias('packages/lane-plugin/src/index.ts'),
     },

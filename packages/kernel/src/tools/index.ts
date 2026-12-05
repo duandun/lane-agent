@@ -3,7 +3,7 @@ import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
-import { viewsOfTool } from '@lane/lane-protocol';
+import { viewsOfTool } from '@lane/lane-views';
 import { extractDocumentText } from './documents';
 
 import type { PluginTool, ToolContext } from '@lane/lane-plugin';

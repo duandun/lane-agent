@@ -75,6 +75,7 @@
         "@lane/lane-client": "workspace:*",
         "@lane/lane-plugin": "workspace:*",
         "@lane/lane-view-api": "workspace:*",
+        "@lane/lane-views": "workspace:*",
         "@lane/protocol": "workspace:*",
         "@tanstack/react-virtual": "^3.14.28",
         "ai": "^7.0.0",
@@ -180,6 +181,7 @@
         "@ai-sdk/openai-compatible": "^2.0.0",
         "@lane/lane-plugin": "workspace:*",
         "@lane/lane-protocol": "workspace:*",
+        "@lane/lane-views": "workspace:*",
         "ai": "^7.0.0",
         "express": "^5.3.0",
         "fast-glob": "^3.3.3",
@@ -235,6 +237,14 @@
         "antd": "^6.7.0",
         "react": "^19.0.0",
         "typescript": "^5.6.0",
+      },
+    },
+    "packages/lane-views": {
+      "name": "@lane/lane-views",
+      "version": "0.0.0",
+      "dependencies": {
+        "@lane/lane-protocol": "workspace:*",
+        "zod": "^4.1.0",
       },
     },
     "packages/protocol": {
@@ -448,6 +458,8 @@
     "@lane/lane-protocol": ["@lane/lane-protocol@workspace:packages/lane-protocol"],
 
     "@lane/lane-view-api": ["@lane/lane-view-api@workspace:packages/lane-view-api"],
+
+    "@lane/lane-views": ["@lane/lane-views@workspace:packages/lane-views"],
 
     "@lane/protocol": ["@lane/protocol@workspace:packages/protocol"],
 
