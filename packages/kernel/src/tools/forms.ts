@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { questionView, type QuestionViewProps } from '@lane/lane-protocol';
+import { viewsOfTool, type QuestionViewProps } from '@lane/lane-protocol';
 import type { LaneForm, LaneFormAnswer } from '@lane/lane-protocol';
 import type { KernelTool } from './index';
 
@@ -30,7 +30,7 @@ export function toLaneForm(
   ids: { id: string; sessionID: string }
 ): LaneForm {
   // 字段映射与渲染端共用同一个 presenter，避免表单形状分叉。
-  const view = questionView('question', input);
+  const view = viewsOfTool('question', input)[0];
   const props = (view?.props ?? {}) as QuestionViewProps;
   return {
     id: ids.id,
@@ -57,8 +57,7 @@ export function makeQuestionTool(sessionID: string, ask: AskForm): KernelTool {
     schema: QuestionInput,
     requiresPermission: false,
     present(input) {
-      const view = questionView('question', input);
-      return view ? [view] : undefined;
+      return viewsOfTool('question', input);
     },
     async execute(raw, ctx) {
       const input = QuestionInput.parse(raw);

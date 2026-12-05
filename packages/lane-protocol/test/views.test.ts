@@ -5,7 +5,10 @@ import {
   questionView,
   searchView,
   terminalView,
+  VIEW_KINDS,
+  viewDefinition,
   ViewDescriptorSchema,
+  viewsOfTool,
   webSearchView,
 } from '@lane/lane-protocol';
 
@@ -233,5 +236,46 @@ describe('approvalView presenter', () => {
 
   it('没有工具名时返回 null', () => {
     expect(approvalView('', {})).toBeNull();
+  });
+});
+
+describe('VIEW_KINDS 单一表', () => {
+  it('六个内置 kind 的元数据唯一', () => {
+    expect(Object.keys(VIEW_KINDS).sort()).toEqual([
+      'approval',
+      'file-diff',
+      'question',
+      'search',
+      'terminal',
+      'web',
+    ]);
+    expect(viewDefinition('file-diff')).toMatchObject({
+      kind: 'file-diff',
+      version: 1,
+      surface: 'card',
+    });
+    expect(viewDefinition('terminal').surface).toBe('activity');
+    expect(viewDefinition('file-diff').propsSchema).toBe(VIEW_KINDS['file-diff'].propsSchema);
+  });
+
+  it('viewsOfTool 按表顺序产出一个描述符', () => {
+    expect(viewsOfTool('write', { path: 'a.txt', content: 'x' })[0]).toMatchObject({
+      kind: 'file-diff',
+      version: 1,
+    });
+    expect(viewsOfTool('bash', { command: 'ls' }, { stdout: 'x' })[0].kind).toBe('terminal');
+    expect(viewsOfTool('grep', { pattern: 'x' }, { matches: [] })[0].kind).toBe('search');
+    expect(viewsOfTool('web_search', { query: 'x' }, { results: [] })[0].kind).toBe('web');
+    expect(viewsOfTool('question', { questions: [{ question: 'x' }] })[0].kind).toBe('question');
+    expect(viewsOfTool('read', { path: 'a.txt' })).toEqual([]);
+  });
+
+  it('liveOnly 跳过 question 和 approval', () => {
+    expect(
+      viewsOfTool('question', { questions: [{ question: 'x' }] }, undefined, { liveOnly: true })
+    ).toEqual([]);
+    expect(viewsOfTool('bash', { command: 'ls' }, undefined, { liveOnly: true })[0].kind).toBe(
+      'terminal'
+    );
   });
 });

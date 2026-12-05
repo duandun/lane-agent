@@ -277,3 +277,90 @@ export function approvalView(toolName: string, input: unknown): ViewDescriptor |
   if (!toolName) return null;
   return { kind: 'approval', version: 1, props: { toolName, input: input ?? {} } };
 }
+
+/** 内置视图 kind 的元数据、props schema 和 presenter；内核与渲染端共用。 */
+export type ViewKindDefinition = {
+  kind: string;
+  version: number;
+  surface: 'card' | 'activity';
+  propsSchema: z.ZodType;
+  /** 从工具名/输入/输出生成描述符；不匹配时返回 null。 */
+  presenter?: (name: string, input: unknown, output?: unknown) => ViewDescriptor | null;
+  /** 是否参与实时流；默认 true。question/approval 只在挂起或事件时生成。 */
+  live?: boolean;
+};
+
+export const VIEW_KINDS = {
+  'file-diff': {
+    kind: 'file-diff',
+    version: 1,
+    surface: 'card',
+    propsSchema: FileDiffViewPropsSchema,
+    presenter: fileDiffView,
+  },
+  terminal: {
+    kind: 'terminal',
+    version: 1,
+    surface: 'activity',
+    propsSchema: TerminalViewPropsSchema,
+    presenter: terminalView,
+  },
+  search: {
+    kind: 'search',
+    version: 1,
+    surface: 'activity',
+    propsSchema: SearchViewPropsSchema,
+    presenter: searchView,
+  },
+  web: {
+    kind: 'web',
+    version: 1,
+    surface: 'activity',
+    propsSchema: WebViewPropsSchema,
+    presenter: webSearchView,
+  },
+  question: {
+    kind: 'question',
+    version: 1,
+    surface: 'card',
+    propsSchema: QuestionViewPropsSchema,
+    presenter: questionView,
+    live: false,
+  },
+  approval: {
+    kind: 'approval',
+    version: 1,
+    surface: 'card',
+    propsSchema: ApprovalViewPropsSchema,
+    live: false,
+  },
+} as const satisfies Record<string, ViewKindDefinition>;
+
+export type BuiltinViewKind = keyof typeof VIEW_KINDS;
+
+/** 注册用的元数据；不带 presenter/live。 */
+export function viewDefinition(kind: BuiltinViewKind): {
+  kind: string;
+  version: number;
+  surface: 'card' | 'activity';
+  propsSchema: z.ZodType;
+} {
+  const { kind: id, version, surface, propsSchema } = VIEW_KINDS[kind];
+  return { kind: id, version, surface, propsSchema };
+}
+
+/** 跑内置 presenter；按表顺序返回第一个非空描述符。liveOnly 跳过 question/approval。 */
+export function viewsOfTool(
+  name: string,
+  input: unknown,
+  output?: unknown,
+  options: { liveOnly?: boolean } = {}
+): ViewDescriptor[] {
+  for (const definition of Object.values(VIEW_KINDS) as ViewKindDefinition[]) {
+    if (!definition.presenter) continue;
+    if (options.liveOnly && definition.live === false) continue;
+    const view = definition.presenter(name, input, output);
+    if (view) return [view];
+  }
+  return [];
+}

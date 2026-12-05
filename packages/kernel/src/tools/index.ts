@@ -3,7 +3,7 @@ import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
-import { fileDiffView, searchView, terminalView } from '@lane/lane-protocol';
+import { viewsOfTool } from '@lane/lane-protocol';
 import { extractDocumentText } from './documents';
 
 import type { PluginTool, ToolContext } from '@lane/lane-plugin';
@@ -192,9 +192,8 @@ export function makeFileTools(
       description: 'Write content to a file in the workspace (overwrites)',
       schema: writeSchema,
       requiresPermission: true,
-      present(input) {
-        const views = fileDiffView('write', input);
-        return views ? [views] : undefined;
+      present(input, output) {
+        return viewsOfTool('write', input, output);
       },
       async execute(input) {
         const { path: p, content } = writeSchema.parse(input);
@@ -208,9 +207,8 @@ export function makeFileTools(
         'Replace a unique, exact occurrence of oldString with newString in a workspace file',
       schema: editSchema,
       requiresPermission: true,
-      present(input) {
-        const views = fileDiffView('edit', input);
-        return views ? [views] : undefined;
+      present(input, output) {
+        return viewsOfTool('edit', input, output);
       },
       async execute(input) {
         const { path: p, oldString, newString } = editSchema.parse(input);
@@ -238,8 +236,7 @@ export function makeFileTools(
       schema: bashSchema,
       requiresPermission: true,
       present(input, output) {
-        const view = terminalView('bash', input, output);
-        return view ? [view] : undefined;
+        return viewsOfTool('bash', input, output);
       },
       async execute(input) {
         const { command } = bashSchema.parse(input);
@@ -253,8 +250,7 @@ export function makeFileTools(
       schema: grepSchema,
       requiresPermission: false,
       present(input, output) {
-        const view = searchView('grep', input, output);
-        return view ? [view] : undefined;
+        return viewsOfTool('grep', input, output);
       },
       async execute(input) {
         const { pattern, path: p } = grepSchema.parse(input);
@@ -290,8 +286,7 @@ export function makeFileTools(
       schema: globSchema,
       requiresPermission: false,
       present(input, output) {
-        const view = searchView('glob', input, output);
-        return view ? [view] : undefined;
+        return viewsOfTool('glob', input, output);
       },
       async execute(input) {
         const { pattern } = globSchema.parse(input);

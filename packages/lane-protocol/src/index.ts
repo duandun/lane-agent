@@ -3,6 +3,8 @@ export type { LaneMessage, LaneMessageMetadata } from './types';
 export type {
   ViewAction,
   ViewDescriptor,
+  ViewKindDefinition,
+  BuiltinViewKind,
   FileDiffViewProps,
   TerminalViewProps,
   SearchMatch,
@@ -15,7 +17,10 @@ export type {
 export {
   ViewActionSchema,
   ViewDescriptorSchema,
+  VIEW_KINDS,
+  viewDefinition,
   viewKey,
+  viewsOfTool,
   FileDiffViewPropsSchema,
   TerminalViewPropsSchema,
   SearchMatchSchema,

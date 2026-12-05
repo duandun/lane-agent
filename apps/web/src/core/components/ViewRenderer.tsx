@@ -1,13 +1,5 @@
-import { Component, type ReactNode } from 'react';
-import type { ViewDescriptor } from '@lane/lane-protocol';
-import {
-  ApprovalViewPropsSchema,
-  FileDiffViewPropsSchema,
-  QuestionViewPropsSchema,
-  SearchViewPropsSchema,
-  TerminalViewPropsSchema,
-  WebViewPropsSchema,
-} from '@lane/lane-protocol';
+import { Component, type ComponentType, type ReactNode } from 'react';
+import { viewDefinition, type BuiltinViewKind, type ViewDescriptor } from '@lane/lane-protocol';
 import ApprovalView from './ApprovalView';
 import FileChange from './FileChange';
 import QuestionView from './QuestionView';
@@ -22,6 +14,7 @@ import {
   viewPropsValid,
   type ApprovalViewContext,
   type QuestionViewContext,
+  type ViewComponentProps,
 } from '../lib/views';
 
 /** 文件 diff 视图：props 只有两段文本，行级差异在这里算，组件保持纯展示。 */
@@ -64,51 +57,22 @@ class ViewErrorBoundary extends Component<
   }
 }
 
-/** 渲染端内置视图；surface 和 props schema 与内核注册的定义保持一致。 */
-export const viewRegistry = createViewRegistry([
-  {
-    kind: 'file-diff',
-    version: 1,
-    surface: 'card',
-    propsSchema: FileDiffViewPropsSchema,
-    component: FileDiffView,
-  },
-  {
-    kind: 'terminal',
-    version: 1,
-    surface: 'activity',
-    propsSchema: TerminalViewPropsSchema,
-    component: TerminalView,
-  },
-  {
-    kind: 'search',
-    version: 1,
-    surface: 'activity',
-    propsSchema: SearchViewPropsSchema,
-    component: SearchView,
-  },
-  {
-    kind: 'web',
-    version: 1,
-    surface: 'activity',
-    propsSchema: WebViewPropsSchema,
-    component: WebView,
-  },
-  {
-    kind: 'question',
-    version: 1,
-    surface: 'card',
-    propsSchema: QuestionViewPropsSchema,
-    component: QuestionView,
-  },
-  {
-    kind: 'approval',
-    version: 1,
-    surface: 'card',
-    propsSchema: ApprovalViewPropsSchema,
-    component: ApprovalView,
-  },
-]);
+/** 渲染端内置视图；元数据来自 lane-protocol 的 VIEW_KINDS，组件只在渲染端注册。 */
+const builtinComponents: Record<BuiltinViewKind, ComponentType<ViewComponentProps>> = {
+  'file-diff': FileDiffView,
+  terminal: TerminalView,
+  search: SearchView,
+  web: WebView,
+  question: QuestionView,
+  approval: ApprovalView,
+};
+
+export const viewRegistry = createViewRegistry(
+  (Object.keys(builtinComponents) as BuiltinViewKind[]).map((kind) => ({
+    ...viewDefinition(kind),
+    component: builtinComponents[kind],
+  }))
+);
 
 export default function ViewRenderer({
   descriptor,

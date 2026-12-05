@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPluginHost } from '@lane/lane-plugin';
+import { VIEW_KINDS } from '@lane/lane-protocol';
 import {
   createFileToolsPlugin,
   createLocalSkillPlugin,
@@ -13,6 +14,7 @@ import {
   createShellToolsPlugin,
   createWebSearchToolsPlugin,
 } from '../src/plugins/builtinPlugins';
+import { builtinProfile } from '../src/plugins/profiles';
 
 describe('内置工具插件', () => {
   it('注册文件/搜索工具，卸载一个插件不影响另一个', async () => {
@@ -137,5 +139,24 @@ describe('内置策略与技能来源插件', () => {
 
     host.unload('lane.skill.local');
     expect(host.skills()).toEqual([]);
+  });
+});
+
+describe('内置 profile 的视图定义', () => {
+  it('与 lane-protocol 的 VIEW_KINDS 一致', () => {
+    const host = createPluginHost();
+    const result = host.loadProfile(builtinProfile('desktop-local'));
+    expect(result.failed).toEqual([]);
+
+    const views = new Map(host.views().map((view) => [view.kind, view]));
+    for (const [kind, definition] of Object.entries(VIEW_KINDS)) {
+      const registered = views.get(kind);
+      expect(registered).toMatchObject({
+        kind,
+        version: definition.version,
+        surface: definition.surface,
+      });
+      expect(registered?.propsSchema).toBe(definition.propsSchema);
+    }
   });
 });
