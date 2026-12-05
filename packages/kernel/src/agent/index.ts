@@ -33,7 +33,6 @@ import type {
   LaneMessage,
   LaneMessageMetadata,
   LaneModelInfo,
-  LaneStep,
   ModelRef,
 } from '@lane/lane-protocol';
 import { ViewDescriptorSchema, viewKey } from '@lane/lane-protocol';
@@ -50,6 +49,7 @@ import { readInstructions, type LaneConfig } from '../config';
 import { type ModelResolver } from './models';
 import { runWithOverflowRetry, type CompactionInfo } from './overflow';
 import { resolveRunTarget, type ChatSetupFailure } from './runTarget';
+import { createStepMeter } from './steps';
 import { viewsOfTool } from '@lane/lane-views';
 import { SkillNotFoundError } from './skills';
 import type { ResolvedSkill } from '@lane/lane-plugin';
@@ -223,15 +223,6 @@ export type RunChatInput = {
   onError?: (error: unknown) => void;
 };
 
-function finishText(reason: unknown): string | undefined {
-  if (typeof reason === 'string') return reason;
-  if (reason && typeof reason === 'object' && 'unified' in reason) {
-    const unified = (reason as { unified?: unknown }).unified;
-    return typeof unified === 'string' ? unified : undefined;
-  }
-  return undefined;
-}
-
 /**
  * 中断时可能留下没有结果的工具调用；这类 part 发给模型会让上游拒绝整段历史。
  * 保留有最终结果或审批响应的 part，过滤后没有内容的 assistant 消息直接丢掉。
@@ -340,15 +331,9 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
       });
     });
   }
-  const steps: LaneStep[] = [];
+  const meter = createStepMeter({ cost: input.modelInfo.cost });
   const context = input.context ?? ['system', ...(input.agentID ? [`agent:${input.agentID}`] : [])];
   const created = Date.now();
-
-  const markFirstToken = (streamStep: number) => {
-    const index = streamStep >= 0 ? streamStep : steps.length - 1;
-    const step = steps[index];
-    if (step && step.firstToken === undefined) step.firstToken = Date.now();
-  };
 
   const budget = contextBudget(input.modelInfo.limit);
 
@@ -405,31 +390,8 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
           },
         }
       : {}),
-    onStepStart: ({ stepNumber }) => {
-      steps[stepNumber] = {
-        index: stepNumber,
-        started: Date.now(),
-        tokens: { input: 0, output: 0, total: 0 },
-        cost: 0,
-      };
-    },
-    onStepFinish: (step) => {
-      const usage = step.usage;
-      const tokens = {
-        input: usage.inputTokens ?? 0,
-        output: usage.outputTokens ?? 0,
-        total: usage.totalTokens ?? 0,
-      };
-      steps[step.stepNumber] = {
-        ...(steps[step.stepNumber] ?? { index: step.stepNumber, started: Date.now() }),
-        ended: Date.now(),
-        finish: finishText(step.finishReason),
-        tokens,
-        cost:
-          (tokens.input / 1_000_000) * input.modelInfo.cost.input +
-          (tokens.output / 1_000_000) * input.modelInfo.cost.output,
-      };
-    },
+    onStepStart: ({ stepNumber }) => meter.onStepStart({ stepNumber }),
+    onStepFinish: (step) => meter.onStepFinish(step),
   });
 
   let resolveMessages!: (m: LaneMessage[] | undefined) => void;
@@ -438,10 +400,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   });
 
   const hitStepLimit = (): boolean =>
-    !endedByTurn &&
-    input.maxSteps !== undefined &&
-    steps.length >= input.maxSteps &&
-    steps[steps.length - 1]?.finish === 'tool-calls';
+    meter.hitLimit({ maxSteps: input.maxSteps, endedByTurn });
   const metadata = (): LaneMessageMetadata => ({
     created,
     model: modelRef,
@@ -449,11 +408,11 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     context,
     ...(input.compaction ? { compaction: input.compaction } : {}),
     ...(hitStepLimit() ? { stoppedByLimit: true } : {}),
-    steps: steps.filter(Boolean),
+    steps: meter.snapshot(),
   });
 
   const stream = toUIMessageStream({
-    stream: mergeTextStream(result, markFirstToken, (error) => input.onError?.(error)),
+    stream: mergeTextStream(result, meter.markFirstToken, (error) => input.onError?.(error)),
     // originalMessages 让补发审批的续轮把工具调用补到既有 assistant 上，避免 tool-result 找不到归属。
     originalMessages: input.messages,
     generateMessageId: () => randomUUID(),
