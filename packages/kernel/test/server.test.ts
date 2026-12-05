@@ -1685,6 +1685,12 @@ describe('插件宿主', () => {
     const { baseUrl, token } = await start(model, 60_000, { plugins: [plugin] });
 
     const list = await (await fetch(`${baseUrl}/v1/plugins`, { headers: auth(token) })).json();
+    expect(list.sources).toEqual(
+      expect.arrayContaining([
+        { id: 'test.model.adapter', module: '<instance>', status: 'loaded' },
+        { id: 'test.echo', module: '<instance>', status: 'loaded' },
+      ])
+    );
     expect(list.plugins.map((item: any) => item.id)).toEqual(
       expect.arrayContaining([
         'lane.tool.fs',

@@ -33,6 +33,21 @@ export type AgentConfig = {
   steps?: number;
 };
 
+/** 插件来源条目：声明本地模块，不承载配置。 */
+export type PluginEntryConfig = {
+  /** 可选诊断 id；插件 manifest 的 id 仍是权威。 */
+  id?: string;
+  /** 本地模块路径或包名；相对路径按声明它的 lane.json 目录解析。 */
+  module: string;
+  /** 渲染端 ESM 入口；后续视图插件使用。 */
+  renderer?: string;
+};
+
+export type PluginsConfig = {
+  entries?: PluginEntryConfig[];
+  config?: Record<string, unknown>;
+};
+
 export type LaneConfig = {
   providers?: Record<string, ProviderConfig>;
   agents?: Record<string, AgentConfig>;
@@ -41,8 +56,8 @@ export type LaneConfig = {
   default_agent?: string;
   /** Exa 搜索的 API key；不配时官方 DeepSeek 模型走 DeepSeek Search API，其余走 Exa 免注册层。 */
   exaApiKey?: string;
-  /** 按插件 id 的配置，加载插件时按 manifest schema 校验。 */
-  plugins?: Record<string, unknown>;
+  /** 插件来源与按插件 id 的配置，加载时按 manifest schema 校验。 */
+  plugins?: PluginsConfig;
 };
 
 export type LoadedConfig = { config: LaneConfig; instructionPaths: string[] };
@@ -100,6 +115,40 @@ export function mergeAgents(
   return out;
 }
 
+function isPathSpecifier(specifier: string): boolean {
+  return (
+    specifier.startsWith('.') || specifier.startsWith('/') || /^[A-Za-z]:[\\/]/.test(specifier)
+  );
+}
+
+/** 相对模块路径按声明它的配置文件目录解析；包名保持原样。 */
+function resolvePluginEntries(
+  entries: PluginEntryConfig[] | undefined,
+  dir: string
+): PluginEntryConfig[] | undefined {
+  if (!entries?.length) return undefined;
+  return entries.map((entry) =>
+    isPathSpecifier(entry.module) ? { ...entry, module: resolve(dir, entry.module) } : entry
+  );
+}
+
+/** 合并插件条目与配置；entries 按 module 去重（后者覆盖），config 按插件 id 浅合并。 */
+export function mergePluginsConfig(
+  base: PluginsConfig | undefined,
+  extra: PluginsConfig | undefined
+): PluginsConfig | undefined {
+  if (!base && !extra) return undefined;
+  const entries = new Map<string, PluginEntryConfig>();
+  for (const entry of [...(base?.entries ?? []), ...(extra?.entries ?? [])]) {
+    entries.set(entry.module, entry);
+  }
+  const config = mergePluginConfig(base?.config, extra?.config);
+  const out: PluginsConfig = {};
+  if (entries.size > 0) out.entries = [...entries.values()];
+  if (Object.keys(config).length > 0) out.config = config;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /**
  * 读取 global 与 project 两层 lane.json 并合并；project 覆盖标量与同名配置。
  * instructions 的相对路径按声明它的配置文件目录解析。
@@ -116,7 +165,14 @@ export function loadLaneConfig(input: { globalPath: string; location: string }):
     config.agents = mergeAgents(config.agents, layer.config.agents);
     if (layer.config.model !== undefined) config.model = layer.config.model;
     if (layer.config.exaApiKey !== undefined) config.exaApiKey = layer.config.exaApiKey;
-    config.plugins = mergePluginConfig(config.plugins, layer.config.plugins);
+    const layerPlugins = layer.config.plugins;
+    config.plugins = mergePluginsConfig(
+      config.plugins,
+      layerPlugins && {
+        ...layerPlugins,
+        entries: resolvePluginEntries(layerPlugins.entries, layer.dir),
+      }
+    );
     if (layer.config.default_agent !== undefined) {
       config.default_agent = layer.config.default_agent;
     }
