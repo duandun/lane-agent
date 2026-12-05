@@ -114,6 +114,11 @@ export type PluginTool = {
   /** 是否需要在执行前进入用户审批。 */
   requiresPermission: boolean;
   /**
+   * 调用后结束本轮：工具结果落库后不再让模型写收尾文本。
+   * 适合用卡片直接交付结果、不需要模型复述的工具。
+   */
+  endsTurn?: boolean;
+  /**
    * 纯 presenter：把一次调用的输入/输出转成视图描述符，随消息持久化供重放。
    * 不得做 I/O 或读取实时会话状态。
    */

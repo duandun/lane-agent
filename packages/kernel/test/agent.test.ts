@@ -3,6 +3,7 @@ import { cp, mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import { MockLanguageModelV4 } from 'ai/test';
 import { experimental_createSteering, type LanguageModel } from 'ai';
 import type { LaneMessage } from '@lane/lane-protocol';
@@ -678,5 +679,82 @@ describe('runChat 追问注入', () => {
         (part) => part.type === 'steering-message' && (part as { id?: string }).id === 's1'
       )
     ).toBe(true);
+  });
+});
+
+describe('runChat endsTurn 工具', () => {
+  it('调用后结束本轮，不再让模型生成收尾文本', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-ends-'));
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () => {
+        calls += 1;
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              if (calls === 1) {
+                c.enqueue({
+                  type: 'tool-call',
+                  toolCallId: 'c1',
+                  toolName: 'weather',
+                  input: JSON.stringify({ location: '北京' }),
+                });
+                c.enqueue({
+                  type: 'finish',
+                  finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+                  usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+                });
+              } else {
+                c.enqueue({ type: 'text-start', id: 't1' });
+                c.enqueue({ type: 'text-delta', id: 't1', delta: '北京晴' });
+                c.enqueue({ type: 'text-end', id: 't1' });
+                c.enqueue({
+                  type: 'finish',
+                  finishReason: { unified: 'stop', raw: 'stop' },
+                  usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+                });
+              }
+              c.close();
+            },
+          }),
+        } as never;
+      },
+    });
+    const weather: KernelTool = {
+      name: 'weather',
+      description: '天气',
+      schema: z.object({ location: z.string() }),
+      requiresPermission: false,
+      endsTurn: true,
+      execute: async () => ({ temperature: 1 }),
+    };
+    const run = await runChat({
+      sessionID: 's1',
+      model: model as unknown as LanguageModel,
+      modelRef: { providerID: 'p', id: 'm' },
+      modelInfo: {
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 0, output: 0 },
+      },
+      root,
+      tools: { ...makeFileTools(root), weather },
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '北京天气' }] }],
+      instructions: [],
+    });
+    for await (const _chunk of run.stream) {
+      // 排空流式输出
+    }
+
+    expect(calls).toBe(1);
+    const assistant = (await run.messages)!.find((message) => message.role === 'assistant')!;
+    expect(assistant.parts.some((part) => part.type === 'tool-weather')).toBe(true);
+    expect(assistant.parts.some((part) => part.type === 'text')).toBe(false);
+    expect(assistant.metadata?.steps).toHaveLength(1);
   });
 });

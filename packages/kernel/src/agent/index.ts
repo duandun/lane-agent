@@ -5,6 +5,7 @@ import {
   experimental_createSteering,
   generateText,
   getToolName,
+  hasToolCall,
   isDynamicToolUIPart,
   isToolUIPart,
   pruneMessages,
@@ -21,6 +22,7 @@ import type {
   LanguageModel,
   ModelMessage,
   Experimental_Steering,
+  StopCondition,
   TextStreamPart,
   ToolSet,
   UIMessage,
@@ -310,6 +312,27 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     if (requiresApproval(tool)) toolApproval[name] = 'user-approval';
   }
   const tools = buildAgentTools(kernelTools);
+  // 卡片类工具（endsTurn）调用后直接结束本轮，不再产生重复的收尾文本。
+  const endingTools = Object.values(kernelTools)
+    .filter((tool) => tool.endsTurn)
+    .map((tool) => tool.name);
+  const endsWithTool = endingTools.length > 0 ? hasToolCall(...endingTools) : undefined;
+  let endedByTurn = false;
+  const stopWhen: Array<StopCondition<ToolSet>> = [];
+  if (input.maxSteps) stopWhen.push(stepCountIs(input.maxSteps));
+  if (endsWithTool) {
+    stopWhen.push((args) => {
+      const stop = endsWithTool(args);
+      if (typeof stop === 'boolean') {
+        endedByTurn = stop;
+        return stop;
+      }
+      return stop.then((value) => {
+        endedByTurn = value;
+        return value;
+      });
+    });
+  }
   const steps: LaneStep[] = [];
   const context = input.context ?? ['system', ...(input.agentID ? [`agent:${input.agentID}`] : [])];
   const created = Date.now();
@@ -347,7 +370,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
       ...input.instructions,
     ].join('\n\n'),
     tools,
-    stopWhen: input.maxSteps ? stepCountIs(input.maxSteps) : () => false,
+    stopWhen: stopWhen.length > 0 ? stopWhen : () => false,
     maxRetries: 0,
     maxOutputTokens: outputBudget(input.modelInfo.limit),
     toolApproval,
@@ -412,6 +435,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   });
 
   const hitStepLimit = (): boolean =>
+    !endedByTurn &&
     input.maxSteps !== undefined &&
     steps.length >= input.maxSteps &&
     steps[steps.length - 1]?.finish === 'tool-calls';
