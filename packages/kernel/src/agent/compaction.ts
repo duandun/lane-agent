@@ -7,9 +7,13 @@ export function estimateTokens(messages: LaneMessage[], instructions: string[]):
   return Math.ceil((JSON.stringify(messages).length + instructions.join('').length) / 2);
 }
 
+/** 发送前压缩和 step 前裁剪共用的上下文预算。 */
+export function contextBudget(limit: LaneModelInfo['limit']): number {
+  return Math.max(0, limit.context - Math.max(16_000, Math.floor(limit.context * 0.15)));
+}
+
 export function shouldCompact(tokens: number, limit: LaneModelInfo['limit']): boolean {
-  const budget = limit.context - Math.max(16_000, Math.floor(limit.context * 0.15));
-  return tokens > budget;
+  return tokens > contextBudget(limit);
 }
 
 /** 去掉压缩 system 消息，返回剩余历史与最后一条摘要。 */

@@ -3,6 +3,7 @@ import { APICallError } from 'ai';
 import type { LaneMessage } from '@lane/lane-protocol';
 import {
   compactHistory,
+  contextBudget,
   estimateTokens,
   isContextOverflow,
   shouldCompact,
@@ -22,6 +23,8 @@ describe('estimate / shouldCompact', () => {
     expect(tokens).toBe(Math.ceil((JSON.stringify(messages).length + 100) / 2));
     expect(shouldCompact(100_000, { context: 1_000_000, output: 1 })).toBe(false);
     expect(shouldCompact(100_000, { context: 100_000, output: 1 })).toBe(true);
+    expect(contextBudget({ context: 200_000, output: 1 })).toBe(170_000);
+    expect(contextBudget({ context: 10_000, output: 1 })).toBe(0);
   });
 });
 
