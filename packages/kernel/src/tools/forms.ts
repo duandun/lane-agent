@@ -1,13 +1,8 @@
 import { z } from 'zod';
 import { viewsOfTool, type QuestionViewProps } from '@lane/lane-protocol';
-import type { LaneForm, LaneFormAnswer } from '@lane/lane-protocol';
+import type { AskForm } from '@lane/lane-plugin';
+import type { LaneForm } from '@lane/lane-protocol';
 import type { KernelTool } from './index';
-
-/** 表单提问的挂起函数。 */
-export type AskForm = (
-  form: LaneForm,
-  ctx: { formID: string; signal?: AbortSignal }
-) => Promise<LaneFormAnswer>;
 
 const PromptSchema = z.object({
   question: z.string(),

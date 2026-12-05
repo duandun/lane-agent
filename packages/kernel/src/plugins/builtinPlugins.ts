@@ -1,6 +1,6 @@
 import type { LanePlugin } from '@lane/lane-plugin';
 import { viewDefinition } from '@lane/lane-protocol';
-import { makeQuestionTool, type AskForm } from '../tools/forms';
+import { makeQuestionTool } from '../tools/forms';
 import { openAICompatibleModelAdapter } from '../agent/models';
 import { permissionModePolicy } from '../agent/policy';
 import { localSkillSource } from '../agent/skills';
@@ -130,7 +130,7 @@ export function createQuestionToolPlugin(): LanePlugin {
       ctx.tools.register({
         name: 'question',
         create: ({ sessionID, askForm }) =>
-          sessionID && askForm ? makeQuestionTool(sessionID, askForm as AskForm) : undefined,
+          sessionID && askForm ? makeQuestionTool(sessionID, askForm) : undefined,
       });
       ctx.views.register(viewDefinition('question'));
     },

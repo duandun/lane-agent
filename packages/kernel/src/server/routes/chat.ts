@@ -111,29 +111,31 @@ export function chat(ctx: ServerContext): RequestHandler {
       let started;
       try {
         started = await startChat({
-          sessionID,
+          scope: {
+            sessionID,
+            root: location,
+            configPaths: [ctx.opts.configPath, join(location, '.lane', 'lane.json')],
+            skillsRoot: ctx.skillsRoot,
+            askForm: ctx.askForm,
+            toolResolver: (context) => ctx.plugins.resolveTools(context),
+            viewDefinitions: ctx.plugins.views(),
+            requiresApproval: ctx.approvalOf(permissionMode),
+            abortSignal: abort.signal,
+            dev: ctx.opts.dev,
+          },
           config,
-          location,
           messages: history as LaneMessage[],
           modelRef: body.model as { providerID: string; id: string } | undefined,
           agentID,
           skillIDs,
           instructionPaths: loaded.instructionPaths,
-          configPaths: [ctx.opts.configPath, join(location, '.lane', 'lane.json')],
-          skillsRoot: ctx.skillsRoot,
           resolveModel: ctx.resolveModel,
           summarize: ctx.opts.summarize,
-          askForm: ctx.askForm,
-          toolResolver: (context) => ctx.plugins.resolveTools(context),
-          viewDefinitions: ctx.plugins.views(),
-          requiresApproval: ctx.approvalOf(permissionMode),
           resolveSkills: ctx.skillSourceOf()
             ? (ids, root) => ctx.skillSourceOf()!.resolve(ids, root)
             : undefined,
-          abortSignal: abort.signal,
-          steering: state.steering,
-          dev: ctx.opts.dev,
           persistHistory: (next) => ctx.store.replaceMessages(sessionID, next),
+          steering: state.steering,
         });
       } catch {
         finish();

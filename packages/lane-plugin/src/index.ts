@@ -1,7 +1,12 @@
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
-import { viewKey, type ViewDescriptor } from '@lane/lane-protocol';
+import {
+  viewKey,
+  type LaneForm,
+  type LaneFormAnswer,
+  type ViewDescriptor,
+} from '@lane/lane-protocol';
 import { isPluginLifecycle, pluginExportOf, runPluginSetup, type Disposer } from './lifecycle';
 import type { StorageProvider } from './storage';
 
@@ -129,6 +134,12 @@ export type PluginTool = {
   execute(input: unknown, ctx?: ToolContext): Promise<unknown>;
 };
 
+/** 向用户提问的回调；由内核注入，表单形状来自 lane-protocol。 */
+export type AskForm = (
+  form: LaneForm,
+  ctx: { formID: string; signal?: AbortSignal }
+) => Promise<LaneFormAnswer>;
+
 /** 每次解析工具时的运行上下文；工具工厂按 root/session 创建实际工具。 */
 export type ToolRuntimeContext = {
   /** 当前工作区根目录。 */
@@ -139,8 +150,8 @@ export type ToolRuntimeContext = {
   webSearchKey?: string;
   /** 本轮 DeepSeek Search API key；仅在模型属于官方 DeepSeek provider 时提供。 */
   deepseekSearchKey?: string;
-  /** question 表单工具使用的回调；由内核提供，插件按自身表单类型收窄。 */
-  askForm?: unknown;
+  /** question 表单工具使用的回调。 */
+  askForm?: AskForm;
 };
 
 /** 模型适配器：把目录条目转换成供应商模型；支持判断用于模型列表过滤。 */
