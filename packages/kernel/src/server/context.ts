@@ -7,14 +7,14 @@ import {
   type PluginSource,
   type PluginSourceResult,
   type SessionStore,
-  type AskForm,
 } from '@lane/lane-plugin';
-import type { LaneFormAnswer, SessionInfo } from '@lane/lane-protocol';
+import type { SessionInfo } from '@lane/lane-protocol';
 import { loadLaneConfig, type LaneConfig } from '../config';
 import { resolveLocation } from '../workspace/locations';
 import { resolveBuiltinProfile } from '../plugins/profiles';
 import { SQLITE_STORAGE_ID } from '../storage/sqlite';
 import type { KernelTool } from '../tools';
+import { createFormRegistry, type FormRegistry } from './forms';
 import { toInfo } from './helpers';
 import { createRunRegistry, type RunRegistry } from './runs';
 import type { LaneServerOptions } from './types';
@@ -24,11 +24,6 @@ export type PendingUpload = {
   temp: string;
   size: number;
   nextIndex: number;
-};
-
-export type PendingForm = {
-  sessionID: string;
-  resolve: (answer: LaneFormAnswer) => void;
 };
 
 export type ServerContext = {
@@ -43,10 +38,7 @@ export type ServerContext = {
   skillsRoot: string;
   uploads: Map<string, PendingUpload>;
   uploadMaxBytes: number;
-  forms: Map<string, PendingForm>;
-  settledForms: Map<string, string>;
-  askForm: AskForm;
-  cancelSessionForms(sessionID: string): void;
+  forms: FormRegistry;
   locationOf(value: unknown): Promise<string>;
   configOf(location: string): LaneConfig;
   approvalOf(permissionMode: 'read-only' | 'workspace' | 'full'): (tool: KernelTool) => boolean;
@@ -133,28 +125,7 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
   const runs = createRunRegistry();
   const uploads = new Map<string, PendingUpload>();
   const uploadMaxBytes = 100 * 1024 * 1024;
-  const forms = new Map<string, PendingForm>();
-  const settledForms = new Map<string, string>();
-
-  const cancelSessionForms = (sessionID: string): void => {
-    for (const [id, form] of forms) {
-      if (form.sessionID !== sessionID) continue;
-      form.resolve({ formID: id, cancel: true });
-    }
-  };
-
-  const askForm: AskForm = (form, { formID, signal }) =>
-    new Promise((resolve) => {
-      const settle = (answer: LaneFormAnswer): void => {
-        forms.delete(formID);
-        if (!answer.cancel) settledForms.set(formID, form.sessionID);
-        signal?.removeEventListener('abort', onAbort);
-        resolve(answer);
-      };
-      const onAbort = (): void => settle({ formID, cancel: true });
-      forms.set(formID, { sessionID: form.sessionID, resolve: settle });
-      signal?.addEventListener('abort', onAbort, { once: true });
-    });
+  const forms = createFormRegistry();
 
   /** 解析请求里的 location；缺省用 defaultLocation。 */
   const locationOf = (value: unknown): Promise<string> =>
@@ -188,9 +159,6 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
     uploads,
     uploadMaxBytes,
     forms,
-    settledForms,
-    askForm,
-    cancelSessionForms,
     locationOf,
     configOf,
     approvalOf,

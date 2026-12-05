@@ -104,7 +104,7 @@ export function chat(ctx: ServerContext): RequestHandler {
             root: location,
             configPaths: [ctx.opts.configPath, join(location, '.lane', 'lane.json')],
             skillsRoot: ctx.skillsRoot,
-            askForm: ctx.askForm,
+            askForm: ctx.forms.ask,
             toolResolver: (context) => ctx.plugins.resolveTools(context),
             viewDefinitions: ctx.plugins.views(),
             requiresApproval: ctx.approvalOf(permissionMode),
