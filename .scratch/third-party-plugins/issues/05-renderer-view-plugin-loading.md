@@ -4,11 +4,11 @@
 
 **Blocked by:** 02（统一插件加载入口与本地模块来源）、04（视图契约：surface、propsSchema 与校验）
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `loadViewPlugins` 在启动时加载 renderer ESM，调用插件 setup，把 kind/version/surface/propsSchema/render 注册进视图表
-- [ ] 插件组件通过宿主注入的 React 和 antd 组件渲染，不打包自己的 React；不向组件暴露 session/token/fetch/工具句柄
-- [ ] 宿主在渲染前用 `propsSchema` 校验 props；surface 决定卡片还是活动组
-- [ ] 重复 kind/version、API 版本不兼容、模块加载失败只禁用该插件/视图；单个 render 抛错降级为通用卡片，不影响其他视图
-- [ ] 一个 dev fixture 视图插件注册的 kind 能在聊天里显示（fixture 可由开发工具链提供，不要求生产资源路由）
-- [ ] 测试通过渲染端 loader 纯接缝和临时 fixture ESM 验证注册、失败隔离、surface/schema；不引入 React 测试库
+- [x] `loadViewPlugins` 在启动时加载 renderer ESM，调用插件 setup，把 kind/version/surface/propsSchema/render 注册进视图表
+- [x] 插件组件通过宿主注入的 React 和 antd 组件渲染，不打包自己的 React；不向组件暴露 session/token/fetch/工具句柄
+- [x] 宿主在渲染前用 `propsSchema` 校验 props；surface 决定卡片还是活动组
+- [x] 重复 kind/version、API 版本不兼容、模块加载失败只禁用该插件/视图；单个 render 抛错降级为通用卡片，不影响其他视图
+- [x] 一个 dev fixture 视图插件注册的 kind 能在聊天里显示（fixture 可由开发工具链提供，不要求生产资源路由）
+- [x] 测试通过渲染端 loader 纯接缝和临时 fixture ESM 验证注册、失败隔离、surface/schema；不引入 React 测试库

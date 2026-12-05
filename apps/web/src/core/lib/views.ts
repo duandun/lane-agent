@@ -53,21 +53,28 @@ export type ViewDefinition = {
 
 export type ViewRegistry = {
   register(definition: ViewDefinition): () => void;
-  get(kind: string): ViewDefinition | undefined;
+  get(kind: string, version: number): ViewDefinition | undefined;
 };
 
-/** 渲染端注册表；同一 kind 允许覆盖（插件/客户端替换），解析时校验版本。 */
+function viewKey(kind: string, version: number): string {
+  return `${kind}@${version}`;
+}
+
+/** 渲染端注册表；同一 kind 的不同版本可以并存，解析时精确匹配。 */
 export function createViewRegistry(initial: ViewDefinition[] = []): ViewRegistry {
   const definitions = new Map<string, ViewDefinition>();
-  for (const definition of initial) definitions.set(definition.kind, definition);
+  for (const definition of initial) {
+    definitions.set(viewKey(definition.kind, definition.version), definition);
+  }
   return {
     register: (definition) => {
-      definitions.set(definition.kind, definition);
+      const key = viewKey(definition.kind, definition.version);
+      definitions.set(key, definition);
       return () => {
-        if (definitions.get(definition.kind) === definition) definitions.delete(definition.kind);
+        if (definitions.get(key) === definition) definitions.delete(key);
       };
     },
-    get: (kind) => definitions.get(kind),
+    get: (kind, version) => definitions.get(viewKey(kind, version)),
   };
 }
 
@@ -76,8 +83,7 @@ export function resolveView(
   registry: ViewRegistry,
   descriptor: ViewDescriptor
 ): ViewDefinition | undefined {
-  const definition = registry.get(descriptor.kind);
-  return definition && definition.version === descriptor.version ? definition : undefined;
+  return registry.get(descriptor.kind, descriptor.version);
 }
 
 /** 读取落库在 tool part `toolMetadata.laneViews` 里的描述符；不合法就当作没有。 */
@@ -130,7 +136,7 @@ function splitViews(
   const cards: ViewDescriptor[] = [];
   const activity: ViewDescriptor[] = [];
   for (const view of viewsForTool(block)) {
-    (registry.get(view.kind)?.surface === 'activity' ? activity : cards).push(view);
+    (registry.get(view.kind, view.version)?.surface === 'activity' ? activity : cards).push(view);
   }
   return { cards, activity };
 }
