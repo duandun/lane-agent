@@ -6,11 +6,13 @@ import { XProvider } from '@ant-design/x';
 import { Helmet, HelmetProvider } from 'react-helmet-async';
 import favicon from '@assets/favicon.svg';
 import Companion from '@core/components/companion';
+import { viewRegistry } from '@core/components/ViewRenderer';
 import { useThemeMode } from '@core/hooks/useThemeMode';
 import { appBridge } from '@core/lib/bridge';
 import { DEFAULT_CONN, makeClient } from '@core/lib/client';
 import { useAppStore } from '@core/lib/store';
 import { darkTheme, lightTheme } from '@core/lib/theme';
+import { loadHostViewPlugins } from '@core/lib/viewPlugins';
 
 // antd 和 antdX 各自维护 locale 字典，合并后 antd 组件和 antdX 内部
 // （例如 Sender 的停止按钮）都使用中文。
@@ -31,6 +33,7 @@ export default function App() {
   // 桌面端凭据不落盘：启动时向主进程要内嵌服务的最新地址和密码，只从本地存储恢复目录。
   // 没有保存过目录时，用内核启动时的工作目录作为默认值。
   const [ready, setReady] = useState(!appBridge);
+  const [pluginsReady, setPluginsReady] = useState(false);
   const [cwd, setCwd] = useState('');
   useEffect(() => {
     if (!appBridge) return;
@@ -59,6 +62,31 @@ export default function App() {
     };
   }, []);
 
+  // 连接后先加载内核发现的视图插件，再渲染 Chat，保证历史消息一出现就能解析。
+  useEffect(() => {
+    if (!conn) {
+      setPluginsReady(false);
+      return;
+    }
+    let alive = true;
+    setPluginsReady(false);
+    void loadHostViewPlugins(conn, { registry: viewRegistry })
+      .then((results) => {
+        for (const result of results) {
+          if (result.status === 'failed') {
+            console.warn(`[view-plugin] ${result.module} 加载失败：${result.error}`);
+          }
+        }
+      })
+      .catch((error) => console.warn('[view-plugin] 加载失败', error))
+      .finally(() => {
+        if (alive) setPluginsReady(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [conn]);
+
   return (
     <HelmetProvider>
       <Helmet>
@@ -72,7 +100,18 @@ export default function App() {
               <span>正在启动…</span>
             </div>
           ) : conn ? (
-            <LazyChat key={`${conn.baseUrl}|${conn.token}`} conn={conn} onDisconnect={disconnect} />
+            pluginsReady ? (
+              <LazyChat
+                key={`${conn.baseUrl}|${conn.token}`}
+                conn={conn}
+                onDisconnect={disconnect}
+              />
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-(--muted)">
+                <Spin size="large" />
+                <span>正在加载插件…</span>
+              </div>
+            )
           ) : (
             <>
               <LazyConnect
