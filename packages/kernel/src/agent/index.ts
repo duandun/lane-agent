@@ -37,7 +37,6 @@ import type {
   ModelRef,
 } from '@lane/lane-protocol';
 import { ViewDescriptorSchema, viewKey } from '@lane/lane-protocol';
-import { resolveAgent } from './agents';
 import { builtinSkillText } from './builtinSkills';
 import {
   compactHistory,
@@ -48,7 +47,8 @@ import {
   stripCompaction,
 } from './compaction';
 import { readInstructions, type LaneConfig } from '../config';
-import { selectRunModel, type ModelResolver } from './models';
+import { type ModelResolver } from './models';
+import { resolveRunTarget, type ChatSetupFailure } from './runTarget';
 import { SkillNotFoundError } from './skills';
 import type { ResolvedSkill } from '@lane/lane-plugin';
 import type { KernelTool } from '../tools';
@@ -520,13 +520,6 @@ export type StartChatInput = {
   steering?: SteeringHolder;
 };
 
-export type ChatSetupFailure = {
-  status: number;
-  code: LaneErrorBody['code'];
-  message: string;
-  retryable: boolean;
-};
-
 export type StartChatResult =
   { ok: true; run: ChatRun; history: LaneMessage[] } | { ok: false; failure: ChatSetupFailure };
 
@@ -543,32 +536,18 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   const steering = input.steering ?? {
     current: scope.steering ?? experimental_createSteering(),
   };
-  const agent = resolveAgent(input.config, input.agentID);
-  if (input.agentID && !agent) {
-    return failure(400, 'invalid-request', '角色不存在');
-  }
-
-  const selected = selectRunModel({
+  const target = resolveRunTarget({
     config: input.config,
-    agent,
+    agentID: input.agentID,
     modelRef: input.modelRef,
     resolveModel: input.resolveModel,
     dev: scope.dev,
   });
-  if (!selected.ok) {
-    if (selected.reason === 'model-not-found') {
-      return failure(400, 'invalid-request', '模型不存在');
-    }
-    if (selected.reason === 'model-unavailable') {
-      return failure(400, 'invalid-request', '模型不可用');
-    }
-    return failure(500, 'internal', '没有可用模型');
-  }
-  const entry = selected.entry;
+  if (!target.ok) return { ok: false, failure: target.failure };
+  const { agent, entry, model: languageModel } = target;
   const info = entry.info;
   const deepseekSearchKey =
     entry.baseURL && isDeepSeekBaseURL(entry.baseURL) ? entry.apiKey : undefined;
-  const languageModel: LanguageModel = selected.model;
 
   let skills: ResolvedSkill[];
   try {
@@ -739,13 +718,15 @@ function resolveGenerate(
 ):
   | { ok: true; model: LanguageModel; limit: LaneModelInfo['limit']; system?: string }
   | { ok: false; failure: ChatSetupFailure } {
-  const agent = resolveAgent(input.config, input.agentID);
-  if (input.agentID && !agent) {
-    return {
-      ok: false,
-      failure: { status: 400, code: 'invalid-request', message: '角色不存在', retryable: false },
-    };
-  }
+  const target = resolveRunTarget({
+    config: input.config,
+    agentID: input.agentID,
+    modelRef: input.modelRef,
+    resolveModel: input.resolveModel,
+    dev: input.dev,
+  });
+  if (!target.ok) return { ok: false, failure: target.failure };
+  const { agent, entry, model } = target;
   const builtin = input.skill ? builtinSkillText(input.skill) : undefined;
   if (input.skill && !builtin) {
     return {
@@ -758,34 +739,12 @@ function resolveGenerate(
       },
     };
   }
-  const selected = selectRunModel({
-    config: input.config,
-    agent,
-    modelRef: input.modelRef,
-    resolveModel: input.resolveModel,
-    dev: input.dev,
-  });
-  if (!selected.ok) {
-    return {
-      ok: false,
-      failure:
-        selected.reason === 'no-model'
-          ? { status: 500, code: 'internal', message: '没有可用模型', retryable: false }
-          : {
-              status: 400,
-              code: 'invalid-request',
-              message: selected.reason === 'model-not-found' ? '模型不存在' : '模型不可用',
-              retryable: false,
-            },
-    };
-  }
-  const entry = selected.entry;
   const system = [input.system, agent?.system, builtin]
     .filter((value): value is string => typeof value === 'string' && value.length > 0)
     .join('\n\n');
   return {
     ok: true,
-    model: selected.model,
+    model,
     limit: entry.info.limit,
     ...(system ? { system } : {}),
   };
