@@ -4,7 +4,8 @@ import type { BuiltinProfileID } from '../plugins/profiles';
 
 export type LaneServerOptions = {
   token: string;
-  databasePath: string;
+  /** 内核数据目录；存储 provider 决定自己的数据库/文件位置。 */
+  dataDir: string;
   configPath: string;
   defaultLocation: string;
   cors?: string[];
@@ -21,7 +22,7 @@ export type LaneServerOptions = {
   pluginConfig?: Record<string, unknown>;
   /** 存储提供者 id；优先级高于 profile 和 lane.json，未配置时用 SQLite。 */
   storage?: string;
-  /** 传给选中存储 provider 的 open 配置；SQLite 默认用 databasePath。 */
+  /** 传给选中存储 provider 的 open 配置。 */
   storageConfig?: unknown;
   /** dev 模式：模型调用失败时把上游原始错误返回给渲染端。 */
   dev?: boolean;

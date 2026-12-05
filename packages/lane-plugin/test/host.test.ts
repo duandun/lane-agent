@@ -85,6 +85,31 @@ describe('createPluginHost', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it('close 卸载全部插件并清空事件监听', () => {
+    const host = createPluginHost();
+    const disposed = vi.fn();
+    let hits = 0;
+    host.load(
+      plugin(
+        'close.tool',
+        (ctx) => ctx.tools.register({ name: 'close-tool', create: () => tool('close-tool') }),
+        {},
+        disposed
+      )
+    );
+    host.load(plugin('close.listener', (ctx) => ctx.events.on('ping', () => (hits += 1))));
+
+    expect(host.snapshot().plugins).toHaveLength(2);
+    host.close();
+    host.close();
+
+    expect(host.snapshot().plugins).toEqual([]);
+    expect(host.resolveTools({ root: '/tmp' })).toEqual({});
+    expect(disposed).toHaveBeenCalledOnce();
+    host.emit('ping');
+    expect(hits).toBe(0);
+  });
+
   it('API 版本不兼容时拒绝加载且不注册工具', () => {
     const host = createPluginHost();
     const result = host.load(

@@ -145,9 +145,9 @@ describe('domain 示例插件', () => {
     };
 
     const { token } = issueToken(60_000);
-    const app = await createLaneServer({
+    const { app } = await createLaneServer({
       token,
-      databasePath: join(root, 'lane.db'),
+      dataDir: root,
       configPath,
       defaultLocation: root,
       plugins: [modelPlugin],

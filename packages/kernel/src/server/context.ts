@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import {
   createPluginHost,
@@ -117,18 +117,15 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
       : {}),
   }));
 
-  // 启动时选择一个存储 provider；运行期不切换。
-  const storageID = opts.storage ?? profile.storage ?? loadedConfig.storage ?? SQLITE_STORAGE_ID;
+  // 启动时选择一个存储 provider；运行期不切换。运行时 > lane.json > profile > 内置 SQLite。
+  const storageID = opts.storage ?? loadedConfig.storage ?? profile.storage ?? SQLITE_STORAGE_ID;
   const storageProvider = plugins.storageProviders().find((item) => item.id === storageID);
   if (!storageProvider) throw new Error(`未知存储提供者：${storageID}`);
   let store: SessionStore;
   try {
-    const storageConfig =
-      opts.storageConfig ??
-      (storageID === SQLITE_STORAGE_ID ? { path: opts.databasePath } : undefined);
     store = await storageProvider.open({
-      dataDir: dirname(opts.databasePath),
-      ...(storageConfig !== undefined ? { config: storageConfig } : {}),
+      dataDir: opts.dataDir,
+      ...(opts.storageConfig !== undefined ? { config: opts.storageConfig } : {}),
     });
   } catch (error) {
     throw new Error(

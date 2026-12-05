@@ -41,9 +41,9 @@ async function start() {
   );
 
   const { token } = issueToken(60_000);
-  const app = await createLaneServer({
+  const { app } = await createLaneServer({
     token,
-    databasePath: join(root, 'lane.db'),
+    dataDir: root,
     configPath: join(root, 'lane.json'),
     defaultLocation: root,
   });

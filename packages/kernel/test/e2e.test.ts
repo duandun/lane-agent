@@ -80,9 +80,10 @@ async function start(dbPath: string): Promise<Started> {
     })
   );
   const { token } = issueToken(60_000);
-  const app = await createLaneServer({
+  const { app, close: closeLaneServer } = await createLaneServer({
     token,
-    databasePath: dbPath,
+    dataDir: root,
+    storageConfig: { path: dbPath },
     configPath,
     defaultLocation: root,
     plugins: [modelPlugin()],
@@ -94,9 +95,10 @@ async function start(dbPath: string): Promise<Started> {
     baseUrl,
     token,
     dbPath,
-    close: () => {
+    close: async () => {
       server.closeAllConnections();
-      return new Promise<void>((r) => server.close(() => r()));
+      await new Promise<void>((r) => server.close(() => r()));
+      await closeLaneServer();
     },
   };
 }

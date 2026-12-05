@@ -9,7 +9,7 @@ export {
   INTERNAL_FAILURE,
 } from './agent';
 export type { AgentOutputType, ChatRun, RunChatInput } from './agent';
-export { createLaneServer } from './server';
+export { createLaneServer, type LaneServer } from './server';
 export type { LaneServerOptions } from './server';
 export { builtinProfile, resolveBuiltinProfile, BUILTIN_PROFILE_IDS } from './plugins/profiles';
 export type { BuiltinProfileID } from './plugins/profiles';
