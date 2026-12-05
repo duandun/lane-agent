@@ -16,7 +16,7 @@ async function start() {
     .map((item) => item.trim())
     .filter(Boolean);
   if (import.meta.env.DEV && modules.length > 0) {
-    const results = await loadViewPlugins(
+    const { results } = await loadViewPlugins(
       modules.map((module) => ({ module })),
       { registry: viewRegistry }
     );

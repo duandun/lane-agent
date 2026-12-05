@@ -36,7 +36,7 @@ describe('loadViewPlugins', () => {
     const url = await fixture(moduleSource(registerSource('demo-card')));
     const registry = createViewRegistry();
 
-    const results = await loadViewPlugins([{ module: url, id: 'test.view' }], { registry });
+    const { results } = await loadViewPlugins([{ module: url, id: 'test.view' }], { registry });
 
     expect(results).toEqual([{ id: 'test.view', module: url, status: 'loaded' }]);
     const definition = resolveView(registry, { kind: 'demo-card', version: 1, props: {} });
@@ -59,7 +59,9 @@ describe('loadViewPlugins', () => {
     const second = await fixture(moduleSource(registerSource('same-card')));
     const registry = createViewRegistry();
 
-    const results = await loadViewPlugins([{ module: first }, { module: second }], { registry });
+    const { results } = await loadViewPlugins([{ module: first }, { module: second }], {
+      registry,
+    });
 
     expect(results.map((item) => item.status)).toEqual(['loaded', 'failed']);
     expect(results[1].error).toContain('视图重复注册');
@@ -75,7 +77,7 @@ describe('loadViewPlugins', () => {
     );
     const registry = createViewRegistry();
 
-    const results = await loadViewPlugins([{ module: url }], { registry });
+    const { results } = await loadViewPlugins([{ module: url }], { registry });
 
     expect(results[0]).toMatchObject({ status: 'failed' });
     expect(results[0].error).toContain('setup failed');
@@ -89,7 +91,7 @@ describe('loadViewPlugins', () => {
     );
     const registry = createViewRegistry();
 
-    const results = await loadViewPlugins([{ module: url }], { registry });
+    const { results } = await loadViewPlugins([{ module: url }], { registry });
 
     expect(results[0]).toMatchObject({ status: 'failed' });
     expect(results[0].error).toContain('插件 setup 暂不支持异步');
@@ -132,13 +134,40 @@ describe('loadViewPlugins', () => {
     expect(definition?.propsSchema?.safeParse({ title: 1 }).success).toBe(false);
   });
 
+  it('dispose 撤销已加载插件的注册并调用 dispose', async () => {
+    const globals = globalThis as { __viewPluginDisposed?: number };
+    globals.__viewPluginDisposed = 0;
+    const first = await fixture(
+      `export default {
+  setup(api) { ${registerSource('first-card')} },
+  dispose() { globalThis.__viewPluginDisposed += 1; },
+};`
+    );
+    const registry = createViewRegistry();
+
+    const loaded = await loadViewPlugins([{ module: first }], { registry });
+    expect(registry.get('first-card', 1)).toBeDefined();
+    loaded.dispose();
+    loaded.dispose();
+
+    expect(registry.get('first-card', 1)).toBeUndefined();
+    expect(globals.__viewPluginDisposed).toBe(1);
+
+    const second = await fixture(moduleSource(registerSource('second-card')));
+    const next = await loadViewPlugins([{ module: second }], { registry });
+    expect(registry.get('second-card', 1)).toBeDefined();
+    next.dispose();
+    expect(registry.get('second-card', 1)).toBeUndefined();
+    delete globals.__viewPluginDisposed;
+  });
+
   it('非法导出只禁用该来源；renderer 不需要自带 manifest', async () => {
     const badExport = await fixture('export default 42;');
     const noManifest = await fixture(moduleSource(registerSource('no-manifest-card')));
     const good = await fixture(moduleSource(registerSource('good-card')));
     const registry = createViewRegistry();
 
-    const results = await loadViewPlugins(
+    const { results } = await loadViewPlugins(
       [
         { module: badExport },
         { module: noManifest, id: 'test.no-manifest' },

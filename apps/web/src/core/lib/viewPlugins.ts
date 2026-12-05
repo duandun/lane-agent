@@ -42,6 +42,14 @@ export type ViewPluginLoadResult = {
 export type LoadViewPluginsOptions = {
   registry: ViewRegistry;
   ui?: LaneUiKit;
+  /** 连接切换时中止加载；已注册的部分由返回的 dispose 撤销。 */
+  signal?: AbortSignal;
+};
+
+export type ViewPluginLoadSummary = {
+  results: ViewPluginLoadResult[];
+  /** 撤销本次加载的全部注册并调用 plugin.dispose；可重复调用。 */
+  dispose: () => void;
 };
 
 export type ViewPluginHostConn = {
@@ -86,11 +94,14 @@ function validatePlugin(candidate: unknown): ViewPlugin {
 export async function loadViewPlugins(
   sources: ViewPluginSource[],
   options: LoadViewPluginsOptions
-): Promise<ViewPluginLoadResult[]> {
+): Promise<ViewPluginLoadSummary> {
   const ui = options.ui ?? laneUiKit;
   const results: ViewPluginLoadResult[] = [];
+  const teardown: Array<() => void> = [];
+  let disposed = false;
 
   for (const source of sources) {
+    if (options.signal?.aborted) break;
     let plugin: ViewPlugin;
     try {
       const imported = await import(/* @vite-ignore */ source.module);
@@ -104,6 +115,7 @@ export async function loadViewPlugins(
       });
       continue;
     }
+    if (options.signal?.aborted) break;
 
     const disposers: Array<() => void> = [];
     try {
@@ -134,6 +146,14 @@ export async function loadViewPlugins(
         disposers,
         dispose: () => plugin.dispose?.(),
       });
+      teardown.push(() => {
+        for (const dispose of disposers.splice(0).reverse()) dispose();
+        try {
+          plugin.dispose?.();
+        } catch {
+          // 关闭时的清理错误不再放大。
+        }
+      });
       results.push({
         ...(source.id ? { id: source.id } : {}),
         module: source.module,
@@ -149,7 +169,20 @@ export async function loadViewPlugins(
     }
   }
 
-  return results;
+  return {
+    results,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      for (const dispose of teardown.splice(0).reverse()) dispose();
+    },
+  };
+}
+
+/** 超时和连接切换任一触发都中止请求。 */
+function requestSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(5_000);
+  return signal ? AbortSignal.any([timeout, signal]) : timeout;
 }
 
 /**
@@ -159,35 +192,43 @@ export async function loadViewPlugins(
 export async function loadHostViewPlugins(
   conn: ViewPluginHostConn,
   options: LoadViewPluginsOptions
-): Promise<ViewPluginLoadResult[]> {
+): Promise<ViewPluginLoadSummary> {
   const base = conn.baseUrl.replace(/\/+$/, '');
   const headers = { Authorization: `Bearer ${conn.token}` };
   let diagnostics: PluginDiagnostics;
   try {
     const response = await fetch(`${base}/v1/plugins`, {
       headers,
-      signal: AbortSignal.timeout(5_000),
+      signal: requestSignal(options.signal),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     diagnostics = (await response.json()) as PluginDiagnostics;
   } catch (error) {
-    return [{ module: 'plugin-discovery', status: 'failed', error: errorMessage(error) }];
+    return {
+      results: [{ module: 'plugin-discovery', status: 'failed', error: errorMessage(error) }],
+      dispose: () => {},
+    };
   }
 
   const results: ViewPluginLoadResult[] = [];
+  const teardowns: Array<() => void> = [];
+  let disposed = false;
   for (const source of diagnostics.sources ?? []) {
+    if (options.signal?.aborted) break;
     if (!source.id || !source.rendererUrl) continue;
     const moduleUrl = new URL(source.rendererUrl, `${base}/`).href;
     try {
       const response = await fetch(moduleUrl, {
         headers,
-        signal: AbortSignal.timeout(5_000),
+        signal: requestSignal(options.signal),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const code = await response.text();
       const blob = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
       try {
-        results.push(...(await loadViewPlugins([{ module: blob, id: source.id }], options)));
+        const loaded = await loadViewPlugins([{ module: blob, id: source.id }], options);
+        teardowns.push(loaded.dispose);
+        results.push(...loaded.results);
       } finally {
         URL.revokeObjectURL(blob);
       }
@@ -200,5 +241,13 @@ export async function loadHostViewPlugins(
       });
     }
   }
-  return results;
+
+  return {
+    results,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      for (const dispose of teardowns.splice(0).reverse()) dispose();
+    },
+  };
 }

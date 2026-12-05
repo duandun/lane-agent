@@ -24,7 +24,7 @@ const baseProps = {
 
 async function loadRenderer() {
   const registry = createViewRegistry();
-  const results = await loadViewPlugins(
+  const { results } = await loadViewPlugins(
     [{ module: pathToFileURL(rendererPath).href, id: 'lane.example.weather' }],
     { registry }
   );
