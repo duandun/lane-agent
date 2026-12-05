@@ -47,7 +47,7 @@ import {
   stripCompaction,
 } from './compaction';
 import { readInstructions, type LaneConfig } from '../config';
-import { catalog, defaultModelRef, selectModel, type ModelResolver } from './models';
+import { selectRunModel, type ModelEntry, type ModelResolver } from './models';
 import { SkillNotFoundError } from './skills';
 import type { ResolvedSkill } from '@lane/lane-plugin';
 import type { KernelTool } from '../tools';
@@ -520,6 +520,8 @@ export type StartChatInput = {
   instructionPaths: string[];
   /** 插件模型适配器解析出的模型。 */
   resolveModel?: ModelResolver;
+  /** 是否有 adapter 声明支持目录条目；默认选择用。 */
+  supportsModel?: (entry: ModelEntry) => boolean;
   summarize?: Summarizer;
   /** 插件技能来源解析技能正文；没有来源时非空技能请求会失败。 */
   resolveSkills?: (ids: string[], root: string) => Promise<ResolvedSkill[]>;
@@ -557,24 +559,28 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
     return failure(400, 'invalid-request', '角色不存在');
   }
 
-  const ref = input.modelRef ?? agent?.model ?? defaultModelRef(input.config, agent);
-  const entry = selectModel(catalog(input.config), ref);
-  if (!entry) {
-    return ref
-      ? failure(400, 'invalid-request', '模型不存在')
-      : failure(500, 'internal', '没有可用模型');
+  const selected = selectRunModel({
+    config: input.config,
+    agent,
+    modelRef: input.modelRef,
+    resolveModel: input.resolveModel,
+    supportsModel: input.supportsModel,
+    dev: scope.dev,
+  });
+  if (!selected.ok) {
+    if (selected.reason === 'model-not-found') {
+      return failure(400, 'invalid-request', '模型不存在');
+    }
+    if (selected.reason === 'model-unavailable') {
+      return failure(400, 'invalid-request', '模型不可用');
+    }
+    return failure(500, 'internal', '没有可用模型');
   }
+  const entry = selected.entry;
   const info = entry.info;
   const deepseekSearchKey =
     entry.baseURL && isDeepSeekBaseURL(entry.baseURL) ? entry.apiKey : undefined;
-  const model = input.resolveModel?.(entry, { dev: scope.dev });
-  if (!model) {
-    return ref
-      ? failure(400, 'invalid-request', '模型不可用')
-      : failure(500, 'internal', '没有可用模型');
-  }
-  // 闭包里的 startRun 需要确定类型，先收窄成非 undefined 的别名。
-  const languageModel: LanguageModel = model;
+  const languageModel: LanguageModel = selected.model;
 
   let skills: ResolvedSkill[];
   try {
@@ -624,7 +630,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       messages,
       instructions,
       reason,
-      summarize: (prompt, signal) => summarize({ model, prompt, signal }),
+      summarize: (prompt, signal) => summarize({ model: languageModel, prompt, signal }),
       signal: scope.abortSignal,
     });
     await input.persistHistory(result.messages);
@@ -735,6 +741,8 @@ export type GenerateInput = {
   skill?: string;
   /** 插件模型适配器解析出的模型。 */
   resolveModel?: ModelResolver;
+  /** 是否有 adapter 声明支持目录条目；默认选择用。 */
+  supportsModel?: (entry: ModelEntry) => boolean;
   /** dev 模式：失败时展示上游原始错误。 */
   dev?: boolean;
 };
@@ -764,31 +772,35 @@ function resolveGenerate(
       },
     };
   }
-  const ref = input.modelRef ?? agent?.model ?? defaultModelRef(input.config, agent);
-  const entry = selectModel(catalog(input.config), ref);
-  if (!entry) {
+  const selected = selectRunModel({
+    config: input.config,
+    agent,
+    modelRef: input.modelRef,
+    resolveModel: input.resolveModel,
+    supportsModel: input.supportsModel,
+    dev: input.dev,
+  });
+  if (!selected.ok) {
     return {
       ok: false,
-      failure: ref
-        ? { status: 400, code: 'invalid-request', message: '模型不存在', retryable: false }
-        : { status: 500, code: 'internal', message: '没有可用模型', retryable: false },
+      failure:
+        selected.reason === 'no-model'
+          ? { status: 500, code: 'internal', message: '没有可用模型', retryable: false }
+          : {
+              status: 400,
+              code: 'invalid-request',
+              message: selected.reason === 'model-not-found' ? '模型不存在' : '模型不可用',
+              retryable: false,
+            },
     };
   }
-  const model = input.resolveModel?.(entry, { dev: input.dev });
-  if (!model) {
-    return {
-      ok: false,
-      failure: ref
-        ? { status: 400, code: 'invalid-request', message: '模型不可用', retryable: false }
-        : { status: 500, code: 'internal', message: '没有可用模型', retryable: false },
-    };
-  }
+  const entry = selected.entry;
   const system = [input.system, agent?.system, builtin]
     .filter((value): value is string => typeof value === 'string' && value.length > 0)
     .join('\n\n');
   return {
     ok: true,
-    model,
+    model: selected.model,
     limit: entry.info.limit,
     ...(system ? { system } : {}),
   };

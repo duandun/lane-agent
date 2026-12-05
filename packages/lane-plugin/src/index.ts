@@ -326,6 +326,8 @@ export type PluginHost = {
   models(): ModelAdapter[];
   /** 按逆序尝试模型 adapter；后加载的插件优先。 */
   resolveModel<TEntry, TModel>(entry: TEntry, options: { dev?: boolean }): TModel | undefined;
+  /** 是否有已加载 adapter 声明支持该目录条目。 */
+  supportsModel<TEntry>(entry: TEntry): boolean;
   /** 已加载插件注册的权限策略，按加载顺序返回。 */
   policies(): ApprovalPolicy[];
   /** 按 id 取策略；同 id 以最后加载的为准，没有匹配时退回首个策略。 */
@@ -888,6 +890,10 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     return undefined;
   }
 
+  function supportsModel<TEntry>(entry: TEntry): boolean {
+    return models().some((adapter) => adapter.supports(entry));
+  }
+
   function policies(): ApprovalPolicy[] {
     return list<ApprovalPolicy>('policy');
   }
@@ -928,6 +934,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     resolveTools,
     models,
     resolveModel,
+    supportsModel,
     policies,
     policyFor,
     views,

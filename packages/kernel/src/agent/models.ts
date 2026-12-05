@@ -69,11 +69,6 @@ function model(
 
 const STATIC = new Map(MODELS.map((item) => [item.id, item]));
 
-/** 旧接口保留给尚未切换的调用方；M3 之后由 `catalog` 取代。 */
-export function listModels(): LaneModelInfo[] {
-  return MODELS;
-}
-
 function isOpenAICompatiblePackage(pkg: string | undefined): boolean {
   return !pkg || pkg.includes('openai-compatible');
 }
@@ -137,11 +132,12 @@ export function catalog(config: LaneConfig): ModelEntry[] {
   return entries;
 }
 
-export function selectModel(entries: ModelEntry[], ref?: ModelRef): ModelEntry | undefined {
-  if (!ref) return undefined;
-  return entries.find(
-    (entry) => entry.info.provider === ref.providerID && entry.info.id === ref.id
-  );
+/** 只保留 adapter 声明支持的条目；没有 supports 时原样返回。 */
+export function supportedEntries(
+  entries: ModelEntry[],
+  supports?: (entry: ModelEntry) => boolean
+): ModelEntry[] {
+  return supports ? entries.filter((entry) => supports(entry)) : entries;
 }
 
 function parseRef(value: string | undefined): ModelRef | undefined {
@@ -151,22 +147,42 @@ function parseRef(value: string | undefined): ModelRef | undefined {
   return { providerID: value.slice(0, slash), id: value.slice(slash + 1) };
 }
 
-/** 默认模型顺序：agent.model → config.model → 有凭据的 openai-compatible → 有凭据的条目 → 第一项。 */
-export function defaultModelRef(
-  config: LaneConfig,
-  agent?: { model?: ModelRef }
-): ModelRef | undefined {
-  if (agent?.model) return agent.model;
-  const configured = parseRef(config.model);
-  if (configured) return configured;
-  const entries = catalog(config);
-  const first =
-    entries.find(
-      (entry) => isOpenAICompatiblePackage(entry.package) && !!entry.baseURL && !!entry.apiKey
-    ) ??
-    entries.find((entry) => !!entry.baseURL && !!entry.apiKey) ??
-    entries[0];
-  return first ? { providerID: first.info.provider, id: first.info.id } : undefined;
+export type ModelSelection =
+  | { ok: true; entry: ModelEntry; model: LanguageModel }
+  | { ok: false; reason: 'no-model' | 'model-not-found' | 'model-unavailable' };
+
+export type SelectRunModelInput = {
+  config: LaneConfig;
+  agent?: { model?: ModelRef };
+  modelRef?: ModelRef;
+  resolveModel?: ModelResolver;
+  supportsModel?: (entry: ModelEntry) => boolean;
+  dev?: boolean;
+};
+
+/**
+ * 一个入口决定本轮模型：
+ * - 显式 ref（请求 / 角色 / lane.json）必须存在且能创建；
+ * - 没有显式 ref 时，按目录顺序找第一个 supports 且 create 成功的条目。
+ */
+export function selectRunModel(input: SelectRunModelInput): ModelSelection {
+  const entries = catalog(input.config);
+  const explicit = input.modelRef ?? input.agent?.model ?? parseRef(input.config.model);
+  if (explicit) {
+    const entry = entries.find(
+      (item) => item.info.provider === explicit.providerID && item.info.id === explicit.id
+    );
+    if (!entry) return { ok: false, reason: 'model-not-found' };
+    const model = input.resolveModel?.(entry, { dev: input.dev });
+    if (!model) return { ok: false, reason: 'model-unavailable' };
+    return { ok: true, entry, model };
+  }
+
+  for (const entry of supportedEntries(entries, input.supportsModel)) {
+    const model = input.resolveModel?.(entry, { dev: input.dev });
+    if (model) return { ok: true, entry, model };
+  }
+  return { ok: false, reason: 'no-model' };
 }
 
 /** 用 AI SDK 的 provider registry 解析模型；不手写 URL。dev 下挂 DevTools 中间件记录请求。 */

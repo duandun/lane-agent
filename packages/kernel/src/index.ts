@@ -14,14 +14,8 @@ export type { LaneServerOptions } from './server';
 export { builtinProfile, resolveBuiltinProfile, BUILTIN_PROFILE_IDS } from './plugins/profiles';
 export type { BuiltinProfileID } from './plugins/profiles';
 export { issueToken, requireToken } from './server/auth';
-export {
-  catalog,
-  createLanguageModel,
-  defaultModelRef,
-  listModels,
-  selectModel,
-} from './agent/models';
-export type { ModelEntry } from './agent/models';
+export { catalog, createLanguageModel, selectRunModel, supportedEntries } from './agent/models';
+export type { ModelEntry, ModelSelection, SelectRunModelInput } from './agent/models';
 export type { LaneModelInfo } from '@lane/lane-protocol';
 export { loadLaneConfig, readInstructions } from './config';
 export type { LaneConfig, ProviderConfig, ModelConfig, AgentConfig, LoadedConfig } from './config';

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { catalog, defaultModelRef, selectModel, type ModelEntry } from '../src/agent/models';
+import type { LanguageModel } from 'ai';
+import { catalog, selectRunModel, supportedEntries } from '../src/agent/models';
 import type { LaneConfig } from '../src/config';
 
 const provider = (overrides: Record<string, unknown> = {}) => ({
@@ -83,53 +84,89 @@ describe('catalog', () => {
   });
 });
 
-describe('selectModel / defaultModelRef', () => {
-  const entries: ModelEntry[] = catalog({
-    providers: { p: provider({ models: { a: {}, b: {} } }) },
+describe('selectRunModel / supportedEntries', () => {
+  const model = { provider: 'fake' } as unknown as LanguageModel;
+  const base = { providers: { p: provider({ models: { a: {}, b: {} } }) } };
+
+  it('显式 ref 命中并创建模型', () => {
+    expect(
+      selectRunModel({
+        config: base,
+        modelRef: { providerID: 'p', id: 'b' },
+        resolveModel: () => model,
+      })
+    ).toMatchObject({ ok: true, entry: { info: { id: 'b' } }, model });
   });
 
-  it('按 ref 命中或返回 undefined', () => {
-    expect(selectModel(entries, { providerID: 'p', id: 'a' })?.info.id).toBe('a');
-    expect(selectModel(entries, { providerID: 'p', id: 'missing' })).toBeUndefined();
+  it('agent.model / config.model 优先于目录默认', () => {
+    expect(
+      selectRunModel({
+        config: base,
+        agent: { model: { providerID: 'p', id: 'b' } },
+        resolveModel: () => model,
+      })
+    ).toMatchObject({ entry: { info: { id: 'b' } } });
+    expect(
+      selectRunModel({
+        config: { ...base, model: 'p/b' },
+        resolveModel: () => model,
+      })
+    ).toMatchObject({ entry: { info: { id: 'b' } } });
   });
 
-  it('默认顺序：agent.model → config.model → 优先 openai-compatible', () => {
+  it('显式 ref 不存在或 adapter 创建失败时给出原因', () => {
     expect(
-      defaultModelRef(
-        { providers: { p: provider({ models: { a: {}, b: {} } }) } },
-        { model: { providerID: 'p', id: 'b' } }
-      )
-    ).toEqual({ providerID: 'p', id: 'b' });
+      selectRunModel({
+        config: base,
+        modelRef: { providerID: 'p', id: 'missing' },
+        resolveModel: () => model,
+      })
+    ).toEqual({ ok: false, reason: 'model-not-found' });
     expect(
-      defaultModelRef({ providers: { p: provider({ models: { a: {}, b: {} } }) }, model: 'p/b' })
-    ).toEqual({ providerID: 'p', id: 'b' });
-    expect(defaultModelRef({ providers: { p: provider({ models: { a: {}, b: {} } }) } })).toEqual({
-      providerID: 'p',
-      id: 'a',
+      selectRunModel({
+        config: base,
+        modelRef: { providerID: 'p', id: 'a' },
+        resolveModel: () => undefined,
+      })
+    ).toEqual({ ok: false, reason: 'model-unavailable' });
+    expect(selectRunModel({ config: base })).toEqual({ ok: false, reason: 'no-model' });
+  });
+
+  it('默认选择跳过 supports=false 的条目，只返回可创建的模型', () => {
+    const config = {
+      providers: {
+        plugin: provider({
+          package: 'anthropic',
+          settings: { baseURL: 'http://p', apiKey: 'k' },
+          models: { x: {} },
+        }),
+        local: provider({ models: { m: {} } }),
+      },
+    };
+    const selected = selectRunModel({
+      config,
+      supportsModel: (entry) => entry.info.provider === 'local',
+      resolveModel: (entry) => (entry.info.provider === 'local' ? model : undefined),
     });
-    expect(
-      defaultModelRef({
-        providers: {
-          plugin: provider({
-            package: 'anthropic',
-            settings: { baseURL: 'http://p', apiKey: 'k' },
-            models: { x: {} },
-          }),
-          local: provider({ models: { m: {} } }),
-        },
-      })
-    ).toEqual({ providerID: 'local', id: 'm' });
-    expect(
-      defaultModelRef({
-        providers: {
-          openaiNoKey: provider({ settings: { baseURL: 'http://x' } }),
-          plugin: provider({
-            package: 'anthropic',
-            settings: { baseURL: 'http://p', apiKey: 'k' },
-            models: { x: {} },
-          }),
-        },
-      })
-    ).toEqual({ providerID: 'plugin', id: 'x' });
+    expect(selected).toMatchObject({
+      ok: true,
+      entry: { info: { provider: 'local', id: 'm' } },
+      model,
+    });
+  });
+
+  it('supportedEntries 与列表使用同一个 supports 判定', () => {
+    const entries = catalog({
+      providers: {
+        a: provider({ models: { x: {} } }),
+        b: provider({
+          package: 'anthropic',
+          settings: { baseURL: 'http://x', apiKey: 'k' },
+          models: { y: {} },
+        }),
+      },
+    });
+    expect(supportedEntries(entries, (entry) => entry.info.provider === 'a')).toHaveLength(1);
+    expect(supportedEntries(entries)).toHaveLength(entries.length);
   });
 });
