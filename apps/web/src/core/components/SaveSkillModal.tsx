@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, App as AntdApp, Button, Flex, Input, Modal, Typography } from 'antd';
 import { styled } from 'styled-components';
 import type { Block } from '../lib/blocks';
+import { chatScopeContainer } from '../lib/chatScope';
 import type { Client, Conn } from '../lib/client';
 import { errorText } from '../lib/error';
 import { useLaneCompletion } from '../hooks/useLaneChat';
@@ -196,6 +197,7 @@ export default function SaveSkillModal({
           content: `覆盖 ${name} 的 SKILL.md？`,
           okText: '覆盖',
           cancelText: '取消',
+          getContainer: chatScopeContainer,
           onOk: () => save(true),
         });
         return;
@@ -212,6 +214,7 @@ export default function SaveSkillModal({
     <Modal
       title="存为技能"
       open={open}
+      getContainer={chatScopeContainer}
       okText="保存"
       cancelText="取消"
       width={720}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { App as AntdApp, Flex, Input, Modal, Switch, Typography } from 'antd';
 import type { Client } from '../lib/client';
+import { chatScopeContainer } from '../lib/chatScope';
 import { useAppStore, type CustomModel } from '../lib/store';
 import { errorText } from '../lib/error';
 import Field from './Field';
@@ -110,6 +111,7 @@ export default function CustomModelModal({
     <Modal
       title={editing ? '编辑自定义模型' : '自定义模型'}
       open={open}
+      getContainer={chatScopeContainer}
       okText="保存"
       cancelText="取消"
       confirmLoading={saving}

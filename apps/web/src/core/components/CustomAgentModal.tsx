@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { App as AntdApp, Flex, Input, Modal, Select, Typography } from 'antd';
 import type { Client } from '../lib/client';
+import { chatScopeContainer } from '../lib/chatScope';
 import { useAppStore, type CustomAgent } from '../lib/store';
 import { errorText } from '../lib/error';
 import { saveAgentConfig } from '../lib/laneConfig';
@@ -80,6 +81,7 @@ export default function CustomAgentModal({
     <Modal
       title={editing ? '编辑角色' : '新增角色'}
       open={open}
+      getContainer={chatScopeContainer}
       okText="保存"
       cancelText="取消"
       confirmLoading={saving}

@@ -48,6 +48,7 @@ import { useRunEnded } from '@core/hooks/useSessionChats';
 import { usePhoneSync } from '@core/hooks/usePhoneSync';
 import { useWorkspaces } from '@core/hooks/useWorkspaces';
 import { appBridge } from '@core/lib/bridge';
+import { CHAT_SCOPE_ID } from '@core/lib/chatScope';
 import { makeClient, type Conn } from '@core/lib/client';
 import { errorText } from '@core/lib/error';
 import { hasTurnOperation, isSkillLoaded } from '@core/lib/skillDraft';
@@ -399,7 +400,10 @@ export default function Chat({ conn, onDisconnect }: { conn: Conn; onDisconnect:
         {history(true)}
       </Drawer>
 
-      <div className="grid min-w-0 flex-1 grid-rows-[auto_1fr_auto] bg-(--bg)">
+      <div
+        id={CHAT_SCOPE_ID}
+        className="grid min-w-0 flex-1 grid-rows-[auto_1fr_auto] bg-(--bg) [contain:layout]"
+      >
         <header className="flex items-center justify-between gap-4 overflow-hidden border-b border-(--line) bg-(--bar) px-5 py-2.5 text-[13px] backdrop-blur-[10px] max-sm:px-3 max-sm:py-2">
           <Flex align="center" gap={10} className="min-w-0 flex-1 overflow-hidden">
             <Button

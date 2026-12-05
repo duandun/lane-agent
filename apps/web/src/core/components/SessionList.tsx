@@ -12,6 +12,7 @@ import {
 import type { SessionInfo } from '@lane/lane-protocol';
 import type { StoreApi } from 'zustand/vanilla';
 import type { WorkspaceSessions } from '../hooks/useWorkspaces';
+import { chatScopeContainer } from '../lib/chatScope';
 import { useSessionMetas } from '../hooks/useSessionChats';
 import type { SessionStoreState } from '../lib/sessionStore';
 import type { Workspace } from '../lib/workspaces';
@@ -163,6 +164,7 @@ export default function SessionList({
       okButtonProps: { danger: true },
       cancelText: '取消',
       centered: true,
+      getContainer: chatScopeContainer,
       onOk: () => onDeleteSession(session.id, session.location),
     });
   }
@@ -374,6 +376,7 @@ export default function SessionList({
       <Modal
         title={renaming?.kind === 'workspace' ? '重命名工作区' : '重命名会话'}
         open={!!renaming}
+        getContainer={chatScopeContainer}
         centered
         okText="保存"
         cancelText="取消"

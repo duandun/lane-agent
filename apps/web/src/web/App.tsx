@@ -9,6 +9,7 @@ import Companion from '@core/components/companion';
 import { viewRegistry } from '@core/components/ViewRenderer';
 import { useThemeMode } from '@core/hooks/useThemeMode';
 import { appBridge } from '@core/lib/bridge';
+import { chatScopeContainer } from '@core/lib/chatScope';
 import { DEFAULT_CONN, makeClient } from '@core/lib/client';
 import { useAppStore } from '@core/lib/store';
 import { darkTheme, lightTheme } from '@core/lib/theme';
@@ -114,7 +115,7 @@ export default function App() {
         <link rel="icon" type="image/svg+xml" href={favicon} />
       </Helmet>
       <XProvider theme={resolved === 'dark' ? darkTheme : lightTheme} locale={locale}>
-        <AntdApp component={false}>
+        <AntdApp component={false} message={{ getContainer: chatScopeContainer }}>
           {!ready ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-(--muted)">
               <Spin size="large" />

@@ -1,4 +1,5 @@
 import { Button, Modal, Space, Tag, Typography } from 'antd';
+import { chatScopeContainer } from '../lib/chatScope';
 import type { ViewComponentProps } from '../lib/views';
 
 /** 审批视图：待处理工具授权的弹窗。单次允许/拒绝，也可切到完全权限让后续调用不再询问。 */
@@ -9,6 +10,7 @@ export default function ApprovalView({ approval }: ViewComponentProps) {
   return (
     <Modal
       open
+      getContainer={chatScopeContainer}
       title={
         <Space>
           需要授权

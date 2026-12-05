@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { App as AntdApp, Button, Modal, Typography } from 'antd';
 import { MobileOutlined } from '@ant-design/icons';
+import { chatScopeContainer } from '../lib/chatScope';
 import { errorText } from '../lib/error';
 import { pairingActive, requestPhonePairing, type PhonePairing } from '../lib/phone';
 import { setLanCode, startLanAgent, stopLanAgent, subscribePhoneMessages } from '../lib/socket';
@@ -68,6 +69,7 @@ export default function PhoneConnect({ onMessage }: { onMessage: (text: string) 
       <Modal
         title="手机连接"
         open={open}
+        getContainer={chatScopeContainer}
         onCancel={() => setOpen(false)}
         footer={null}
         width={340}
