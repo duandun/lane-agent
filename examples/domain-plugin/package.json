@@ -5,11 +5,13 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json && bun run check",
+    "add": "bun run build && bun scripts/add-to-agent.mjs",
     "check": "bun scripts/check-renderer.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.build.json --noEmit"
   },
   "dependencies": {
     "@lane/lane-plugin": "workspace:*",
+    "commander": "^15.1.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {

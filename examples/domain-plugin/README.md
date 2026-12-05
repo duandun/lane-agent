@@ -19,9 +19,17 @@ bun run build
 
 产物是 `dist/plugin.js` 和 `dist/renderer.js`。构建后的检查会确认 renderer 没有残留 `react` / `antd` / `zod` / `react/jsx-runtime` 裸导入。
 
-## 加载
+## 一键加入 agent
 
-把 `lane.json.example` 的 `plugins.entries` 合并进你的 `lane.json`，把路径改成实际绝对路径或相对该 `lane.json` 的路径，然后重启内核：
+```bash
+bun run add                            # 先构建，再逐步询问写入位置
+bun run add --project ~/code/my-app    # 只对某个项目生效：<dir>/.lane/lane.json
+bun run add --config /path/to/lane.json
+```
+
+脚本会校验产物 manifest，把绝对路径按 module 去重写进 `plugins.entries`，其他配置原样保留。内核在启动时加载插件，需要重启桌面端或内核后生效。
+
+也可以手动合并 `lane.json.example` 的 `plugins.entries`，把路径改成实际绝对路径或相对该 `lane.json` 的路径，然后重启内核：
 
 ```json
 {
