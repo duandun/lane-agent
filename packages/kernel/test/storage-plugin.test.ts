@@ -1,10 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LanePlugin, StorageProvider } from '@lane/lane-plugin';
+import type {
+  LanePlugin,
+  SessionStore,
+  StorageOpenOptions,
+  StorageProvider,
+} from '@lane/lane-plugin';
 import { createLaneServer, issueToken } from '../src/server';
 import { createMemoryStorageProvider } from './support/memoryStorage';
 
@@ -42,9 +47,9 @@ async function start(plugins: LanePlugin[], configStorage?: string) {
   const configPath = join(root, 'lane.json');
   await writeFile(configPath, JSON.stringify(configStorage ? { storage: configStorage } : {}));
   const { token } = issueToken(60_000);
-  const app = await createLaneServer({
+  const { app } = await createLaneServer({
     token,
-    databasePath: join(root, 'lane.db'),
+    dataDir: root,
     configPath,
     defaultLocation: root,
     plugins,
@@ -97,4 +102,50 @@ describe('storage provider 选择', () => {
       '存储提供者 failing 初始化失败：boom'
     );
   });
+
+  it('没有 storageConfig 时只把 dataDir 交给 provider', async () => {
+    const { close, seen, root } = await probeStorage();
+    expect(seen).toEqual({ dataDir: root });
+    await close();
+  });
+
+  it('storageConfig 原样交给 provider，close 会关闭 store', async () => {
+    const storeClose = vi.fn();
+    const { close, seen, root } = await probeStorage({
+      storageConfig: { path: 'custom.db' },
+      storeClose,
+    });
+
+    expect(seen).toEqual({ dataDir: root, config: { path: 'custom.db' } });
+    await close();
+    expect(storeClose).toHaveBeenCalledOnce();
+  });
 });
+
+async function probeStorage(
+  options: { storageConfig?: unknown; storeClose?: () => void } = {}
+): Promise<{ close: () => Promise<void>; seen: StorageOpenOptions | undefined; root: string }> {
+  const root = await mkdtemp(join(tmpdir(), 'lane-storage-close-'));
+  const configPath = join(root, 'lane.json');
+  await writeFile(configPath, '{}');
+  const base = await createMemoryStorageProvider().open({ dataDir: root });
+  let seen: StorageOpenOptions | undefined;
+  const provider: StorageProvider = {
+    id: 'spy',
+    async open(openOptions) {
+      seen = openOptions;
+      return { ...base, close: options.storeClose ?? base.close } as SessionStore;
+    },
+  };
+  const { token } = issueToken(60_000);
+  const { close } = await createLaneServer({
+    token,
+    dataDir: root,
+    configPath,
+    defaultLocation: root,
+    storage: 'spy',
+    ...(options.storageConfig !== undefined ? { storageConfig: options.storageConfig } : {}),
+    plugins: [storagePlugin(provider)],
+  });
+  return { close, seen, root };
+}

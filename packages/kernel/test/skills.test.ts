@@ -152,9 +152,9 @@ describe('技能路由', () => {
     const configPath = join(root, 'lane.json');
     await writeFile(configPath, '{}');
     const { token } = issueToken(60_000);
-    const app = await createLaneServer({
+    const { app } = await createLaneServer({
       token,
-      databasePath: join(root, 'kernel.db'),
+      dataDir: root,
       configPath,
       defaultLocation: root,
       skillsRoot: join(root, 'skills'),

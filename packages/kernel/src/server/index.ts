@@ -47,13 +47,23 @@ import type { LaneServerOptions } from './types';
 export type { LaneServerOptions } from './types';
 export { issueToken } from './auth';
 
+export type LaneServer = {
+  app: Express;
+  /** 关闭插件宿主和存储；调用方负责先关 HTTP server。 */
+  close: () => Promise<void>;
+};
+
 /**
  * 创建挂好路由与中间件的 express app；不 listen，由调用方 app.listen(port)。
  * 每个请求的实现放在 ./routes 下的独立函数里，这个文件只负责装配。
  */
-export async function createLaneServer(opts: LaneServerOptions): Promise<Express> {
+export async function createLaneServer(opts: LaneServerOptions): Promise<LaneServer> {
   const app = express();
   const ctx = await createServerContext(opts);
+  const close = async (): Promise<void> => {
+    ctx.plugins.close();
+    await ctx.store.close();
+  };
 
   const cors = new Set(opts.cors ?? ['http://localhost:5173']);
   app.use((req, res, next) => {
@@ -128,5 +138,5 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     fail(res, 500, 'internal', '服务器内部错误');
   });
 
-  return app;
+  return { app, close };
 }

@@ -1,4 +1,5 @@
 import type { LanePlugin, PluginProfile } from '@lane/lane-plugin';
+import { SQLITE_STORAGE_ID } from '../storage/sqlite';
 import {
   createFileToolsPlugin,
   createLocalSkillPlugin,
@@ -32,6 +33,7 @@ export function builtinProfile(id: BuiltinProfileID): PluginProfile {
   if (id === 'headless') {
     return {
       id,
+      storage: SQLITE_STORAGE_ID,
       plugins: [
         ...fileTools(),
         createShellToolsPlugin(),
@@ -45,11 +47,13 @@ export function builtinProfile(id: BuiltinProfileID): PluginProfile {
   if (id === 'test') {
     return {
       id,
+      storage: SQLITE_STORAGE_ID,
       plugins: [...fileTools(), ...modelAndPolicy(), createSqliteStoragePlugin()],
     };
   }
   return {
     id,
+    storage: SQLITE_STORAGE_ID,
     plugins: [
       ...fileTools(),
       createShellToolsPlugin(),

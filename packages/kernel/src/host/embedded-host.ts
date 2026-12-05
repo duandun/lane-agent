@@ -33,9 +33,9 @@ export async function startLaneHost(input: LaneHostOptions): Promise<LaneHost> {
   }
 
   const { token } = issueToken(30 * 24 * 60 * 60 * 1000);
-  const app = await createLaneServer({
+  const { app, close: closeLaneServer } = await createLaneServer({
     token,
-    databasePath: join(input.dataDir, 'lane.db'),
+    dataDir: input.dataDir,
     configPath,
     defaultLocation: input.defaultLocation,
     cors: input.cors,
@@ -51,11 +51,13 @@ export async function startLaneHost(input: LaneHostOptions): Promise<LaneHost> {
   return {
     url,
     token,
-    close: () =>
-      new Promise<void>((resolve) => {
+    close: async () => {
+      await new Promise<void>((resolve) => {
         server.closeAllConnections();
         server.close(() => resolve());
-      }),
+      });
+      await closeLaneServer();
+    },
   };
 }
 

@@ -26,9 +26,9 @@ async function start(profile: BuiltinProfileID) {
   const configPath = join(root, 'lane.json');
   await writeFile(configPath, '{}\n');
   const { token } = issueToken(60_000);
-  const app = await createLaneServer({
+  const { app } = await createLaneServer({
     token,
-    databasePath: join(root, 'lane.db'),
+    dataDir: root,
     configPath,
     defaultLocation: root,
     profile,

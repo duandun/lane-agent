@@ -297,6 +297,8 @@ export type PluginHost = {
   setProfile(id: string | undefined): void;
   /** 卸载插件并撤销它的全部注册；id 不存在时返回 false。 */
   unload(id: string): boolean;
+  /** 关闭宿主：卸载全部插件并清空事件监听。 */
+  close(): void;
   /** 只读诊断快照。 */
   snapshot(): PluginSnapshot;
   /** 按 root/session 解析所有已加载插件的工具。 */
@@ -773,6 +775,11 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     return true;
   }
 
+  function close(): void {
+    for (const id of [...entries.keys()]) unload(id);
+    listeners.clear();
+  }
+
   function snapshot(): PluginSnapshot {
     return {
       apiVersion: PLUGIN_API_VERSION,
@@ -880,6 +887,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     loadProfile,
     setProfile,
     unload,
+    close,
     snapshot,
     resolveTools,
     models,
