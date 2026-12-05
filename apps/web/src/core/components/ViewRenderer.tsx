@@ -1,3 +1,4 @@
+import { Component, type ReactNode } from 'react';
 import type { ViewDescriptor } from '@lane/lane-protocol';
 import {
   ApprovalViewPropsSchema,
@@ -41,6 +42,26 @@ function ViewFallback({ descriptor }: { descriptor: ViewDescriptor }) {
       </pre>
     </div>
   );
+}
+
+/** 单个视图渲染失败时只降级自己，不影响同一活动组的其他视图。 */
+class ViewErrorBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('[view] 渲染失败', error);
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
 }
 
 /** 渲染端内置视图；surface 和 props schema 与内核注册的定义保持一致。 */
@@ -106,6 +127,11 @@ export default function ViewRenderer({
   }
   const Component = definition.component;
   return (
-    <Component descriptor={descriptor} status={status} question={question} approval={approval} />
+    <ViewErrorBoundary
+      key={`${descriptor.kind}@${descriptor.version}`}
+      fallback={<ViewFallback descriptor={descriptor} />}
+    >
+      <Component descriptor={descriptor} status={status} question={question} approval={approval} />
+    </ViewErrorBoundary>
   );
 }
