@@ -1,6 +1,12 @@
 #!/usr/bin/env bun
 // 把插件的构建产物注册进内核的 lane.json；内核在启动时加载，不支持热加载。
 import { Command } from 'commander';
+import {
+  PLUGIN_API_VERSION,
+  PluginManifestSchema,
+  addPluginEntry,
+  parseLaneConfigText,
+} from '@lane/lane-plugin';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -15,6 +21,8 @@ function fail(message) {
 
 function defaultConfigPath() {
   if (process.env.LANE_CONFIG) return process.env.LANE_CONFIG;
+  const portable = process.env.PORTABLE_EXECUTABLE_DIR;
+  if (portable) return join(portable, 'lane-agent-data', 'lane.json');
   const home = homedir();
   const desktop =
     process.platform === 'darwin'
@@ -78,9 +86,13 @@ const imported = await import(pathToFileURL(modulePath).href);
 const plugin = imported.default ?? imported;
 const manifest = plugin?.manifest;
 if (!manifest || typeof plugin.setup !== 'function') fail('产物默认导出不是 LanePlugin');
-if (manifest.apiVersion !== '1') fail(`插件 apiVersion 必须是 1，实际是 ${manifest.apiVersion}`);
-if (typeof manifest.id !== 'string' || !manifest.id) fail('manifest.id 不合法');
-if (!Array.isArray(manifest.kinds) || manifest.kinds.length === 0) fail('manifest.kinds 不能为空');
+const parsedManifest = PluginManifestSchema.safeParse(manifest);
+if (!parsedManifest.success) {
+  fail(`manifest 不合法：${parsedManifest.error.issues[0]?.message ?? '未知错误'}`);
+}
+if (manifest.apiVersion !== PLUGIN_API_VERSION) {
+  fail(`插件 apiVersion 必须是 ${PLUGIN_API_VERSION}，实际是 ${manifest.apiVersion}`);
+}
 const renderer = typeof manifest.renderer === 'string' ? manifest.renderer : undefined;
 
 const target = options.config
@@ -91,30 +103,18 @@ const target = options.config
 
 let config = {};
 try {
-  const raw = await readFile(target, 'utf8');
-  config = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
+  config = parseLaneConfigText(await readFile(target, 'utf8'));
 } catch (error) {
   if (error.code !== 'ENOENT') {
     fail(`${target} 无法读取或不是合法 JSON，未修改：${error.message}`);
   }
 }
-if (!config || typeof config !== 'object' || Array.isArray(config)) {
-  fail(`${target} 根节点不是对象，未修改`);
-}
 
-const plugins =
+const currentPlugins =
   config.plugins && typeof config.plugins === 'object' && !Array.isArray(config.plugins)
     ? config.plugins
-    : (config.plugins = {});
-const entries = Array.isArray(plugins.entries) ? plugins.entries : (plugins.entries = []);
-
-const entry = { module: modulePath };
-
-const index = entries.findIndex(
-  (item) => item && typeof item === 'object' && item.module === modulePath
-);
-if (index >= 0) entries[index] = { ...entries[index], ...entry };
-else entries.push(entry);
+    : {};
+config.plugins = addPluginEntry(currentPlugins, { module: modulePath });
 
 await mkdir(dirname(target), { recursive: true });
 await writeFile(target, `${JSON.stringify(config, null, 2)}\n`, 'utf8');

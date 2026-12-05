@@ -7,6 +7,7 @@ import type { StorageProvider } from './storage';
 
 export * from './storage';
 export * from './contracts';
+export * from './register';
 export type { Disposer } from './lifecycle';
 
 import type { ApprovalPolicy, SkillSource } from './contracts';
