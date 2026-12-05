@@ -156,14 +156,14 @@ export type SelectRunModelInput = {
   agent?: { model?: ModelRef };
   modelRef?: ModelRef;
   resolveModel?: ModelResolver;
-  supportsModel?: (entry: ModelEntry) => boolean;
   dev?: boolean;
 };
 
 /**
  * 一个入口决定本轮模型：
  * - 显式 ref（请求 / 角色 / lane.json）必须存在且能创建；
- * - 没有显式 ref 时，按目录顺序找第一个 supports 且 create 成功的条目。
+ * - 没有显式 ref 时，按目录顺序找第一个 create 成功的条目。
+ * resolveModel 由宿主提供，内部已经过滤 supports。
  */
 export function selectRunModel(input: SelectRunModelInput): ModelSelection {
   const entries = catalog(input.config);
@@ -178,7 +178,7 @@ export function selectRunModel(input: SelectRunModelInput): ModelSelection {
     return { ok: true, entry, model };
   }
 
-  for (const entry of supportedEntries(entries, input.supportsModel)) {
+  for (const entry of entries) {
     const model = input.resolveModel?.(entry, { dev: input.dev });
     if (model) return { ok: true, entry, model };
   }

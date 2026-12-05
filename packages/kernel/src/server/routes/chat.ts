@@ -131,7 +131,6 @@ export function chat(ctx: ServerContext): RequestHandler {
           skillIDs,
           instructionPaths: loaded.instructionPaths,
           resolveModel: ctx.plugins.resolveModel,
-          supportsModel: ctx.plugins.supportsModel,
           summarize: ctx.opts.summarize,
           resolveSkills: skillSource ? (ids, root) => skillSource.resolve(ids, root) : undefined,
           persistHistory: (next) => ctx.store.replaceMessages(sessionID, next),
