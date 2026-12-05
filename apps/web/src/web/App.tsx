@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState } from 'react';
+import { lazy, useEffect, useMemo, useState } from 'react';
 import { App as AntdApp, Spin } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import xZhCN from '@ant-design/x/locale/zh_CN';
@@ -62,9 +62,18 @@ export default function App() {
     };
   }, []);
 
+  // 视图插件挂在同一个内核端点上。切工作区只换目录，端点不变时不重载插件，
+  // 否则会短暂卸载 Chat，丢失侧栏展开状态和草稿。
+  const baseUrl = conn?.baseUrl;
+  const token = conn?.token;
+  const pluginHost = useMemo(
+    () => (baseUrl && token ? { baseUrl, token } : null),
+    [baseUrl, token]
+  );
+
   // 连接后先加载内核发现的视图插件，再渲染 Chat，保证历史消息一出现就能解析。
   useEffect(() => {
-    if (!conn) {
+    if (!pluginHost) {
       setPluginsReady(false);
       return;
     }
@@ -72,7 +81,7 @@ export default function App() {
     let dispose: (() => void) | undefined;
     const controller = new AbortController();
     setPluginsReady(false);
-    void loadHostViewPlugins(conn, {
+    void loadHostViewPlugins(pluginHost, {
       registry: viewRegistry,
       signal: controller.signal,
     })
@@ -97,7 +106,7 @@ export default function App() {
       controller.abort();
       dispose?.();
     };
-  }, [conn]);
+  }, [pluginHost]);
 
   return (
     <HelmetProvider>
