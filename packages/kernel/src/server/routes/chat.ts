@@ -1,11 +1,7 @@
 import { Readable } from 'node:stream';
 import { join } from 'node:path';
 import type { RequestHandler } from 'express';
-import {
-  createUIMessageStreamResponse,
-  experimental_createSteering,
-  safeValidateUIMessages,
-} from 'ai';
+import { createUIMessageStreamResponse, safeValidateUIMessages } from 'ai';
 import { MessageNotFoundError, type StoredSession } from '@lane/lane-plugin';
 import type { LaneMessage } from '@lane/lane-protocol';
 import { startChat } from '../../agent';
@@ -39,19 +35,10 @@ export function chat(ctx: ServerContext): RequestHandler {
       session = await ctx.store.createSession({ location, title: '新会话' });
       sessionID = session.id;
     }
-    const state = ctx.runningOf(sessionID);
-    if (state.running) return fail(res, 409, 'invalid-request', '会话正在运行', true);
-
     // 先同步占住运行位：等待期间到达的 /steer 才有对象可注入，也避免并发请求同时通过检查。
-    const abort = new AbortController();
-    state.running = true;
-    state.abort = abort;
-    state.steering = { current: experimental_createSteering() };
-    const finish = (): void => {
-      state.running = false;
-      state.abort = undefined;
-      state.steering = undefined;
-    };
+    const sessionRun = ctx.runs.begin(sessionID);
+    if (!sessionRun) return fail(res, 409, 'invalid-request', '会话正在运行', true);
+    const finish = (): void => sessionRun.end();
 
     try {
       // 信任边界交给 AI SDK：非法消息直接 400，而不是 500。
@@ -121,7 +108,7 @@ export function chat(ctx: ServerContext): RequestHandler {
             toolResolver: (context) => ctx.plugins.resolveTools(context),
             viewDefinitions: ctx.plugins.views(),
             requiresApproval: ctx.approvalOf(permissionMode),
-            abortSignal: abort.signal,
+            abortSignal: sessionRun.signal,
             dev: ctx.opts.dev,
           },
           config,
@@ -134,7 +121,7 @@ export function chat(ctx: ServerContext): RequestHandler {
           summarize: ctx.opts.summarize,
           resolveSkills: skillSource ? (ids, root) => skillSource.resolve(ids, root) : undefined,
           persistHistory: (next) => ctx.store.replaceMessages(sessionID, next),
-          steering: state.steering,
+          steering: sessionRun.steering,
         });
       } catch {
         finish();
@@ -168,7 +155,7 @@ export function chat(ctx: ServerContext): RequestHandler {
       else res.end();
       // 客户端中途断开（未正常收完）时中止本轮，避免会话卡在 running 状态。
       res.on('close', () => {
-        if (!res.writableEnded) abort.abort();
+        if (!res.writableEnded) sessionRun.abort();
       });
     } catch (error) {
       finish();

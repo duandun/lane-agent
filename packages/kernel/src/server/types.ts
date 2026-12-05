@@ -1,5 +1,5 @@
 import type { LanePlugin, PluginProfile, PluginSource } from '@lane/lane-plugin';
-import type { SteeringHolder, Summarizer } from '../agent';
+import type { Summarizer } from '../agent';
 import type { BuiltinProfileID } from '../plugins/profiles';
 
 export type LaneServerOptions = {
@@ -26,12 +26,4 @@ export type LaneServerOptions = {
   storageConfig?: unknown;
   /** dev 模式：模型调用失败时把上游原始错误返回给渲染端。 */
   dev?: boolean;
-};
-
-/** 运行态只放内存里的 abort/running，会话与消息本体都在存储 provider。 */
-export type Running = {
-  running: boolean;
-  abort?: AbortController;
-  /** 当前 generation 的追问入口；overflow 重试时由 startChat 换成新对象。 */
-  steering?: SteeringHolder;
 };
