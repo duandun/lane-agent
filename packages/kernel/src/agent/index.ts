@@ -50,6 +50,7 @@ import { readInstructions, type LaneConfig } from '../config';
 import { type ModelResolver } from './models';
 import { runWithOverflowRetry, type CompactionInfo } from './overflow';
 import { resolveRunTarget, type ChatSetupFailure } from './runTarget';
+import { viewsOfTool } from '@lane/lane-views';
 import { SkillNotFoundError } from './skills';
 import type { ResolvedSkill } from '@lane/lane-plugin';
 import type { KernelTool } from '../tools';
@@ -276,11 +277,12 @@ function attachToolViews(
     if (message.role !== 'assistant') continue;
     for (const part of message.parts) {
       if (!isToolUIPart(part) && !isDynamicToolUIPart(part)) continue;
-      const present = tools[getToolName(part)]?.present;
-      if (!present) continue;
+      const name = getToolName(part);
+      const output = part.state === 'output-available' ? part.output : undefined;
+      const present = tools[name]?.present;
       let produced: unknown;
       try {
-        produced = present(part.input, part.state === 'output-available' ? part.output : undefined);
+        produced = present ? present(part.input, output) : viewsOfTool(name, part.input, output);
       } catch {
         continue;
       }
