@@ -2,10 +2,12 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import type { ViewDescriptor } from '@lane/lane-protocol';
+import { isPluginLifecycle, pluginExportOf, runPluginSetup, type Disposer } from './lifecycle';
 import type { StorageProvider } from './storage';
 
 export * from './storage';
 export * from './contracts';
+export type { Disposer } from './lifecycle';
 
 import type { ApprovalPolicy, SkillSource } from './contracts';
 import { ApprovalPolicySchema, SkillSourceSchema } from './contracts';
@@ -93,9 +95,6 @@ export type Logger = {
   warn(...args: unknown[]): void;
   error(...args: unknown[]): void;
 };
-
-/** 撤销一次注册（工具、事件监听等）的函数；可重复调用。 */
-export type Disposer = () => void;
 
 /** 工具执行上下文；与内核 KernelTool 的形状一致。 */
 export type ToolContext = {
@@ -209,8 +208,8 @@ export type PluginContext = {
 export type LanePlugin = {
   /** 插件元数据和能力声明。 */
   manifest: PluginManifest;
-  /** 注册能力；当前只支持同步 setup，返回 Promise 会被拒绝并回滚。 */
-  setup(ctx: PluginContext, config: unknown): void | Promise<void>;
+  /** 注册能力；setup 必须同步，返回 Promise 会被拒绝并回滚。 */
+  setup(ctx: PluginContext, config: unknown): void;
   /** 卸载时清理插件自身资源；宿主的注册会先撤销。 */
   dispose?(): void;
 };
@@ -711,22 +710,20 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
 
     entry.setupAttempted = true;
     try {
-      const result = plugin.setup(context, resolvedConfig);
-      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
-        // 宿主当前不支持异步 setup；吞掉 rejection，避免 unhandled。
-        void Promise.resolve(result).catch((error) => {
+      runPluginSetup({
+        setup: () => plugin.setup(context, resolvedConfig),
+        disposers: entry.disposers,
+        dispose: () => disposePlugin(entry),
+        onAsyncError: (error) => {
           logger.error(`[plugin] ${manifest.id} 异步 setup 失败`, error);
-        });
-        throw new Error('插件 setup 暂不支持异步');
-      }
+        },
+      });
       emit('plugin/loaded', manifest.id);
       return { ok: true };
     } catch (cause) {
       const error = cause instanceof Error ? cause : new Error(String(cause));
-      for (const dispose of entry.disposers.splice(0).reverse()) dispose();
       entry.status = 'failed';
       entry.error = error;
-      disposePlugin(entry);
       logger.error(`[plugin] ${manifest.id} 加载失败`, error);
       emit('plugin/failed', manifest.id, error);
       return { ok: false, error };
@@ -929,12 +926,8 @@ function rendererPathOf(
 
 /** 模块默认导出（或自身）必须是带 manifest/setup 的插件。 */
 function resolvePluginExport(imported: unknown): LanePlugin {
-  const candidate = isRecord(imported) && 'default' in imported ? imported.default : imported;
-  if (
-    !isRecord(candidate) ||
-    !isRecord(candidate.manifest) ||
-    typeof candidate.setup !== 'function'
-  ) {
+  const candidate = pluginExportOf(imported);
+  if (!isPluginLifecycle(candidate) || !isRecord((candidate as { manifest?: unknown }).manifest)) {
     throw new Error('模块默认导出不是 LanePlugin');
   }
   return candidate as unknown as LanePlugin;

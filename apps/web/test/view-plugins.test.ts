@@ -82,6 +82,20 @@ describe('loadViewPlugins', () => {
     expect(registry.get('rolled-back', 1)).toBeUndefined();
   });
 
+  it('异步 setup 被拒绝并回滚', async () => {
+    const url = await fixture(
+      moduleSource(`${registerSource('async-card')}
+    return Promise.resolve();`)
+    );
+    const registry = createViewRegistry();
+
+    const results = await loadViewPlugins([{ module: url }], { registry });
+
+    expect(results[0]).toMatchObject({ status: 'failed' });
+    expect(results[0].error).toContain('插件 setup 暂不支持异步');
+    expect(registry.get('async-card', 1)).toBeUndefined();
+  });
+
   it('注入宿主 zod，用于声明 propsSchema', async () => {
     const url = await fixture(
       moduleSource(`api.register({

@@ -21,6 +21,7 @@ export default defineConfig({
       '@lane/lane-protocol': resolve('../../packages/lane-protocol/src/index.ts'),
       '@lane/lane-client': resolve('../../packages/lane-client/src/index.ts'),
       '@lane/lane-view-api': resolve('../../packages/lane-view-api/src/index.ts'),
+      '@lane/lane-plugin/lifecycle': resolve('../../packages/lane-plugin/src/lifecycle.ts'),
       '@lane/kernel': resolve('../../packages/kernel/src/index.ts'),
     },
   },

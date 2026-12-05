@@ -8,6 +8,7 @@ import type {
   ViewPluginApi,
   ViewPluginDefinition,
 } from '@lane/lane-view-api';
+import { isPluginLifecycle, pluginExportOf, runPluginSetup } from '@lane/lane-plugin/lifecycle';
 import type { ViewComponentProps, ViewRegistry } from './views';
 
 /** 宿主注入给插件的 UI 组件，保证和宿主共享同一个 antd 实例。 */
@@ -52,10 +53,6 @@ type PluginDiagnostics = {
   sources?: Array<{ id?: string; rendererUrl?: string }>;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -78,9 +75,7 @@ function validateDefinition(definition: ViewPluginDefinition): void {
 }
 
 function validatePlugin(candidate: unknown): ViewPlugin {
-  if (!isRecord(candidate) || typeof candidate.setup !== 'function') {
-    throw new Error('模块默认导出不是 ViewPlugin');
-  }
+  if (!isPluginLifecycle(candidate)) throw new Error('模块默认导出不是 ViewPlugin');
   return candidate as unknown as ViewPlugin;
 }
 
@@ -99,9 +94,7 @@ export async function loadViewPlugins(
     let plugin: ViewPlugin;
     try {
       const imported = await import(/* @vite-ignore */ source.module);
-      plugin = validatePlugin(
-        isRecord(imported) && 'default' in imported ? imported.default : imported
-      );
+      plugin = validatePlugin(pluginExportOf(imported));
     } catch (error) {
       results.push({
         ...(source.id ? { id: source.id } : {}),
@@ -136,19 +129,17 @@ export async function loadViewPlugins(
           return dispose;
         },
       };
-      await plugin.setup(api);
+      runPluginSetup({
+        setup: () => plugin.setup(api),
+        disposers,
+        dispose: () => plugin.dispose?.(),
+      });
       results.push({
         ...(source.id ? { id: source.id } : {}),
         module: source.module,
         status: 'loaded',
       });
     } catch (error) {
-      for (const dispose of disposers.splice(0).reverse()) dispose();
-      try {
-        plugin.dispose?.();
-      } catch {
-        // 失败回滚时插件的清理错误不再放大。
-      }
       results.push({
         ...(source.id ? { id: source.id } : {}),
         module: source.module,
