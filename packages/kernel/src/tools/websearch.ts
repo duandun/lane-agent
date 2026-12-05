@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { viewsOfTool } from '@lane/lane-views';
 import type { KernelTool } from './index';
 
 const EXA_MCP_URL = 'https://mcp.exa.ai/mcp';
@@ -183,9 +182,6 @@ export function makeWebSearchTool(
       'Search the web and return titles, URLs, and page snippets for current information',
     schema: webSearchSchema,
     requiresPermission: false,
-    present(input, output) {
-      return viewsOfTool('web_search', input, output);
-    },
     async execute(raw, ctx) {
       const { query, numResults } = webSearchSchema.parse(raw);
       const signal = ctx?.abortSignal

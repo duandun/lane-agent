@@ -3,7 +3,6 @@ import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import fg from 'fast-glob';
 import { z } from 'zod';
-import { viewsOfTool } from '@lane/lane-views';
 import { extractDocumentText } from './documents';
 
 import type { PluginTool, ToolContext } from '@lane/lane-plugin';
@@ -192,9 +191,6 @@ export function makeFileTools(
       description: 'Write content to a file in the workspace (overwrites)',
       schema: writeSchema,
       requiresPermission: true,
-      present(input, output) {
-        return viewsOfTool('write', input, output);
-      },
       async execute(input) {
         const { path: p, content } = writeSchema.parse(input);
         await writeFile(await resolveWithin(root, p), content, 'utf8');
@@ -207,9 +203,6 @@ export function makeFileTools(
         'Replace a unique, exact occurrence of oldString with newString in a workspace file',
       schema: editSchema,
       requiresPermission: true,
-      present(input, output) {
-        return viewsOfTool('edit', input, output);
-      },
       async execute(input) {
         const { path: p, oldString, newString } = editSchema.parse(input);
         if (!oldString) throw new Error('oldString 不能为空');
@@ -235,9 +228,6 @@ export function makeFileTools(
       description: 'Run a shell command in the workspace root',
       schema: bashSchema,
       requiresPermission: true,
-      present(input, output) {
-        return viewsOfTool('bash', input, output);
-      },
       async execute(input) {
         const { command } = bashSchema.parse(input);
         return runShell(command, { cwd: root });
@@ -249,9 +239,6 @@ export function makeFileTools(
         'Search workspace files line by line with a regex; returns matching files, line numbers, and text',
       schema: grepSchema,
       requiresPermission: false,
-      present(input, output) {
-        return viewsOfTool('grep', input, output);
-      },
       async execute(input) {
         const { pattern, path: p } = grepSchema.parse(input);
         const target = await resolveWithin(root, p ?? '.');
@@ -285,9 +272,6 @@ export function makeFileTools(
       description: 'List workspace files matching a glob pattern (forward-slash separated)',
       schema: globSchema,
       requiresPermission: false,
-      present(input, output) {
-        return viewsOfTool('glob', input, output);
-      },
       async execute(input) {
         const { pattern } = globSchema.parse(input);
         // glob 模式含通配段（如 **），不能 realpath，只做词法校验；结果由 fast-glob 以 cwd=root 产出，天然在 root 内。

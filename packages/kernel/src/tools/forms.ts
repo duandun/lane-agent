@@ -51,9 +51,6 @@ export function makeQuestionTool(sessionID: string, ask: AskForm): KernelTool {
       'Ask the user structured questions to clarify requirements, collect preferences, or choose between implementation directions. Each question may have options; the user can also type a custom answer. Put the recommended option first and append “（推荐）” to its label.',
     schema: QuestionInput,
     requiresPermission: false,
-    present(input) {
-      return viewsOfTool('question', input);
-    },
     async execute(raw, ctx) {
       const input = QuestionInput.parse(raw);
       if (!ctx?.toolCallId) throw new Error('question 工具缺少 toolCallId');
