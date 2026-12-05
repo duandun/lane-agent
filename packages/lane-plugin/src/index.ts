@@ -385,9 +385,15 @@ type CapabilityTypes = {
 
 type CapabilityKey = keyof CapabilityTypes;
 
+type PluginRegistryKey = 'tools' | 'models' | 'views' | 'policy' | 'skills' | 'storage';
+
 type CapabilityDefinition<T> = {
   /** 错误和诊断里的中文名。 */
   label: string;
+  /** PluginContext 上的注册表键。 */
+  contextKey: PluginRegistryKey;
+  /** 诊断快照里的复数键。 */
+  snapshotKey: string;
   /** 可选校验；返回要落库的值（例如 zod 解析后的副本）。 */
   validate?: (item: T) => T;
   /** 返回全局唯一键；有值时注册前扫描所有插件。 */
@@ -487,7 +493,10 @@ function labelOf(item: unknown, index: number): string {
 }
 
 function emptyRegistrations(): Record<CapabilityKey, unknown[]> {
-  return { tool: [], model: [], view: [], policy: [], 'skill-source': [], storage: [] };
+  return Object.fromEntries(CAPABILITY_KEYS.map((key) => [key, [] as unknown[]])) as Record<
+    CapabilityKey,
+    unknown[]
+  >;
 }
 
 function zodCapability<T>(schema: z.ZodType<T>, label: string): (item: T) => T {
@@ -506,12 +515,16 @@ function zodCapability<T>(schema: z.ZodType<T>, label: string): (item: T) => T {
 const CAPABILITIES = {
   tool: {
     label: '工具',
+    contextKey: 'tools',
+    snapshotKey: 'tools',
     unique: (item: ToolRegistration) => item.name,
     nameOf: (item: ToolRegistration) => item.name,
   },
-  model: { label: '模型适配器' },
+  model: { label: '模型适配器', contextKey: 'models', snapshotKey: 'models' },
   view: {
     label: '视图',
+    contextKey: 'views',
+    snapshotKey: 'views',
     validate: (item: KernelViewDefinition) => {
       const invalid = validateViewDefinition(item);
       if (invalid) throw invalid;
@@ -521,14 +534,20 @@ const CAPABILITIES = {
   },
   policy: {
     label: '策略',
+    contextKey: 'policy',
+    snapshotKey: 'policies',
     validate: zodCapability(ApprovalPolicySchema, '策略'),
   },
   'skill-source': {
     label: '技能来源',
+    contextKey: 'skills',
+    snapshotKey: 'skills',
     validate: zodCapability(SkillSourceSchema, '技能来源'),
   },
-  storage: { label: '存储提供者' },
+  storage: { label: '存储提供者', contextKey: 'storage', snapshotKey: 'storages' },
 } satisfies { [K in CapabilityKey]: CapabilityDefinition<CapabilityTypes[K]> };
+
+const CAPABILITY_KEYS = Object.keys(CAPABILITIES) as CapabilityKey[];
 
 /**
  * 批次内按 manifest.dependencies 做稳定拓扑排序。
@@ -694,27 +713,16 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
 
     const kinds = manifest.kinds;
     const allow = (capability: PluginKind) => allowsCapability(kinds, capability);
-    const context: PluginContext = {
-      tools: allow('tool')
-        ? capabilityRegistry<ToolRegistration>(entry, 'tool')
-        : denied(manifest.id, 'tool'),
-      models: allow('model')
-        ? capabilityRegistry<ModelAdapter>(entry, 'model')
-        : denied(manifest.id, 'model'),
-      views: allow('view')
-        ? capabilityRegistry<KernelViewDefinition>(entry, 'view')
-        : denied(manifest.id, 'view'),
-      policy: allow('policy')
-        ? capabilityRegistry<ApprovalPolicy>(entry, 'policy')
-        : denied(manifest.id, 'policy'),
-      skills: allow('skill-source')
-        ? capabilityRegistry<SkillSource>(entry, 'skill-source')
-        : denied(manifest.id, 'skill-source'),
-      storage: allow('storage')
-        ? capabilityRegistry<StorageProvider>(entry, 'storage')
-        : denied(manifest.id, 'storage'),
+    const registries = Object.fromEntries(
+      CAPABILITY_KEYS.map((key) => [
+        (CAPABILITIES[key] as CapabilityDefinition<unknown>).contextKey,
+        allow(key) ? capabilityRegistry(entry, key) : denied(manifest.id, key),
+      ])
+    ) as Record<PluginRegistryKey, Registry<unknown>>;
+    const context = {
+      ...registries,
       events: {
-        on(name, handler) {
+        on(name: string, handler: (...args: unknown[]) => void) {
           if (entry.status !== 'loaded' || entry.disposed) {
             throw new Error('插件已卸载，不能继续注册');
           }
@@ -741,7 +749,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       config: resolvedConfig,
       logger,
       permissions: manifest.permissions ?? [],
-    };
+    } as unknown as PluginContext;
 
     entry.setupAttempted = true;
     try {
@@ -831,14 +839,12 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
           kinds,
           status: entry.status,
           ...(entry.error ? { error: entry.error.message } : {}),
-          registrations: {
-            tools: names<ToolRegistration>(entry, 'tool'),
-            models: names<ModelAdapter>(entry, 'model'),
-            views: names<KernelViewDefinition>(entry, 'view'),
-            policies: names<ApprovalPolicy>(entry, 'policy'),
-            skills: names<SkillSource>(entry, 'skill-source'),
-            storages: names<StorageProvider>(entry, 'storage'),
-          },
+          registrations: Object.fromEntries(
+            CAPABILITY_KEYS.map((key) => [
+              (CAPABILITIES[key] as CapabilityDefinition<unknown>).snapshotKey,
+              names(entry, key),
+            ])
+          ),
           views: (entry.registrations.view as KernelViewDefinition[]).map(
             ({ kind, version, surface }) => ({ kind, version, surface })
           ),
