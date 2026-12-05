@@ -391,8 +391,8 @@ type CapabilityDefinition<T> = {
   label: string;
   /** PluginContext 上的注册表键。 */
   contextKey: PluginRegistryKey;
-  /** 诊断快照里的复数键。 */
-  snapshotKey: string;
+  /** 诊断快照里的键；默认与 contextKey 相同，复数形式不同时再指定。 */
+  snapshotKey?: string;
   /** 可选校验；返回要落库的值（例如 zod 解析后的副本）。 */
   validate?: (item: T) => T;
   /** 返回全局唯一键；有值时注册前扫描所有插件。 */
@@ -515,15 +515,13 @@ const CAPABILITIES = {
   tool: {
     label: '工具',
     contextKey: 'tools',
-    snapshotKey: 'tools',
     unique: (item: ToolRegistration) => item.name,
     nameOf: (item: ToolRegistration) => item.name,
   },
-  model: { label: '模型适配器', contextKey: 'models', snapshotKey: 'models' },
+  model: { label: '模型适配器', contextKey: 'models' },
   view: {
     label: '视图',
     contextKey: 'views',
-    snapshotKey: 'views',
     validate: (item: KernelViewDefinition) => {
       const invalid = validateViewDefinition(item);
       if (invalid) throw invalid;
@@ -540,7 +538,6 @@ const CAPABILITIES = {
   'skill-source': {
     label: '技能来源',
     contextKey: 'skills',
-    snapshotKey: 'skills',
     validate: zodCapability(SkillSourceSchema, '技能来源'),
   },
   storage: { label: '存储提供者', contextKey: 'storage', snapshotKey: 'storages' },
@@ -839,10 +836,10 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
           status: entry.status,
           ...(entry.error ? { error: entry.error.message } : {}),
           registrations: Object.fromEntries(
-            CAPABILITY_KEYS.map((key) => [
-              (CAPABILITIES[key] as CapabilityDefinition<unknown>).snapshotKey,
-              names(entry, key),
-            ])
+            CAPABILITY_KEYS.map((key) => {
+              const definition = CAPABILITIES[key] as CapabilityDefinition<unknown>;
+              return [definition.snapshotKey ?? definition.contextKey, names(entry, key)];
+            })
           ),
           views: (entry.registrations.view as KernelViewDefinition[]).map(
             ({ kind, version, surface }) => ({ kind, version, surface })
