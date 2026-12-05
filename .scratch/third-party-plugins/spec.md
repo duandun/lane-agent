@@ -65,7 +65,7 @@ Lane 的插件宿主目前只对内建插件友好。工具、模型、权限策
 
 ### manifest 与能力声明
 
-- `PluginManifest` 增加 `kinds: PluginKind[]`；保留 `kind` 作为兼容字段，新代码只写 `kinds`，两者同时存在时以 `kinds` 为准并拒绝空数组。
+- `PluginManifest` 使用 `kinds: PluginKind[]`（至少一个），不保留单一 `kind` 字段；空数组和只有 `kind` 的旧形状都拒绝加载。
 - 一个插件可同时声明 `tool`、`view`、`domain`。`domain` 是多能力领域包的标签，允许该插件注册 tools、views、policies、skill sources；它不新增注册表。
 - 宿主按 `kinds` 限制 `PluginContext`：只暴露声明允许的注册表，未声明能力的注册调用直接报错。
 - `permissions` 仍是声明和诊断信息，本期不做调用时强制或执行隔离。

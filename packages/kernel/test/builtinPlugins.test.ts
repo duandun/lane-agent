@@ -28,6 +28,9 @@ describe('内置工具插件', () => {
     expect(tools.read.requiresPermission).toBe(false);
     expect(tools.grep.requiresPermission).toBe(false);
     expect(tools.glob.requiresPermission).toBe(false);
+    expect(host.snapshot().plugins.find((item) => item.id === 'lane.tool.fs')?.kinds).toEqual([
+      'tool',
+    ]);
 
     host.unload('lane.tool.fs');
     expect(Object.keys(host.resolveTools({ root })).sort()).toEqual(['glob', 'grep']);

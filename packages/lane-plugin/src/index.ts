@@ -50,8 +50,8 @@ export const PluginManifestSchema = z.object({
   version: z.string().regex(VERSION_PATTERN, '插件版本不是 x.y.z'),
   /** 宿主插件 API 主版本；不匹配时拒绝加载。 */
   apiVersion: z.string(),
-  /** 插件类型。 */
-  kind: PluginKindSchema,
+  /** 插件声明的一个或多个能力，至少一个。 */
+  kinds: z.array(PluginKindSchema).min(1),
   /** 插件声明的能力权限。 */
   permissions: z.array(PermissionSchema).optional(),
   /** 插件配置的 zod schema；加载时用它校验 config。 */
@@ -65,6 +65,17 @@ export const PluginManifestSchema = z.object({
   dependencies: z.record(z.string(), z.string()).optional(),
 });
 export type PluginManifest = z.infer<typeof PluginManifestSchema>;
+
+/** domain 插件允许组合的能力；它本身不是注册表。 */
+const DOMAIN_CAPABILITIES: PluginKind[] = ['tool', 'view', 'policy', 'skill-source'];
+
+/** 判断插件是否允许使用某项能力。 */
+export function allowsCapability(kinds: PluginKind[], capability: PluginKind): boolean {
+  return (
+    kinds.includes(capability) ||
+    (kinds.includes('domain') && DOMAIN_CAPABILITIES.includes(capability))
+  );
+}
 
 /** 插件日志出口；宿主默认用 console。 */
 export type Logger = {
@@ -142,7 +153,7 @@ type Registry<T> = {
   list(): T[];
 };
 
-/** 插件在 setup 期间拿到的宿主上下文。 */
+/** 插件在 setup 期间拿到的宿主上下文；未在 manifest.kinds 声明的能力注册表会在注册时报错。 */
 export type PluginContext = {
   /** 工具注册表；工具名在同一宿主内唯一。 */
   tools: Registry<ToolRegistration>;
@@ -229,7 +240,7 @@ export type PluginStatus = 'loaded' | 'failed';
 export type PluginSnapshotEntry = {
   id: string;
   version: string;
-  kind: PluginKind;
+  kinds: PluginKind[];
   status: PluginStatus;
   /** 加载失败原因；loaded 时没有。 */
   error?: string;
@@ -429,6 +440,16 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     };
   }
 
+  /** 未声明能力的注册表：注册时给出明确错误，列出为空。 */
+  function denied<T>(pluginID: string, capability: PluginKind): Registry<T> {
+    return {
+      register: () => {
+        throw new Error(`插件 ${pluginID} 未声明 ${capability} 能力，不能注册`);
+      },
+      list: () => [],
+    };
+  }
+
   function load(plugin: LanePlugin, config?: unknown): PluginLoadResult {
     const manifest = plugin.manifest;
     const existing = entries.get(manifest.id);
@@ -471,25 +492,31 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     entries.set(manifest.id, entry);
 
     const toolsRegistry = registry(entry, entry.tools);
+    const kinds = manifest.kinds;
+    const allow = (capability: PluginKind) => allowsCapability(kinds, capability);
     const context: PluginContext = {
-      tools: {
-        register: (tool) => {
-          if (entry.tools.some((item) => item.name === tool.name)) {
-            throw new Error(`工具重复注册：${tool.name}`);
+      tools: allow('tool')
+        ? {
+            register: (tool) => {
+              if (entry.tools.some((item) => item.name === tool.name)) {
+                throw new Error(`工具重复注册：${tool.name}`);
+              }
+              const owner = [...entries.values()].find((other) =>
+                other.tools.some((item) => item.name === tool.name)
+              );
+              if (owner && owner !== entry) throw new Error(`工具重复注册：${tool.name}`);
+              return toolsRegistry.register(tool);
+            },
+            list: () => toolsRegistry.list(),
           }
-          const owner = [...entries.values()].find((other) =>
-            other.tools.some((item) => item.name === tool.name)
-          );
-          if (owner && owner !== entry) throw new Error(`工具重复注册：${tool.name}`);
-          return toolsRegistry.register(tool);
-        },
-        list: () => toolsRegistry.list(),
-      },
-      models: registry(entry, entry.models),
-      views: registry(entry, entry.views),
-      policy: registry(entry, entry.policies),
-      skills: registry(entry, entry.skills),
-      storage: registry(entry, entry.storages),
+        : denied(manifest.id, 'tool'),
+      models: allow('model') ? registry(entry, entry.models) : denied(manifest.id, 'model'),
+      views: allow('view') ? registry(entry, entry.views) : denied(manifest.id, 'view'),
+      policy: allow('policy') ? registry(entry, entry.policies) : denied(manifest.id, 'policy'),
+      skills: allow('skill-source')
+        ? registry(entry, entry.skills)
+        : denied(manifest.id, 'skill-source'),
+      storage: allow('storage') ? registry(entry, entry.storages) : denied(manifest.id, 'storage'),
       events: {
         on(name, handler) {
           if (entry.status !== 'loaded' || entry.disposed) {
@@ -574,21 +601,24 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     return {
       apiVersion: PLUGIN_API_VERSION,
       ...(currentProfile ? { profile: currentProfile } : {}),
-      plugins: [...entries.values()].map((entry) => ({
-        id: entry.plugin.manifest.id,
-        version: entry.plugin.manifest.version,
-        kind: entry.plugin.manifest.kind,
-        status: entry.status,
-        ...(entry.error ? { error: entry.error.message } : {}),
-        registrations: {
-          tools: entry.tools.map((item) => item.name),
-          models: entry.models.map(labelOf),
-          views: entry.views.map(labelOf),
-          policies: entry.policies.map(labelOf),
-          skills: entry.skills.map(labelOf),
-          storages: entry.storages.map(labelOf),
-        },
-      })),
+      plugins: [...entries.values()].map((entry) => {
+        const kinds = entry.plugin.manifest.kinds ?? [];
+        return {
+          id: entry.plugin.manifest.id,
+          version: entry.plugin.manifest.version,
+          kinds,
+          status: entry.status,
+          ...(entry.error ? { error: entry.error.message } : {}),
+          registrations: {
+            tools: entry.tools.map((item) => item.name),
+            models: entry.models.map(labelOf),
+            views: entry.views.map(labelOf),
+            policies: entry.policies.map(labelOf),
+            skills: entry.skills.map(labelOf),
+            storages: entry.storages.map(labelOf),
+          },
+        };
+      }),
     };
   }
 

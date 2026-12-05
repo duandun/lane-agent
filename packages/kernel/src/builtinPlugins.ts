@@ -13,7 +13,7 @@ export function createFileToolsPlugin(): LanePlugin {
       id: 'lane.tool.fs',
       version: '0.0.0',
       apiVersion: '1',
-      kind: 'tool',
+      kinds: ['tool'],
       permissions: ['fs.read', 'fs.write'],
     },
     setup(ctx) {
@@ -34,7 +34,7 @@ export function createShellToolsPlugin(): LanePlugin {
       id: 'lane.tool.shell',
       version: '0.0.0',
       apiVersion: '1',
-      kind: 'tool',
+      kinds: ['tool'],
       permissions: ['shell'],
     },
     setup(ctx) {
@@ -53,7 +53,7 @@ export function createPermissionPolicyPlugin(): LanePlugin {
       id: 'lane.policy.permission-mode',
       version: '0.0.0',
       apiVersion: '1',
-      kind: 'policy',
+      kinds: ['policy'],
       permissions: [],
     },
     setup(ctx) {
@@ -69,7 +69,7 @@ export function createLocalSkillPlugin(): LanePlugin {
       id: 'lane.skill.local',
       version: '0.0.0',
       apiVersion: '1',
-      kind: 'skill-source',
+      kinds: ['skill-source'],
       permissions: ['fs.read', 'fs.write'],
     },
     setup(ctx) {
@@ -85,7 +85,7 @@ export function createOpenAICompatibleModelPlugin(): LanePlugin {
       id: 'lane.model.openai-compatible',
       version: '0.0.0',
       apiVersion: '1',
-      kind: 'model',
+      kinds: ['model'],
       permissions: ['net'],
     },
     setup(ctx) {
@@ -101,7 +101,7 @@ export function createQuestionToolPlugin(): LanePlugin {
       id: 'lane.tool.question',
       version: '0.0.0',
       apiVersion: '1',
-      kind: 'tool',
+      kinds: ['tool'],
       permissions: [],
     },
     setup(ctx) {
@@ -121,7 +121,7 @@ export function createWebSearchToolsPlugin(): LanePlugin {
       id: 'lane.tool.web',
       version: '0.0.0',
       apiVersion: '1',
-      kind: 'tool',
+      kinds: ['tool'],
       permissions: ['net'],
     },
     setup(ctx) {
@@ -141,7 +141,7 @@ export function createSearchToolsPlugin(): LanePlugin {
       id: 'lane.tool.search',
       version: '0.0.0',
       apiVersion: '1',
-      kind: 'tool',
+      kinds: ['tool'],
       permissions: ['fs.read'],
     },
     setup(ctx) {
