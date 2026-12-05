@@ -96,6 +96,24 @@ describe('loadViewPlugins', () => {
     expect(registry.get('async-card', 1)).toBeUndefined();
   });
 
+  it('同一 kind 的多个版本按 kind@version 解析', async () => {
+    const url = await fixture(
+      moduleSource(`
+    api.register({ kind: 'multi-card', version: 1, surface: 'card', propsSchema: api.zod.object({}), render: () => null });
+    api.register({ kind: 'multi-card', version: 2, surface: 'activity', propsSchema: api.zod.object({}), render: () => null });
+      `)
+    );
+    const registry = createViewRegistry();
+    await loadViewPlugins([{ module: url }], { registry });
+
+    expect(resolveView(registry, { kind: 'multi-card', version: 1, props: {} })?.surface).toBe(
+      'card'
+    );
+    expect(resolveView(registry, { kind: 'multi-card', version: 2, props: {} })?.surface).toBe(
+      'activity'
+    );
+  });
+
   it('注入宿主 zod，用于声明 propsSchema', async () => {
     const url = await fixture(
       moduleSource(`api.register({

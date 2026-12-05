@@ -1,7 +1,7 @@
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
-import type { ViewDescriptor } from '@lane/lane-protocol';
+import { viewKey, type ViewDescriptor } from '@lane/lane-protocol';
 import { isPluginLifecycle, pluginExportOf, runPluginSetup, type Disposer } from './lifecycle';
 import type { StorageProvider } from './storage';
 
@@ -656,17 +656,16 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
             register: (view) => {
               const invalid = validateViewDefinition(view);
               if (invalid) throw invalid;
+              const key = viewKey(view.kind, view.version);
               const duplicate = (other: Entry) =>
-                other.views.some(
-                  (item) => item.kind === view.kind && item.version === view.version
-                );
+                other.views.some((item) => viewKey(item.kind, item.version) === key);
               if (duplicate(entry)) {
-                throw new Error(`视图重复注册：${view.kind}@${view.version}`);
+                throw new Error(`视图重复注册：${key}`);
               }
               const owner = [...entries.values()].find(
                 (other) => other !== entry && duplicate(other)
               );
-              if (owner) throw new Error(`视图重复注册：${view.kind}@${view.version}`);
+              if (owner) throw new Error(`视图重复注册：${key}`);
               return viewsRegistry.register(view);
             },
             list: () => viewsRegistry.list(),

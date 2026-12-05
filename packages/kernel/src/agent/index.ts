@@ -36,7 +36,7 @@ import type {
   LaneStep,
   ModelRef,
 } from '@lane/lane-protocol';
-import { ViewDescriptorSchema } from '@lane/lane-protocol';
+import { ViewDescriptorSchema, viewKey } from '@lane/lane-protocol';
 import { resolveAgent } from './agents';
 import { builtinSkillText } from './builtinSkills';
 import {
@@ -261,7 +261,9 @@ function attachToolViews(
   tools: Record<string, KernelTool>,
   definitions: KernelViewDefinition[]
 ): void {
-  const byKind = new Map(definitions.map((definition) => [definition.kind, definition]));
+  const byView = new Map(
+    definitions.map((definition) => [viewKey(definition.kind, definition.version), definition])
+  );
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const part of message.parts) {
@@ -278,12 +280,8 @@ function attachToolViews(
       if (!parsed.success) continue;
       // kind/version 必须已注册，props 必须通过对应 schema；坏描述符只跳过自己。
       const views = parsed.data.filter((view) => {
-        const definition = byKind.get(view.kind);
-        return (
-          definition &&
-          definition.version === view.version &&
-          definition.propsSchema.safeParse(view.props).success
-        );
+        const definition = byView.get(viewKey(view.kind, view.version));
+        return definition && definition.propsSchema.safeParse(view.props).success;
       });
       if (views.length === 0) continue;
       // AI SDK 的 toolMetadata 类型是 JSONObject；描述符来自 JSON 输入，可安全写入。

@@ -20,6 +20,11 @@ export const ViewDescriptorSchema = z.object({
 });
 export type ViewDescriptor = z.infer<typeof ViewDescriptorSchema>;
 
+/** 视图定义的唯一键；内核校验、插件注册和渲染端注册表共用。 */
+export function viewKey(kind: string, version: number): string {
+  return `${kind}@${version}`;
+}
+
 /** 文件 diff 视图的 props；diff 行由渲染端从两段文本计算。 */
 export type FileDiffViewProps = { path: string; oldText: string; newText: string };
 

@@ -15,6 +15,7 @@ export type {
 export {
   ViewActionSchema,
   ViewDescriptorSchema,
+  viewKey,
   FileDiffViewPropsSchema,
   TerminalViewPropsSchema,
   SearchMatchSchema,

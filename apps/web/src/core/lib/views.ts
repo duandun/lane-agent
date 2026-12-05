@@ -4,6 +4,7 @@ import {
   searchView,
   terminalView,
   ViewDescriptorSchema,
+  viewKey,
   webSearchView,
   type LaneForm,
   type ViewDescriptor,
@@ -55,10 +56,6 @@ export type ViewRegistry = {
   register(definition: ViewDefinition): () => void;
   get(kind: string, version: number): ViewDefinition | undefined;
 };
-
-function viewKey(kind: string, version: number): string {
-  return `${kind}@${version}`;
-}
 
 /** 渲染端注册表；同一 kind 的不同版本可以并存，解析时精确匹配。 */
 export function createViewRegistry(initial: ViewDefinition[] = []): ViewRegistry {
