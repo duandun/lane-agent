@@ -45,7 +45,7 @@ async function start(profile: BuiltinProfileID) {
     token,
     snapshot: (await res.json()) as {
       profile?: string;
-      plugins: Array<{ id: string }>;
+      plugins: Array<{ id: string; kinds?: string[] }>;
     },
   };
 }
@@ -66,6 +66,10 @@ describe('内置 profile', () => {
       'lane.tool.search',
       'lane.tool.shell',
       'lane.tool.web',
+    ]);
+    expect(snapshot.plugins.every((plugin) => (plugin.kinds?.length ?? 0) > 0)).toBe(true);
+    expect(snapshot.plugins.find((plugin) => plugin.id === 'lane.tool.fs')?.kinds).toEqual([
+      'tool',
     ]);
   });
 

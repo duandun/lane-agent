@@ -43,7 +43,7 @@ function modelPlugin(): LanePlugin {
       id: 'test.model',
       version: '0.1.0',
       apiVersion: '1',
-      kind: 'model',
+      kinds: ['model'],
       permissions: [],
     },
     setup(ctx) {

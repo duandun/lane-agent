@@ -30,7 +30,7 @@ function plugin(
       id,
       version: '0.1.0',
       apiVersion: PLUGIN_API_VERSION,
-      kind: 'tool',
+      kinds: ['tool'],
       permissions: [],
       ...manifest,
     },
@@ -203,7 +203,7 @@ describe('createPluginHost', () => {
         id: 'test.async',
         version: '0.1.0',
         apiVersion: PLUGIN_API_VERSION,
-        kind: 'tool',
+        kinds: ['tool'],
         permissions: [],
       },
       async setup(ctx) {
@@ -357,5 +357,75 @@ describe('profile 与配置分层', () => {
         c: { w: 1 },
       })
     ).toEqual({ a: { x: 1, y: 2 }, b: { z: 1 }, c: { w: 1 } });
+  });
+});
+
+describe('manifest kinds 与能力隔离', () => {
+  const silent = { debug() {}, info() {}, warn() {}, error() {} };
+
+  it('kinds 可同时声明 tool/view/domain', () => {
+    const host = createPluginHost({ logger: silent });
+    const loaded = host.load(
+      plugin(
+        'multi.cap',
+        (ctx) => {
+          ctx.tools.register({ name: 'multi-tool', create: () => tool('multi-tool') });
+          ctx.views.register({ kind: 'demo-card', version: 1 });
+          ctx.policy.register({ id: 'demo-policy' });
+          ctx.skills.register({ id: 'demo-skill' });
+        },
+        { kinds: ['tool', 'view', 'domain'] }
+      )
+    );
+
+    expect(loaded.ok).toBe(true);
+    const snapshot = host.snapshot().plugins[0];
+    expect(snapshot.kinds).toEqual(['tool', 'view', 'domain']);
+    expect(host.resolveTools({ root: '/tmp' })).toHaveProperty('multi-tool');
+    expect(snapshot.registrations).toMatchObject({
+      tools: ['multi-tool'],
+      views: ['demo-card'],
+      policies: ['demo-policy'],
+      skills: ['demo-skill'],
+    });
+  });
+
+  it('只有 kind 的旧 manifest 会被拒绝', () => {
+    const host = createPluginHost({ logger: silent });
+    const legacy = {
+      manifest: {
+        id: 'legacy',
+        version: '0.1.0',
+        apiVersion: PLUGIN_API_VERSION,
+        kind: 'tool',
+        permissions: [],
+      },
+      setup() {},
+    } as unknown as LanePlugin;
+
+    expect(host.load(legacy).ok).toBe(false);
+    expect(host.snapshot().plugins[0].status).toBe('failed');
+    expect(host.snapshot().plugins[0].kinds).toEqual([]);
+  });
+
+  it('空 kinds 被拒绝', () => {
+    const host = createPluginHost({ logger: silent });
+    const result = host.load(plugin('empty.kinds', () => {}, { kinds: [] }));
+    expect(result.ok).toBe(false);
+    expect(host.snapshot().plugins[0].status).toBe('failed');
+  });
+
+  it('未声明的能力注册会失败，且不影响其他插件', () => {
+    const host = createPluginHost({ logger: silent });
+    const result = host.load(
+      plugin('tool.only', (ctx) => {
+        ctx.models.register({ id: 'x', supports: () => true, create: () => undefined });
+      })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok ? '' : result.error.message).toContain('未声明 model 能力');
+    expect(host.snapshot().plugins.find((item) => item.id === 'tool.only')?.status).toBe('failed');
+    expect(host.load(plugin('healthy', () => {})).ok).toBe(true);
   });
 });

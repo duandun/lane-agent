@@ -18,7 +18,7 @@ function modelAdapterPlugin(create: (entry: any) => unknown): LanePlugin {
       id: 'test.model.adapter',
       version: '0.1.0',
       apiVersion: '1',
-      kind: 'model',
+      kinds: ['model'],
       permissions: [],
     },
     setup(ctx) {
@@ -1662,7 +1662,7 @@ describe('插件宿主', () => {
         id: 'test.echo',
         version: '0.1.0',
         apiVersion: '1',
-        kind: 'tool',
+        kinds: ['tool'],
         permissions: [],
       },
       setup(ctx) {
@@ -1735,7 +1735,7 @@ describe('插件宿主', () => {
         id: 'test.danger',
         version: '0.1.0',
         apiVersion: '1',
-        kind: 'tool',
+        kinds: ['tool'],
         permissions: ['shell'],
       },
       setup(ctx) {
@@ -1767,7 +1767,7 @@ describe('插件宿主', () => {
         id: 'test.model',
         version: '0.1.0',
         apiVersion: '1',
-        kind: 'model',
+        kinds: ['model'],
         permissions: [],
       },
       setup(ctx) {
