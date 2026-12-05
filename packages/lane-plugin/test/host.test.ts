@@ -145,7 +145,7 @@ describe('createPluginHost', () => {
       {
         kind: 'policy',
         setup: (ctx) => ctx.policy.register({ id: 'cap-policy', requiresApproval: () => false }),
-        snapshot: 'policies',
+        snapshot: 'policy',
         label: 'cap-policy',
       },
       {
@@ -164,7 +164,7 @@ describe('createPluginHost', () => {
         kind: 'storage',
         setup: (ctx) =>
           ctx.storage.register({ id: 'cap-storage', open: async () => ({}) as never }),
-        snapshot: 'storages',
+        snapshot: 'storage',
         label: 'cap-storage',
       },
     ];
@@ -490,7 +490,7 @@ describe('manifest kinds 与能力隔离', () => {
     expect(snapshot.registrations).toMatchObject({
       tools: ['multi-tool'],
       views: ['demo-card'],
-      policies: ['demo-policy'],
+      policy: ['demo-policy'],
       skills: ['demo-skill'],
     });
     expect(snapshot.views).toEqual([{ kind: 'demo-card', version: 1, surface: 'card' }]);
@@ -596,7 +596,7 @@ describe('manifest kinds 与能力隔离', () => {
       ).ok
     ).toBe(true);
     expect(host.storageProviders()).toEqual([provider]);
-    expect(host.snapshot().plugins[0].registrations.storages).toEqual(['demo.storage']);
+    expect(host.snapshot().plugins[0].registrations.storage).toEqual(['demo.storage']);
 
     host.unload('storage.provider');
     expect(host.storageProviders()).toEqual([]);

@@ -1726,7 +1726,7 @@ describe('插件宿主', () => {
     expect(webPlugin?.registrations.tools).toEqual(['web_search']);
     expect(questionPlugin?.registrations.tools).toEqual(['question']);
     expect(modelPlugin?.registrations.models).toEqual(['openai-compatible']);
-    expect(policyPlugin?.registrations.policies).toEqual(['permission-mode']);
+    expect(policyPlugin?.registrations.policy).toEqual(['permission-mode']);
     expect(skillPlugin?.registrations.skills).toEqual(['local']);
 
     const session = await createSession(baseUrl, token);
