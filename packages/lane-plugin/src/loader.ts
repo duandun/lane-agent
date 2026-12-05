@@ -5,7 +5,7 @@ import { isRecord, orderByDependencies } from './config';
 import type { PluginManifest } from './manifest';
 import type { PluginHost } from './host';
 import type { PluginStatus } from './entry';
-import type { LanePlugin } from './types';
+import type { LanePlugin, PluginProfile, ProfileLoadOptions, ProfileLoadResult } from './types';
 
 export type PluginSource =
   | { type: 'instance'; plugin: LanePlugin; config?: unknown }
@@ -85,6 +85,36 @@ function pluginConfigFor(id: string, sourceConfig: unknown, options: LoadPlugins
     out = isRecord(out) && isRecord(layer) ? { ...out, ...layer } : layer;
   }
   return out;
+}
+
+/** 把 profile 展开成实例来源；profile 只负责组合，不负责加载。 */
+export function expandProfile(profile: PluginProfile): PluginSource[] {
+  return profile.plugins.map((plugin) => ({ type: 'instance', plugin }));
+}
+
+/** profile 加载就是“展开 + loadPlugins”，结果按 profile 顺序映射。 */
+export async function loadProfilePlugins(
+  host: PluginHost,
+  profile: PluginProfile,
+  options: ProfileLoadOptions = {}
+): Promise<ProfileLoadResult> {
+  const results = await loadPlugins(host, expandProfile(profile), {
+    config: options.config,
+    profileConfig: profile.config,
+    runtime: options.runtime,
+    profile: profile.id,
+  });
+  return {
+    profile: profile.id,
+    loaded: results.flatMap((result) =>
+      result.status === 'loaded' && result.id ? [result.id] : []
+    ),
+    failed: results.flatMap((result) =>
+      result.status === 'failed'
+        ? [{ id: result.id ?? result.module, error: new Error(result.error ?? '插件加载失败') }]
+        : []
+    ),
+  };
 }
 
 type SourceNode = {

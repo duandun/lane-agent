@@ -1,6 +1,5 @@
 import { runPluginSetup } from './lifecycle';
 import { allowsCapability, satisfies, validateManifest, type PluginKind } from './manifest';
-import { mergePluginConfig, orderByDependencies } from './config';
 import { createRegistrations } from './registration';
 import { makeEntry, type Entry } from './entry';
 import { snapshotOf, type PluginSnapshot } from './diagnostics';
@@ -13,10 +12,7 @@ import type {
   Logger,
   ModelAdapter,
   PluginContext,
-  PluginProfile,
   PluginTool,
-  ProfileLoadOptions,
-  ProfileLoadResult,
   ToolRegistration,
   ToolRuntimeContext,
 } from './types';
@@ -27,8 +23,6 @@ export type PluginLoadResult = { ok: true } | { ok: false; error: Error };
 export type PluginHost = {
   /** 加载单个插件并校验 manifest/config/依赖；失败不会影响其他插件。 */
   load(plugin: LanePlugin, config?: unknown): PluginLoadResult;
-  /** 按 profile 加载插件，配置按 base → profile → runtime 合并后校验。 */
-  loadProfile(profile: PluginProfile, options?: ProfileLoadOptions): ProfileLoadResult;
   /** 只设置诊断用的当前 profile id，不加载插件。 */
   setProfile(id: string | undefined): void;
   /** 卸载插件并撤销它的全部注册；id 不存在时返回 false。 */
@@ -196,38 +190,6 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     }
   }
 
-  /**
-   * 按 profile 加载：配置按 base（全局+项目）→ profile → runtime 合并，
-   * 每个插件用合并后的配置走 load()；依赖在批次内做稳定拓扑排序。
-   */
-  function loadProfile(
-    profile: PluginProfile,
-    options: ProfileLoadOptions = {}
-  ): ProfileLoadResult {
-    currentProfile = profile.id;
-    const config = mergePluginConfig(options.config, profile.config, options.runtime);
-    const nodes = profile.plugins.map((plugin, index) => ({
-      index,
-      plugin,
-      manifest: plugin.manifest,
-    }));
-    const outcomes: Array<PluginLoadResult | undefined> = new Array(nodes.length);
-    for (const node of orderByDependencies(nodes)) {
-      outcomes[node.index] = load(node.plugin, config[node.plugin.manifest.id]);
-    }
-    const result: ProfileLoadResult = { profile: profile.id, loaded: [], failed: [] };
-    for (const [index, plugin] of profile.plugins.entries()) {
-      const outcome = outcomes[index];
-      if (outcome?.ok) result.loaded.push(plugin.manifest.id);
-      else
-        result.failed.push({
-          id: plugin.manifest.id,
-          error: outcome?.error ?? new Error('插件未加载'),
-        });
-    }
-    return result;
-  }
-
   function setProfile(id: string | undefined): void {
     currentProfile = id;
   }
@@ -327,7 +289,6 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
 
   return {
     load,
-    loadProfile,
     setProfile,
     unload,
     close,

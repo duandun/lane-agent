@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPluginHost } from '@lane/lane-plugin';
+import { createPluginHost, loadProfilePlugins } from '@lane/lane-plugin';
 import { VIEW_KINDS } from '@lane/lane-views';
 import {
   createFileToolsPlugin,
@@ -159,9 +159,9 @@ describe('内置策略与技能来源插件', () => {
 });
 
 describe('内置 profile 的视图定义', () => {
-  it('与 lane-protocol 的 VIEW_KINDS 一致', () => {
+  it('与 lane-protocol 的 VIEW_KINDS 一致', async () => {
     const host = createPluginHost();
-    const result = host.loadProfile(builtinProfile('desktop-local'));
+    const result = await loadProfilePlugins(host, builtinProfile('desktop-local'));
     expect(result.failed).toEqual([]);
 
     const views = new Map(host.views().map((view) => [view.kind, view]));
