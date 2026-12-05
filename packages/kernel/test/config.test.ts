@@ -89,6 +89,22 @@ describe('loadLaneConfig', () => {
     ]);
   });
 
+  it('同一模块的相对与绝对路径在合并后去重', async () => {
+    const { globalDir, location, globalPath } = await setup();
+    const shared = join(globalDir, 'shared-plugin.mjs');
+    await writeFile(
+      globalPath,
+      JSON.stringify({ plugins: { entries: [{ module: './shared-plugin.mjs' }] } })
+    );
+    await writeFile(
+      join(location, '.lane', 'lane.json'),
+      JSON.stringify({ plugins: { entries: [{ module: shared }] } })
+    );
+
+    const loaded = loadLaneConfig({ globalPath, location });
+    expect(loaded.config.plugins?.entries).toEqual([{ module: shared }]);
+  });
+
   it('非法 JSON 层被忽略，另一层仍生效', async () => {
     const { location, globalPath } = await setup();
     await writeFile(globalPath, '{ not json');

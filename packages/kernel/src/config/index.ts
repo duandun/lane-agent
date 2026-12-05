@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { mergePluginConfig } from '@lane/lane-plugin';
+import { mergePluginConfig, mergePluginEntries, parseLaneConfigText } from '@lane/lane-plugin';
 
 export type ModelConfig = {
   name?: string;
@@ -64,10 +64,6 @@ export type LoadedConfig = { config: LaneConfig; instructionPaths: string[] };
 
 type Layer = { config: LaneConfig; dir: string };
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
 /** 读一层配置；文件不存在视为空，解析失败只记日志。 */
 function readLayer(path: string): Layer | undefined {
   let raw: string;
@@ -79,9 +75,7 @@ function readLayer(path: string): Layer | undefined {
     return undefined;
   }
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isObject(parsed)) throw new Error('根节点不是对象');
-    return { config: parsed as LaneConfig, dir: dirname(path) };
+    return { config: parseLaneConfigText(raw) as LaneConfig, dir: dirname(path) };
   } catch (error) {
     console.error(`解析配置失败：${path}`, error instanceof Error ? error.message : error);
     return undefined;
@@ -143,13 +137,10 @@ export function mergePluginsConfig(
   extra: PluginsConfig | undefined
 ): PluginsConfig | undefined {
   if (!base && !extra) return undefined;
-  const entries = new Map<string, PluginEntryConfig>();
-  for (const entry of [...(base?.entries ?? []), ...(extra?.entries ?? [])]) {
-    entries.set(entry.module, entry);
-  }
+  const entries = mergePluginEntries(base?.entries, extra?.entries);
   const config = mergePluginConfig(base?.config, extra?.config);
   const out: PluginsConfig = {};
-  if (entries.size > 0) out.entries = [...entries.values()];
+  if (entries) out.entries = entries;
   if (Object.keys(config).length > 0) out.config = config;
   return Object.keys(out).length > 0 ? out : undefined;
 }
