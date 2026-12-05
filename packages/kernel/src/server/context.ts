@@ -7,13 +7,11 @@ import {
   type PluginSource,
   type PluginSourceResult,
   type SessionStore,
-  type SkillSource,
   type AskForm,
 } from '@lane/lane-plugin';
 import type { LaneFormAnswer, SessionInfo } from '@lane/lane-protocol';
 import { loadLaneConfig, type LaneConfig } from '../config';
 import { resolveLocation } from '../workspace/locations';
-import type { ModelResolver } from '../agent/models';
 import { resolveBuiltinProfile } from '../plugins/profiles';
 import { SQLITE_STORAGE_ID } from '../storage/sqlite';
 import type { KernelTool } from '../tools';
@@ -51,9 +49,7 @@ export type ServerContext = {
   cancelSessionForms(sessionID: string): void;
   locationOf(value: unknown): Promise<string>;
   configOf(location: string): LaneConfig;
-  skillSourceOf(): SkillSource | undefined;
   approvalOf(permissionMode: 'read-only' | 'workspace' | 'full'): (tool: KernelTool) => boolean;
-  resolveModel: ModelResolver;
   runningOf(id: string): Running;
   sessionInfo(id: string): Promise<SessionInfo | undefined>;
 };
@@ -182,18 +178,12 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
   const configOf = (location: string) =>
     loadLaneConfig({ globalPath: opts.configPath, location }).config;
 
-  /** 首个注册的技能来源；内置本地来源通常最先加载。 */
-  const skillSourceOf = (): SkillSource | undefined => plugins.skillSource();
-
   /** 策略选择规则由宿主拥有：同 id 后加载者覆盖，无匹配退回首个。 */
   const approvalOf = (permissionMode: 'read-only' | 'workspace' | 'full') => {
     const policy = plugins.policyFor('permission-mode');
     return (tool: KernelTool) =>
       policy ? policy.requiresApproval(tool, { permissionMode }) : tool.requiresPermission;
   };
-
-  /** 模型适配器选择规则由宿主拥有：后加载的 adapter 优先。 */
-  const resolveModel: ModelResolver = (entry, options) => plugins.resolveModel(entry, options);
 
   return {
     opts,
@@ -213,9 +203,7 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
     cancelSessionForms,
     locationOf,
     configOf,
-    skillSourceOf,
     approvalOf,
-    resolveModel,
     runningOf,
     sessionInfo,
   };
