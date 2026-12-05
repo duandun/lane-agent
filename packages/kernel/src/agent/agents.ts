@@ -1,5 +1,5 @@
 import type { AgentInfo, ModelRef } from '@lane/lane-protocol';
-import type { AgentConfig, LaneConfig } from './config';
+import type { AgentConfig, LaneConfig } from '../config';
 
 export type ResolvedAgent = {
   info: AgentInfo;

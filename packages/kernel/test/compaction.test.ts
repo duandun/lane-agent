@@ -7,7 +7,7 @@ import {
   isContextOverflow,
   shouldCompact,
   stripCompaction,
-} from '../src/compaction';
+} from '../src/agent/compaction';
 
 const msg = (id: string, text: string): LaneMessage => ({
   id,

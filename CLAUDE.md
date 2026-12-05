@@ -16,7 +16,7 @@ bun workspaces monorepo。桌面端已经换成 Lane 自研内核，不再依赖
 - `packages/lane-client` — 渲染端用的 v1 HTTP 客户端（`createLaneClient` / `LaneClient`），web 和 e2e 测试共用
 - `packages/protocol` — 手机同步协议（事件名、`PhoneMessage`、表单和限额）；web/mobile/desktop 局域网直连共用，`apps/server` 刻意不依赖它（部署时要能脱离 monorepo 独立 `npm ci`）
 
-桌面端是自包含的：Electron 用 `utilityProcess` 启动 `packages/kernel/src/embedded-host.ts`，内核监听 `127.0.0.1` 随机端口，渲染端只连它。旧 OpenCode 的包、配置、数据库和技能目录都不再读写，`lane.db` 从空库开始。
+桌面端是自包含的：Electron 用 `utilityProcess` 启动 `packages/kernel/src/host/embedded-host.ts`，内核监听 `127.0.0.1` 随机端口，渲染端只连它。旧 OpenCode 的包、配置、数据库和技能目录都不再读写，`lane.db` 从空库开始。
 
 ## Commands
 
@@ -67,19 +67,21 @@ npx tsc --noEmit -p apps/mobile/tsconfig.json
 ## Architecture
 
 - `packages/kernel/src/` — 内核，不含 UI：
-  - `server.ts` — Express app 与 `/v1` 路由；不 listen，由 `startLaneHost` 负责监听。
-  - `agent.ts` — `ToolLoopAgent`、`SYSTEM`、工具组装、权限模式、step 汇总、压缩触发、失败分类。
-  - `tools.ts` — read/write/edit/bash/grep/glob；`resolveWithin` 用词法校验 + realpath 防越界。
-  - `db.ts` — `node:sqlite`；session/message 表，消息按 `UIMessage` JSON 存，cursor 分页。
-  - `config.ts` / `models.ts` / `agents.ts` / `skills.ts` / `compaction.ts` / `forms.ts` / `websearch.ts` / `builtinSkills.ts` / `auth.ts` / `locations.ts`。`builtin-skills/*.md` 放内置技能正文（如 create-skill），构建时整目录复制到 bundle 旁，由 `builtinSkills.ts` 按 id 读取。
-  - `embedded-host.ts` — 同时是可执行宿主（监听 `process.parentPort`）和 `main.ts` 的启动器；`main.ts` 是手动 CLI。
+  - `server/` — `index.ts` 只做装配；`context.ts` 初始化插件/存储和共享运行态；`routes/*` 每个请求一个 handler。
+  - `agent/` — `index.ts`（`ToolLoopAgent`、`SYSTEM`、工具组装、权限模式、step 汇总、压缩触发、失败分类）、`compaction.ts`、`models.ts`、`agents.ts`、`skills.ts`、`policy.ts`、`builtinSkills.ts`、`defaults.ts`。`builtin-skills/*.md` 放内置技能正文（如 create-skill），构建时整目录复制到 bundle 旁，由 `builtinSkills.ts` 按 id 读取。
+  - `tools/` — `index.ts`（read/write/edit/bash/grep/glob；`resolveWithin` 用词法校验 + realpath 防越界）、`documents.ts`、`forms.ts`、`websearch.ts`。
+  - `storage/` — `node:sqlite` 的会话/消息 provider；消息按 `UIMessage` JSON 存，cursor 分页。
+  - `config/` — `index.ts` 读取/合并配置与指令，`api.ts` 配置写接口。
+  - `plugins/` — `builtinPlugins.ts` 内置插件，`profiles.ts` 内置 profile 组合。
+  - `workspace/` — `locations.ts` 工作区路径解析。
+  - `host/` — `embedded-host.ts` 是可执行宿主（监听 `process.parentPort`）和启动器，`main.ts` 是手动 CLI。
 - `apps/web/src/web/` — 渲染进程入口与页面：`App`（连接态切换）、`Connect`、`Chat`。
 - `apps/web/src/core/` — 渲染侧共用代码：`components/`、`hooks/`（`useLaneSession`、`useSessionChats`、`useLaneChat`、`useWorkspaces`、`useTrajectory`、`usePhoneSync`、`useThemeMode`、`useAttachments`）、`lib/`（`client`（包 `@lane/lane-client`）、`sessionStore`、`laneConfig`、`laneBlocks`、`sessionBootstrap`、`workspaces`、`store`、`socket`/`phone`、`bridge`、`blocks`、`trajectory`）、`styles.css`。所有内核请求都经 `makeClient(conn)` 返回的 `LaneClient`。
 - `apps/desktop/src/` — Electron 主进程（独立 tsconfig，NodeNext，`rootDir: src`）：`main.ts` 静态服务 + 窗口；`embedded.ts` 起内核 utilityProcess；`service.ts` 决定 `<userData>/lane` 数据目录和 CORS；`ipc/` 暴露 Node 能力；`phoneLan.ts` 局域网手机端点；`skill.ts` 安装 agent-desktop。
 - `apps/mobile/` — 手机页 `src/routes/phone.tsx`、监控页 `src/routes/index.tsx`；`src/lib/phoneSession.ts` 是模块级连接单例（切路由不重连、保持 LAN/中继/presence socket 和消息状态）；手机页固定一屏，只有消息区滚动，监控表格固定列宽后横向滚动；`vite.config.ts` 把 `/api`、`/socket.io` 代理到 6060。
 - `apps/server/src/server.js` — Express 5 + Socket.IO；事件名与限额在 `packages/protocol` 和这里各保留一份；`phone join` 支持 `presence: true`（只记在线状态、不进房间），供局域网直连设备出现在监控页。
 
-Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷入）用写死端口的本地 HTTP 服务（`http://localhost:5173`）提供给窗口，而不是 `file://`——内核 CORS 按 Origin 放行，固定 origin 才能一次配好。dev 下直接加载 Vite。`apps/desktop` 的 `build` 会先清空 `dist-electron`，再用 `bun build packages/kernel/src/embedded-host.ts --target node --outfile dist-electron/lane-host.mjs` 打包内核，最后 `tsc`。
+Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷入）用写死端口的本地 HTTP 服务（`http://localhost:5173`）提供给窗口，而不是 `file://`——内核 CORS 按 Origin 放行，固定 origin 才能一次配好。dev 下直接加载 Vite。`apps/desktop` 的 `build` 会先清空 `dist-electron`，再用 `bun build packages/kernel/src/host/embedded-host.ts --target node --outfile dist-electron/lane-host.mjs` 打包内核，最后 `tsc`。
 
 ### 数据流
 
@@ -151,7 +153,7 @@ Electron 生产环境把 `apps/desktop/dist/`（构建时从 `apps/web/dist` 拷
 - 运行中追问只在 step 边界生效：模型单步输出、工具执行和审批等待期间不会立即打断，等该 step 结束后的下一步才注入；本轮提前结束时未送达的追问由渲染端补发为普通消息。
 - 附件在发送时由 `useAttachments.commit()` 写入工作区根目录（同名自动加序号，单文件上限 100MB）。上传走分片接口：`POST /v1/files/uploads` 建任务，`/chunks` 每片 4MB base64（避免单次请求体过大），`/complete` 临时文件原子落到工作区；文件名清单作为 user 消息的第一个 text part（`providerMetadata.lane.kind = 'files'`，界面隐藏）放在正文首行给模型看，`metadata.files` 渲染成消息顶部的文件标签。
 - 没有 git 根归并：同一仓库的父子目录会显示为两个工作区；工作区重命名只存本地 localStorage，不跨设备同步。
-- 浏览器版必须手动启动内核并填 token；`packages/kernel/src/main.ts` 的 CORS 写死 `http://localhost:5173` / `http://127.0.0.1:5173`，部署到公网域名需要改 CORS 或用同源反向代理。
+- 浏览器版必须手动启动内核并填 token；`packages/kernel/src/host/main.ts` 的 CORS 写死 `http://localhost:5173` / `http://127.0.0.1:5173`，部署到公网域名需要改 CORS 或用同源反向代理。
 - 中继 `apps/server` 的连接码保存在内存，2 小时过期，服务重启后失效；`packages/protocol` 与 server 的事件名/限额两份定义必须一起改。
 - `node:sqlite` 需要较新的 Node（22.5+，部分 22.x 仍需 `--experimental-sqlite`）；Electron 自带运行时已满足。
 - 部署脚本：`apps/mobile/upload.sh` 上传源码 + `dist` 到 `/opt/lane-serve/web`；`apps/server/upload.sh` 上传源码到 `/opt/lane-serve/server`，服务器上仍用 `npm ci` + `pm2 restart lane-serve-api`。

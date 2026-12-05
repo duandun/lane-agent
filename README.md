@@ -121,7 +121,7 @@ bun run dev:mobile   # apps/mobile，http://localhost:3000
 bun run dev:welcome  # apps/welcome，http://localhost:3001
 ```
 
-> 手动内核的 CORS 在 `packages/kernel/src/main.ts` 里写死了 `http://localhost:5173` 和 `http://127.0.0.1:5173`。换端口或部署到公网域名时，需要改这里的 `cors` 或加同源反向代理。
+> 手动内核的 CORS 在 `packages/kernel/src/host/main.ts` 里写死了 `http://localhost:5173` 和 `http://127.0.0.1:5173`。换端口或部署到公网域名时，需要改这里的 `cors` 或加同源反向代理。
 
 ## 配置
 
@@ -212,7 +212,7 @@ bun run electron:package:win:portable  # 同上，出 Windows x64 免安装版
 
 主进程用 TypeScript（`apps/desktop/src/*.ts`），`electron:*` 脚本会先清理并编译到 `apps/desktop/dist-electron/` 再启动或打包；该目录不进 git。只编译主进程和内核宿主用 `bun run build:app`。
 
-本地内核由 `packages/kernel` 提供：`apps/desktop` 的 `build` 用 `bun build` 把 `packages/kernel/src/embedded-host.ts` 打成 `dist-electron/lane-host.mjs`，主进程通过 `utilityProcess` 启动它。内核监听 `127.0.0.1` 的随机端口，每次启动签发新 Bearer token，渲染端通过 `service:local` IPC 拿到 `{ url, token }`。agent 因此在本机执行，agent-desktop skill 和 CLI 都能直接用。
+本地内核由 `packages/kernel` 提供：`apps/desktop` 的 `build` 用 `bun build` 把 `packages/kernel/src/host/embedded-host.ts` 打成 `dist-electron/lane-host.mjs`，主进程通过 `utilityProcess` 启动它。内核监听 `127.0.0.1` 的随机端口，每次启动签发新 Bearer token，渲染端通过 `service:local` IPC 拿到 `{ url, token }`。agent 因此在本机执行，agent-desktop skill 和 CLI 都能直接用。
 
 生产环境把 dist 打进安装包，Electron 用固定的本地 HTTP 服务（`http://localhost:5173`）加载它，因为 Lane 内核按 Origin 放行 CORS，固定 origin 才能一次配好。5173 被占用时静态服务会直接报错（不退回随机端口）。浏览器版连接页会提示手动启动内核的命令。
 
@@ -238,7 +238,7 @@ bun run electron:package:win:portable  # 同上，出 Windows x64 免安装版
 1. Vercel → Add New Project → 导入本仓库，Root Directory 设为 `apps/welcome`，按上表配置。
 2. 再 Add New Project 一次，导入本仓库，Root Directory 设为 `apps/web`。
 3. 分别绑定域名，并确认 Project Settings 里的 “Include source files outside of the Root Directory in the Build Step” 已勾选（否则根 `package.json`、`bun.lock`、`packages/lane-protocol` 不会进入构建）。
-4. 线上页面要连你的内核时，内核必须显式放行该页面 origin。当前手动内核的 CORS 写在 `packages/kernel/src/main.ts`，只允许 `localhost:5173`；部署公网 Web 前把它改成你的域名，或用同源反向代理。
+4. 线上页面要连你的内核时，内核必须显式放行该页面 origin。当前手动内核的 CORS 写在 `packages/kernel/src/host/main.ts`，只允许 `localhost:5173`；部署公网 Web 前把它改成你的域名，或用同源反向代理。
 5. `apps/web` 没有 URL 路由，不需要 SPA rewrite。
 
 ## 手机端与中继服务
@@ -302,7 +302,7 @@ nginx 需要：
 
 **2. CORS 必须显式放行前端 origin**
 
-Lane 内核默认只允许 `http://localhost:5173` 和 `http://127.0.0.1:5173`。换 Vite 端口、用局域网访问或部署线上域名时，必须在 `packages/kernel/src/main.ts` 的 `cors` 里放行对应 origin（协议 + 主机 + 端口，不带路径和尾斜杠），或者用同源反向代理。
+Lane 内核默认只允许 `http://localhost:5173` 和 `http://127.0.0.1:5173`。换 Vite 端口、用局域网访问或部署线上域名时，必须在 `packages/kernel/src/host/main.ts` 的 `cors` 里放行对应 origin（协议 + 主机 + 端口，不带路径和尾斜杠），或者用同源反向代理。
 
 **3. 权限审批默认是单次的，可切到完全权限**
 

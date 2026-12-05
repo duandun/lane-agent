@@ -9,8 +9,8 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AgentWrite, LaneErrorBody, ModelPatch, ModelWrite } from '@lane/lane-protocol';
-import { mergeAgents, mergeProviders, type LaneConfig } from './config';
-import { DEFAULT_AGENTS, LANE_IDENTITY } from './defaults';
+import { mergeAgents, mergeProviders, type LaneConfig } from './index';
+import { DEFAULT_AGENTS, LANE_IDENTITY } from '../agent/defaults';
 
 type JsonObject = Record<string, unknown>;
 

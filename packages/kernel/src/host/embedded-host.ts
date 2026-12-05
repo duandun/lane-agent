@@ -1,8 +1,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
-import { issueToken } from './auth';
-import { createLaneServer } from './server';
+import { issueToken } from '../server/auth';
+import { createLaneServer } from '../server';
 
 export type LaneHostOptions = {
   dataDir: string;

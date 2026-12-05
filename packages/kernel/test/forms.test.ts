@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { makeQuestionTool, toAnswers, toLaneForm, type QuestionInputType } from '../src/forms';
+import {
+  makeQuestionTool,
+  toAnswers,
+  toLaneForm,
+  type QuestionInputType,
+} from '../src/tools/forms';
 
 const input: QuestionInputType = {
   questions: [

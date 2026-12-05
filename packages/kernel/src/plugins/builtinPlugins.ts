@@ -7,13 +7,13 @@ import {
   TerminalViewPropsSchema,
   WebViewPropsSchema,
 } from '@lane/lane-protocol';
-import { makeQuestionTool, type AskForm } from './forms';
-import { openAICompatibleModelAdapter } from './models';
-import { permissionModePolicy } from './policy';
-import { localSkillSource } from './skills';
-import { sqliteStorageProvider } from './storage/sqlite';
-import { makeFileTools } from './tools';
-import { makeWebSearchTool } from './websearch';
+import { makeQuestionTool, type AskForm } from '../tools/forms';
+import { openAICompatibleModelAdapter } from '../agent/models';
+import { permissionModePolicy } from '../agent/policy';
+import { localSkillSource } from '../agent/skills';
+import { sqliteStorageProvider } from '../storage/sqlite';
+import { makeFileTools } from '../tools';
+import { makeWebSearchTool } from '../tools/websearch';
 
 /** 内置存储插件：SQLite provider；启动时由配置/profile 选择。 */
 export function createSqliteStoragePlugin(): LanePlugin {

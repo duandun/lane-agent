@@ -5,7 +5,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLaneServer, issueToken } from '../src/server';
-import { builtinProfile, type BuiltinProfileID } from '../src/profiles';
+import { builtinProfile, type BuiltinProfileID } from '../src/plugins/profiles';
 
 const servers: Server[] = [];
 

@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SaveSkillInput, SaveSkillResult, SkillEntry, SkillSource } from '@lane/lane-plugin';
-import { resolveWithin } from './tools';
+import { resolveWithin } from '../tools';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_BODY = 256 * 1024;
