@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   createPluginHost,
+  loadProfilePlugins,
   mergePluginConfig,
   PLUGIN_API_VERSION,
   type LanePlugin,
@@ -399,7 +400,7 @@ describe('profile 与配置分层', () => {
   const silent = { debug() {}, info() {}, warn() {}, error() {} };
   const configSchema = z.object({ value: z.string() });
 
-  it('按 base → profile → runtime 合并插件配置，并记录 profile', () => {
+  it('按 base → profile → runtime 合并插件配置，并记录 profile', async () => {
     const seen: Record<string, unknown> = {};
     const make = (id: string) =>
       plugin(
@@ -411,7 +412,8 @@ describe('profile 与配置分层', () => {
       );
 
     const host = createPluginHost({ logger: silent });
-    const result = host.loadProfile(
+    const result = await loadProfilePlugins(
+      host,
       {
         id: 'test',
         plugins: [make('p.one'), make('p.two')],
@@ -428,9 +430,10 @@ describe('profile 与配置分层', () => {
     expect(host.snapshot().profile).toBe('test');
   });
 
-  it('单个插件的合并配置不合法时只禁用该插件', () => {
+  it('单个插件的合并配置不合法时只禁用该插件', async () => {
     const host = createPluginHost({ logger: silent });
-    const result = host.loadProfile(
+    const result = await loadProfilePlugins(
+      host,
       {
         id: 'test',
         plugins: [
@@ -719,7 +722,7 @@ describe('跨插件选择规则', () => {
     expect(host.skillSource()?.id).toBe('first');
   });
 
-  it('loadProfile 按依赖顺序加载，声明顺序不影响', () => {
+  it('loadProfile 按依赖顺序加载，声明顺序不影响', async () => {
     const host = createPluginHost({ logger: silent });
     const seen: string[] = [];
     const dependency = plugin('dep.base', () => {
@@ -733,18 +736,18 @@ describe('跨插件选择规则', () => {
       { dependencies: { 'dep.base': '^0.1.0' } }
     );
 
-    const result = host.loadProfile({ id: 'test', plugins: [dependent, dependency] });
+    const result = await loadProfilePlugins(host, { id: 'test', plugins: [dependent, dependency] });
 
     expect(seen).toEqual(['dep', 'user']);
     expect(result.failed).toEqual([]);
   });
 
-  it('循环依赖不会无限递归，两个插件都失败', () => {
+  it('循环依赖不会无限递归，两个插件都失败', async () => {
     const host = createPluginHost({ logger: silent });
     const a = plugin('cycle.a', () => {}, { dependencies: { 'cycle.b': '^0.1.0' } });
     const b = plugin('cycle.b', () => {}, { dependencies: { 'cycle.a': '^0.1.0' } });
 
-    const result = host.loadProfile({ id: 'test', plugins: [a, b] });
+    const result = await loadProfilePlugins(host, { id: 'test', plugins: [a, b] });
 
     expect(result.failed.map((item) => item.id).sort()).toEqual(['cycle.a', 'cycle.b']);
   });

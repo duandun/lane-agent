@@ -1,24 +1,28 @@
 import type { RequestHandler } from 'express';
-import { createPluginHost } from '@lane/lane-plugin';
+import { createPluginHost, loadProfilePlugins } from '@lane/lane-plugin';
 import { resolveBuiltinProfile } from '../../plugins/profiles';
 import type { ServerContext } from '../context';
-import { fail } from '../http';
+import { fail, route } from '../http';
 
 export function listPlugins(ctx: ServerContext): RequestHandler {
-  return (req, res) => {
+  return route(async (req, res) => {
     const requested = typeof req.query.profile === 'string' ? req.query.profile : undefined;
     if (!requested) {
-      return res.json({
+      res.json({
         ...ctx.plugins.snapshot(),
         sources: ctx.sourceDiagnostics,
         storage: ctx.storageID,
       });
+      return;
     }
     // 诊断指定 profile 时在临时宿主里加载一遍，拿到实际状态和注册项后丢弃。
     const profile = resolveBuiltinProfile(requested);
-    if (!profile) return fail(res, 404, 'not-found', '未知插件 profile');
+    if (!profile) {
+      fail(res, 404, 'not-found', '未知插件 profile');
+      return;
+    }
     const inspect = createPluginHost();
-    inspect.loadProfile(profile, {
+    await loadProfilePlugins(inspect, profile, {
       config: ctx.pluginBaseConfig,
       runtime: ctx.opts.pluginConfig,
     });
@@ -32,7 +36,7 @@ export function listPlugins(ctx: ServerContext): RequestHandler {
         status: snapshot.plugins.find((item) => item.id === plugin.manifest.id)?.status ?? 'failed',
       })),
     });
-  };
+  });
 }
 
 /** 插件 renderer 资源：只服务启动配置里声明过的本地文件，带鉴权和 CORS。 */

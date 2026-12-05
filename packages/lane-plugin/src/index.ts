@@ -35,6 +35,6 @@ export type { PluginHost, PluginLoadResult } from './host';
 export type { PluginSnapshot, PluginSnapshotEntry } from './diagnostics';
 export type { PluginStatus } from './entry';
 
-export { loadPlugins } from './loader';
+export { loadPlugins, loadProfilePlugins } from './loader';
 export { mergePluginConfig } from './config';
 export type { LoadPluginsOptions, PluginSource, PluginSourceResult } from './loader';
