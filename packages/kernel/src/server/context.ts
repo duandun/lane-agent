@@ -16,7 +16,8 @@ import { resolveBuiltinProfile } from '../plugins/profiles';
 import { SQLITE_STORAGE_ID } from '../storage/sqlite';
 import type { KernelTool } from '../tools';
 import { toInfo } from './helpers';
-import type { LaneServerOptions, Running } from './types';
+import { createRunRegistry, type RunRegistry } from './runs';
+import type { LaneServerOptions } from './types';
 
 export type PendingUpload = {
   target: string;
@@ -40,7 +41,6 @@ export type ServerContext = {
   sourceDiagnostics: Array<PluginSourceResult & { rendererUrl?: string }>;
   rendererPaths: Map<string, string>;
   skillsRoot: string;
-  running: Map<string, Running>;
   uploads: Map<string, PendingUpload>;
   uploadMaxBytes: number;
   forms: Map<string, PendingForm>;
@@ -50,7 +50,7 @@ export type ServerContext = {
   locationOf(value: unknown): Promise<string>;
   configOf(location: string): LaneConfig;
   approvalOf(permissionMode: 'read-only' | 'workspace' | 'full'): (tool: KernelTool) => boolean;
-  runningOf(id: string): Running;
+  runs: RunRegistry;
   sessionInfo(id: string): Promise<SessionInfo | undefined>;
 };
 
@@ -130,7 +130,7 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
   }
 
   const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents', 'skills');
-  const running = new Map<string, Running>();
+  const runs = createRunRegistry();
   const uploads = new Map<string, PendingUpload>();
   const uploadMaxBytes = 100 * 1024 * 1024;
   const forms = new Map<string, PendingForm>();
@@ -160,16 +160,6 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
   const locationOf = (value: unknown): Promise<string> =>
     resolveLocation(typeof value === 'string' && value ? value : opts.defaultLocation);
 
-  /** 取 id 对应的运行态（懒创建），chat/interrupt/delete 共用。 */
-  const runningOf = (id: string): Running => {
-    let state = running.get(id);
-    if (!state) {
-      state = { running: false };
-      running.set(id, state);
-    }
-    return state;
-  };
-
   const sessionInfo = async (id: string): Promise<SessionInfo | undefined> => {
     const session = await store.getSession(id);
     return session ? toInfo(session) : undefined;
@@ -194,7 +184,7 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
     sourceDiagnostics,
     rendererPaths,
     skillsRoot,
-    running,
+    runs,
     uploads,
     uploadMaxBytes,
     forms,
@@ -204,7 +194,6 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
     locationOf,
     configOf,
     approvalOf,
-    runningOf,
     sessionInfo,
   };
 }

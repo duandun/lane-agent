@@ -10,17 +10,13 @@ export function steer(ctx: ServerContext): RequestHandler {
     if (!(await ctx.store.getSession(id))) return fail(res, 404, 'not-found', '会话不存在');
     const parsed = SteerRequestSchema.safeParse(req.body ?? {});
     if (!parsed.success) return fail(res, 400, 'invalid-request', 'steer 格式不合法');
-    const state = ctx.runningOf(id);
-    if (!state.running || !state.steering) {
-      return fail(res, 409, 'invalid-request', '会话未在运行', true);
-    }
-    void state.steering.current
-      .steer(parsed.data.text, parsed.data.id ? { id: parsed.data.id } : undefined)
-      .then((outcome) => {
-        if (outcome.type === 'not-delivered') {
-          console.warn('追问未送达:', outcome.reason);
-        }
-      });
+    const run = ctx.runs.get(id);
+    if (!run) return fail(res, 409, 'invalid-request', '会话未在运行', true);
+    void run.steer(parsed.data.text, parsed.data.id).then((outcome) => {
+      if (outcome.type === 'not-delivered') {
+        console.warn('追问未送达:', outcome.reason);
+      }
+    });
     res.status(202).json({ ok: true });
   });
 }
