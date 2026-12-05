@@ -307,13 +307,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   };
   const kernelTools: Record<string, KernelTool> = {};
   // 插件工具按本轮上下文解析；静态工具最后合并，便于测试覆盖。
-  const resolved = scope.toolResolver?.({
-    root: scope.root,
-    sessionID: scope.sessionID,
-    webSearchKey: scope.webSearchKey,
-    deepseekSearchKey: scope.deepseekSearchKey,
-    askForm: scope.askForm,
-  });
+  const resolved = scope.toolResolver?.(scope);
   Object.assign(kernelTools, resolved, scope.tools);
   const requiresApproval =
     scope.requiresApproval ?? ((tool: KernelTool) => tool.requiresPermission);
