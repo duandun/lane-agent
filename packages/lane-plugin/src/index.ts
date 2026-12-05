@@ -874,13 +874,14 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     return list<ModelAdapter>('model');
   }
 
-  /** 后加载的 adapter 优先；与 models() 的加载顺序相反。 */
+  /** 后加载且声明 supports 的 adapter 优先；与 models() 的加载顺序相反。 */
   function resolveModel<TEntry, TModel>(
     entry: TEntry,
     options: { dev?: boolean }
   ): TModel | undefined {
     const adapters = models() as Array<ModelAdapter<TEntry, TModel>>;
     for (let i = adapters.length - 1; i >= 0; i--) {
+      if (!adapters[i].supports(entry)) continue;
       const model = adapters[i].create(entry, options);
       if (model) return model;
     }

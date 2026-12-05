@@ -8,8 +8,10 @@ import { devToolsMiddleware } from '@ai-sdk/devtools';
 /** 模型目录条目；`upstreamID` 是真正传给供应商的 id。 */
 export type ModelEntry = {
   info: LaneModelInfo;
-  baseURL: string;
-  apiKey: string;
+  /** provider 的 package/npm；adapter 用它判断是否支持。 */
+  package?: string;
+  baseURL?: string;
+  apiKey?: string;
   upstreamID: string;
 };
 
@@ -19,14 +21,18 @@ export type ModelResolver = (
   options: { dev?: boolean }
 ) => LanguageModel | undefined;
 
-/** 内核侧模型适配器；目录已过滤成 OpenAI 兼容 provider。 */
+/** 内核侧模型适配器；目录包含全部 provider，adapter 用 supports 过滤。 */
 export type KernelModelAdapter = ModelAdapter<ModelEntry, LanguageModel>;
 
-/** 内置 OpenAI 兼容适配器：所有目录条目都支持。 */
+/** 内置 OpenAI 兼容适配器：只接受 openai-compatible 且有凭据的目录条目。 */
 export const openAICompatibleModelAdapter: KernelModelAdapter = {
   id: 'openai-compatible',
-  supports: () => true,
-  create: (entry, { dev }) => createLanguageModel(entry, dev),
+  supports: (entry) =>
+    isOpenAICompatiblePackage(entry.package) && !!entry.baseURL && !!entry.apiKey,
+  create: (entry, { dev }) => {
+    if (!entry.baseURL || !entry.apiKey) return undefined;
+    return createLanguageModel({ ...entry, baseURL: entry.baseURL, apiKey: entry.apiKey }, dev);
+  },
 };
 
 /** 静态元数据表：只补 name/capabilities/limit/cost，不决定模型是否存在。 */
@@ -68,8 +74,7 @@ export function listModels(): LaneModelInfo[] {
   return MODELS;
 }
 
-function isOpenAICompatible(provider: ProviderConfig): boolean {
-  const pkg = provider.package ?? provider.npm;
+function isOpenAICompatiblePackage(pkg: string | undefined): boolean {
   return !pkg || pkg.includes('openai-compatible');
 }
 
@@ -112,19 +117,19 @@ function infoOf(providerID: string, modelID: string, config: ModelConfig): LaneM
   };
 }
 
-/** 从 lane.json 的 providers 构建可用模型目录。 */
+/** 从 lane.json 的 providers 构建模型目录；是否可用由 adapter.supports 决定。 */
 export function catalog(config: LaneConfig): ModelEntry[] {
   const entries: ModelEntry[] = [];
   for (const [providerID, provider] of Object.entries(config.providers ?? {})) {
-    if (!isOpenAICompatible(provider)) continue;
+    const pkg = provider.package ?? provider.npm;
     const baseURL = baseURLOf(provider);
     const apiKey = apiKeyOf(provider);
-    if (!baseURL || !apiKey) continue;
     for (const [modelID, model] of Object.entries(provider.models ?? {})) {
       entries.push({
         info: infoOf(providerID, modelID, model),
-        baseURL,
-        apiKey,
+        ...(pkg ? { package: pkg } : {}),
+        ...(baseURL ? { baseURL } : {}),
+        ...(apiKey ? { apiKey } : {}),
         upstreamID: model.modelID ?? modelID,
       });
     }
@@ -146,7 +151,7 @@ function parseRef(value: string | undefined): ModelRef | undefined {
   return { providerID: value.slice(0, slash), id: value.slice(slash + 1) };
 }
 
-/** 默认模型顺序：agent.model → config.model → 目录第一项。 */
+/** 默认模型顺序：agent.model → config.model → 有凭据的 openai-compatible → 有凭据的条目 → 第一项。 */
 export function defaultModelRef(
   config: LaneConfig,
   agent?: { model?: ModelRef }
@@ -154,12 +159,21 @@ export function defaultModelRef(
   if (agent?.model) return agent.model;
   const configured = parseRef(config.model);
   if (configured) return configured;
-  const first = catalog(config)[0];
+  const entries = catalog(config);
+  const first =
+    entries.find(
+      (entry) => isOpenAICompatiblePackage(entry.package) && !!entry.baseURL && !!entry.apiKey
+    ) ??
+    entries.find((entry) => !!entry.baseURL && !!entry.apiKey) ??
+    entries[0];
   return first ? { providerID: first.info.provider, id: first.info.id } : undefined;
 }
 
 /** 用 AI SDK 的 provider registry 解析模型；不手写 URL。dev 下挂 DevTools 中间件记录请求。 */
-export function createLanguageModel(entry: ModelEntry, dev = false): LanguageModel {
+export function createLanguageModel(
+  entry: ModelEntry & { baseURL: string; apiKey: string },
+  dev = false
+): LanguageModel {
   const provider = createOpenAICompatible({
     name: entry.info.provider,
     baseURL: entry.baseURL,

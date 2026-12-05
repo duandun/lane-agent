@@ -565,7 +565,8 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       : failure(500, 'internal', '没有可用模型');
   }
   const info = entry.info;
-  const deepseekSearchKey = isDeepSeekBaseURL(entry.baseURL) ? entry.apiKey : undefined;
+  const deepseekSearchKey =
+    entry.baseURL && isDeepSeekBaseURL(entry.baseURL) ? entry.apiKey : undefined;
   const model = input.resolveModel?.(entry, { dev: scope.dev });
   if (!model) {
     return ref
