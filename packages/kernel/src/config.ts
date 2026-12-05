@@ -58,6 +58,8 @@ export type LaneConfig = {
   exaApiKey?: string;
   /** 插件来源与按插件 id 的配置，加载时按 manifest schema 校验。 */
   plugins?: PluginsConfig;
+  /** 存储提供者 id；不配时使用内置 SQLite。 */
+  storage?: string;
 };
 
 export type LoadedConfig = { config: LaneConfig; instructionPaths: string[] };
@@ -165,6 +167,7 @@ export function loadLaneConfig(input: { globalPath: string; location: string }):
     config.agents = mergeAgents(config.agents, layer.config.agents);
     if (layer.config.model !== undefined) config.model = layer.config.model;
     if (layer.config.exaApiKey !== undefined) config.exaApiKey = layer.config.exaApiKey;
+    if (layer.config.storage !== undefined) config.storage = layer.config.storage;
     const layerPlugins = layer.config.plugins;
     config.plugins = mergePluginsConfig(
       config.plugins,

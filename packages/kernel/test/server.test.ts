@@ -1685,6 +1685,7 @@ describe('插件宿主', () => {
     const { baseUrl, token } = await start(model, 60_000, { plugins: [plugin] });
 
     const list = await (await fetch(`${baseUrl}/v1/plugins`, { headers: auth(token) })).json();
+    expect(list.storage).toBe('sqlite');
     expect(list.sources).toEqual(
       expect.arrayContaining([
         { id: 'test.model.adapter', module: '<instance>', status: 'loaded' },
@@ -1733,6 +1734,66 @@ describe('插件宿主', () => {
     expect(result.status).toBe(200);
     expect(result.body).toContain('echo_plugin');
     expect(result.body).toContain('ok');
+  });
+
+  it('插件视图描述符按注册的定义校验，坏描述符被跳过', async () => {
+    const plugin: LanePlugin = {
+      manifest: {
+        id: 'test.view',
+        version: '0.1.0',
+        apiVersion: '1',
+        kinds: ['tool', 'view'],
+        permissions: [],
+      },
+      setup(ctx) {
+        ctx.views.register({
+          kind: 'demo-card',
+          version: 1,
+          surface: 'card',
+          propsSchema: z.object({ text: z.string() }),
+        });
+        ctx.tools.register({
+          name: 'demo_view_tool',
+          create: () => ({
+            name: 'demo_view_tool',
+            description: 'Return a valid and an invalid view descriptor',
+            schema: z.object({}),
+            requiresPermission: false,
+            execute: async () => ({}),
+            present: () => [
+              { kind: 'demo-card', version: 1, props: { text: 'ok' } },
+              { kind: 'demo-card', version: 1, props: { text: 1 } },
+              { kind: 'unknown-card', version: 1, props: {} },
+            ],
+          }),
+        });
+      },
+    };
+    const model = mockModel([[toolCall('demo_view_tool', {}, 'c1')], [textDelta('ok'), finish()]]);
+    const { baseUrl, token } = await start(model, 60_000, { plugins: [plugin] });
+    const session = await createSession(baseUrl, token);
+
+    await chat(baseUrl, token, session.id, [userMsg('demo')]);
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some(
+        (m) =>
+          m.role === 'assistant' &&
+          m.parts?.some(
+            (p: any) => p.type === 'tool-demo_view_tool' && p.state === 'output-available'
+          )
+      )
+    );
+    const part = list
+      .flatMap((m) => m.parts ?? [])
+      .find((p: any) => p.type === 'tool-demo_view_tool');
+    expect(part.toolMetadata?.laneViews).toEqual([
+      { kind: 'demo-card', version: 1, props: { text: 'ok' } },
+    ]);
+
+    const plugins = await (await fetch(`${baseUrl}/v1/plugins`, { headers: auth(token) })).json();
+    expect(plugins.plugins.find((item: any) => item.id === 'test.view')?.views).toEqual([
+      { kind: 'demo-card', version: 1, surface: 'card' },
+    ]);
   });
 
   it('插件工具声明 requiresPermission 时也进入审批', async () => {

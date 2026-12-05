@@ -1,10 +1,35 @@
 import type { LanePlugin } from '@lane/lane-plugin';
+import {
+  ApprovalViewPropsSchema,
+  FileDiffViewPropsSchema,
+  QuestionViewPropsSchema,
+  SearchViewPropsSchema,
+  TerminalViewPropsSchema,
+  WebViewPropsSchema,
+} from '@lane/lane-protocol';
 import { makeQuestionTool, type AskForm } from './forms';
 import { openAICompatibleModelAdapter } from './models';
 import { permissionModePolicy } from './policy';
 import { localSkillSource } from './skills';
+import { sqliteStorageProvider } from './storage/sqlite';
 import { makeFileTools } from './tools';
 import { makeWebSearchTool } from './websearch';
+
+/** 内置存储插件：SQLite provider；启动时由配置/profile 选择。 */
+export function createSqliteStoragePlugin(): LanePlugin {
+  return {
+    manifest: {
+      id: 'lane.storage.sqlite',
+      version: '0.0.0',
+      apiVersion: '1',
+      kinds: ['storage'],
+      permissions: ['fs.read', 'fs.write'],
+    },
+    setup(ctx) {
+      ctx.storage.register(sqliteStorageProvider);
+    },
+  };
+}
 
 /** 内置文件工具插件：read/write/edit。工具工厂按请求的 workspace root 创建。 */
 export function createFileToolsPlugin(): LanePlugin {
@@ -13,7 +38,7 @@ export function createFileToolsPlugin(): LanePlugin {
       id: 'lane.tool.fs',
       version: '0.0.0',
       apiVersion: '1',
-      kinds: ['tool'],
+      kinds: ['tool', 'view'],
       permissions: ['fs.read', 'fs.write'],
     },
     setup(ctx) {
@@ -23,6 +48,12 @@ export function createFileToolsPlugin(): LanePlugin {
           create: ({ root }) => makeFileTools(root)[name],
         });
       }
+      ctx.views.register({
+        kind: 'file-diff',
+        version: 1,
+        surface: 'card',
+        propsSchema: FileDiffViewPropsSchema,
+      });
     },
   };
 }
@@ -34,13 +65,19 @@ export function createShellToolsPlugin(): LanePlugin {
       id: 'lane.tool.shell',
       version: '0.0.0',
       apiVersion: '1',
-      kinds: ['tool'],
+      kinds: ['tool', 'view'],
       permissions: ['shell'],
     },
     setup(ctx) {
       ctx.tools.register({
         name: 'bash',
         create: ({ root }) => makeFileTools(root).bash,
+      });
+      ctx.views.register({
+        kind: 'terminal',
+        version: 1,
+        surface: 'activity',
+        propsSchema: TerminalViewPropsSchema,
       });
     },
   };
@@ -53,11 +90,18 @@ export function createPermissionPolicyPlugin(): LanePlugin {
       id: 'lane.policy.permission-mode',
       version: '0.0.0',
       apiVersion: '1',
-      kinds: ['policy'],
+      kinds: ['policy', 'view'],
       permissions: [],
     },
     setup(ctx) {
       ctx.policy.register(permissionModePolicy);
+      // 审批描述符由渲染端生成；这里注册元数据供诊断和版本对齐。
+      ctx.views.register({
+        kind: 'approval',
+        version: 1,
+        surface: 'card',
+        propsSchema: ApprovalViewPropsSchema,
+      });
     },
   };
 }
@@ -101,7 +145,7 @@ export function createQuestionToolPlugin(): LanePlugin {
       id: 'lane.tool.question',
       version: '0.0.0',
       apiVersion: '1',
-      kinds: ['tool'],
+      kinds: ['tool', 'view'],
       permissions: [],
     },
     setup(ctx) {
@@ -109,6 +153,12 @@ export function createQuestionToolPlugin(): LanePlugin {
         name: 'question',
         create: ({ sessionID, askForm }) =>
           sessionID && askForm ? makeQuestionTool(sessionID, askForm as AskForm) : undefined,
+      });
+      ctx.views.register({
+        kind: 'question',
+        version: 1,
+        surface: 'card',
+        propsSchema: QuestionViewPropsSchema,
       });
     },
   };
@@ -121,7 +171,7 @@ export function createWebSearchToolsPlugin(): LanePlugin {
       id: 'lane.tool.web',
       version: '0.0.0',
       apiVersion: '1',
-      kinds: ['tool'],
+      kinds: ['tool', 'view'],
       permissions: ['net'],
     },
     setup(ctx) {
@@ -129,6 +179,12 @@ export function createWebSearchToolsPlugin(): LanePlugin {
         name: 'web_search',
         create: ({ webSearchKey, deepseekSearchKey }) =>
           makeWebSearchTool({ apiKey: webSearchKey, deepseekApiKey: deepseekSearchKey }),
+      });
+      ctx.views.register({
+        kind: 'web',
+        version: 1,
+        surface: 'activity',
+        propsSchema: WebViewPropsSchema,
       });
     },
   };
@@ -141,7 +197,7 @@ export function createSearchToolsPlugin(): LanePlugin {
       id: 'lane.tool.search',
       version: '0.0.0',
       apiVersion: '1',
-      kinds: ['tool'],
+      kinds: ['tool', 'view'],
       permissions: ['fs.read'],
     },
     setup(ctx) {
@@ -151,6 +207,12 @@ export function createSearchToolsPlugin(): LanePlugin {
           create: ({ root }) => makeFileTools(root)[name],
         });
       }
+      ctx.views.register({
+        kind: 'search',
+        version: 1,
+        surface: 'activity',
+        propsSchema: SearchViewPropsSchema,
+      });
     },
   };
 }

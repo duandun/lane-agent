@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { LaneFormField } from './schemas';
+import { LaneFormFieldSchema, type LaneFormField } from './schemas';
 
 /** 视图上的可交互动作；本期只有静态展示，动作由渲染端按 id 解释。 */
 export const ViewActionSchema = z.object({
@@ -48,6 +48,62 @@ export type QuestionViewProps = { title: string; fields: LaneFormField[] };
 
 /** 审批视图：工具名和模型给出的参数；允许/拒绝由渲染端交互提供。 */
 export type ApprovalViewProps = { toolName: string; input: unknown };
+
+export const FileDiffViewPropsSchema = z.object({
+  path: z.string(),
+  oldText: z.string(),
+  newText: z.string(),
+});
+
+export const TerminalViewPropsSchema = z.object({
+  command: z.string(),
+  stdout: z.string().optional(),
+  stderr: z.string().optional(),
+  code: z.number().optional(),
+});
+
+export const SearchMatchSchema = z.object({
+  path: z.string(),
+  line: z.number().int().min(1),
+  text: z.string(),
+});
+
+export const SearchViewPropsSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('grep'),
+    pattern: z.string(),
+    matches: z.array(SearchMatchSchema),
+    total: z.number().int().nonnegative(),
+  }),
+  z.object({
+    mode: z.literal('glob'),
+    pattern: z.string(),
+    files: z.array(z.string()),
+    total: z.number().int().nonnegative(),
+  }),
+]);
+
+export const WebSearchSourceSchema = z.object({
+  title: z.string(),
+  url: z.string(),
+  snippet: z.string(),
+});
+
+export const WebViewPropsSchema = z.object({
+  query: z.string(),
+  sources: z.array(WebSearchSourceSchema),
+  text: z.string().optional(),
+});
+
+export const QuestionViewPropsSchema = z.object({
+  title: z.string(),
+  fields: z.array(LaneFormFieldSchema),
+});
+
+export const ApprovalViewPropsSchema = z.object({
+  toolName: z.string(),
+  input: z.unknown(),
+});
 
 /**
  * write/edit 的纯 presenter：只从工具输入提取路径和前后文本，不读文件、不访问会话。

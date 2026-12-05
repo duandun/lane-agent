@@ -22,7 +22,7 @@ import FileTypeIcon from './FileTypeIcon';
 import Markdown from './Markdown';
 import ThinkingText from './ThinkingText';
 import Activity, { type ActivityBlock } from './Activity';
-import ViewRenderer from './ViewRenderer';
+import ViewRenderer, { viewRegistry } from './ViewRenderer';
 import type { Block, SkillTag } from '../lib/blocks';
 import { cardViewsOf } from '../lib/views';
 import type { ViewDescriptor } from '@lane/lane-protocol';
@@ -148,7 +148,7 @@ function toViewItems(blocks: Block[]): ViewItem[] {
   for (const block of blocks) {
     // 文件 diff 等卡片类视图单独展示；终端/搜索/Web 仍归入活动组。
     if (block.kind === 'tool') {
-      const views = cardViewsOf(block);
+      const views = cardViewsOf(block, viewRegistry);
       if (views.length) {
         items.push({ key: block.id, role: 'change', block, views });
         continue;

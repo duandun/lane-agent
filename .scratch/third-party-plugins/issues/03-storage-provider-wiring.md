@@ -4,11 +4,11 @@
 
 **Blocked by:** 01（manifest 多能力与注册表隔离）、02（统一插件加载入口与本地模块来源）
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 插件可以注册 StorageProvider，宿主提供带类型的注册与选择入口
-- [ ] 启动时按 profile/配置选择唯一 provider 并打开 SessionStore；未配置时回退内置 SQLite，现有会话/消息行为不变
-- [ ] provider 初始化失败会关闭已打开资源并让启动失败，错误信息包含 provider id 和原因
-- [ ] 运行期不允许切换 provider；非法 id 在启动时明确报错
-- [ ] `/v1/plugins` 诊断显示当前 storage id
-- [ ] 测试覆盖 SQLite 默认路径、插件提供的 provider、初始化失败和非法 id
+- [x] 插件可以注册 StorageProvider，宿主提供带类型的注册与选择入口
+- [x] 启动时按 profile/配置选择唯一 provider 并打开 SessionStore；未配置时回退内置 SQLite，现有会话/消息行为不变
+- [x] provider 初始化失败会关闭已打开资源并让启动失败，错误信息包含 provider id 和原因
+- [x] 运行期不允许切换 provider；非法 id 在启动时明确报错
+- [x] `/v1/plugins` 诊断显示当前 storage id
+- [x] 测试覆盖 SQLite 默认路径、插件提供的 provider、初始化失败和非法 id

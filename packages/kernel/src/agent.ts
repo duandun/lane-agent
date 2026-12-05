@@ -50,7 +50,7 @@ import { catalog, defaultModelRef, selectModel, type ModelResolver } from './mod
 import { SkillNotFoundError, type ResolvedSkill } from './skills';
 import type { KernelTool } from './tools';
 import { isDeepSeekBaseURL } from './websearch';
-import type { ToolRuntimeContext } from '@lane/lane-plugin';
+import type { KernelViewDefinition, ToolRuntimeContext } from '@lane/lane-plugin';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
 export const SYSTEM = `You are Lane, a coding assistant running in the user's local workspace. Help the user inspect code, run commands, and modify files.
@@ -199,6 +199,8 @@ export type RunChatInput = {
   tools?: Record<string, KernelTool>;
   /** 按本轮运行上下文解析插件工具；服务端用它提供文件/搜索/shell/web 工具。 */
   toolResolver?: (context: ToolRuntimeContext) => Record<string, KernelTool>;
+  /** 已注册的视图定义；描述符落库前用它校验 kind/version/props。 */
+  viewDefinitions?: KernelViewDefinition[];
   /** 插件策略判断某个工具本次是否需要审批；缺省时 requiresPermission=true 就审批。 */
   requiresApproval?: (tool: KernelTool) => boolean;
   onError?: (error: unknown) => void;
@@ -251,7 +253,12 @@ function withoutIncompleteTools(messages: LaneMessage[]): LaneMessage[] {
  * 把插件工具的 presenter 结果写进 tool part 的 toolMetadata，随消息落库。
  * 描述符统一过 schema；presenter 抛错或产物不合法只跳过，不影响本轮结果。
  */
-function attachToolViews(messages: LaneMessage[], tools: Record<string, KernelTool>): void {
+function attachToolViews(
+  messages: LaneMessage[],
+  tools: Record<string, KernelTool>,
+  definitions: KernelViewDefinition[]
+): void {
+  const byKind = new Map(definitions.map((definition) => [definition.kind, definition]));
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const part of message.parts) {
@@ -265,10 +272,20 @@ function attachToolViews(messages: LaneMessage[], tools: Record<string, KernelTo
         continue;
       }
       const parsed = ViewDescriptorSchema.array().safeParse(produced ?? []);
-      if (!parsed.success || parsed.data.length === 0) continue;
+      if (!parsed.success) continue;
+      // kind/version 必须已注册，props 必须通过对应 schema；坏描述符只跳过自己。
+      const views = parsed.data.filter((view) => {
+        const definition = byKind.get(view.kind);
+        return (
+          definition &&
+          definition.version === view.version &&
+          definition.propsSchema.safeParse(view.props).success
+        );
+      });
+      if (views.length === 0) continue;
       // AI SDK 的 toolMetadata 类型是 JSONObject；描述符来自 JSON 输入，可安全写入。
       const partMeta = part as { toolMetadata?: Record<string, unknown> };
-      partMeta.toolMetadata = { ...(partMeta.toolMetadata ?? {}), laneViews: parsed.data };
+      partMeta.toolMetadata = { ...(partMeta.toolMetadata ?? {}), laneViews: views };
     }
   }
 }
@@ -429,7 +446,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
         return;
       }
       const finalMessages = messages as unknown as LaneMessage[];
-      attachToolViews(finalMessages, kernelTools);
+      attachToolViews(finalMessages, kernelTools, input.viewDefinitions ?? []);
       if (stoppedByLimit) {
         finalMessages.push({
           id: randomUUID(),
@@ -478,6 +495,8 @@ export type StartChatInput = {
   tools?: Record<string, KernelTool>;
   /** 动态工具：按本轮运行上下文解析插件工具。 */
   toolResolver?: (context: ToolRuntimeContext) => Record<string, KernelTool>;
+  /** 已注册的视图定义；随本轮消息校验视图描述符。 */
+  viewDefinitions?: KernelViewDefinition[];
   /** 插件策略判断某个工具本次是否需要审批。 */
   requiresApproval?: (tool: KernelTool) => boolean;
   /** 插件技能来源解析技能正文；没有来源时非空技能请求会失败。 */
@@ -620,6 +639,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       askForm: input.askForm,
       tools: input.tools,
       toolResolver: input.toolResolver,
+      viewDefinitions: input.viewDefinitions,
       requiresApproval: input.requiresApproval,
       onError: (error) => {
         lastError = error;

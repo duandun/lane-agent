@@ -7,6 +7,7 @@ import {
   createQuestionToolPlugin,
   createSearchToolsPlugin,
   createShellToolsPlugin,
+  createSqliteStoragePlugin,
   createWebSearchToolsPlugin,
 } from './builtinPlugins';
 
@@ -37,11 +38,15 @@ export function builtinProfile(id: BuiltinProfileID): PluginProfile {
         createWebSearchToolsPlugin(),
         ...modelAndPolicy(),
         createLocalSkillPlugin(),
+        createSqliteStoragePlugin(),
       ],
     };
   }
   if (id === 'test') {
-    return { id, plugins: [...fileTools(), ...modelAndPolicy()] };
+    return {
+      id,
+      plugins: [...fileTools(), ...modelAndPolicy(), createSqliteStoragePlugin()],
+    };
   }
   return {
     id,
@@ -52,6 +57,7 @@ export function builtinProfile(id: BuiltinProfileID): PluginProfile {
       createQuestionToolPlugin(),
       ...modelAndPolicy(),
       createLocalSkillPlugin(),
+      createSqliteStoragePlugin(),
     ],
   };
 }

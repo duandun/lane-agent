@@ -1,4 +1,12 @@
 import type { ViewDescriptor } from '@lane/lane-protocol';
+import {
+  ApprovalViewPropsSchema,
+  FileDiffViewPropsSchema,
+  QuestionViewPropsSchema,
+  SearchViewPropsSchema,
+  TerminalViewPropsSchema,
+  WebViewPropsSchema,
+} from '@lane/lane-protocol';
 import ApprovalView from './ApprovalView';
 import FileChange from './FileChange';
 import QuestionView from './QuestionView';
@@ -10,6 +18,7 @@ import { fileDiffFromViewProps } from '../lib/diff';
 import {
   createViewRegistry,
   resolveView,
+  viewPropsValid,
   type ApprovalViewContext,
   type QuestionViewContext,
 } from '../lib/views';
@@ -34,14 +43,50 @@ function ViewFallback({ descriptor }: { descriptor: ViewDescriptor }) {
   );
 }
 
-/** 渲染端内置视图；新增卡片只需在这里注册，消息层不再按工具名硬编码。 */
+/** 渲染端内置视图；surface 和 props schema 与内核注册的定义保持一致。 */
 export const viewRegistry = createViewRegistry([
-  { kind: 'file-diff', version: 1, component: FileDiffView },
-  { kind: 'terminal', version: 1, component: TerminalView },
-  { kind: 'search', version: 1, component: SearchView },
-  { kind: 'web', version: 1, component: WebView },
-  { kind: 'question', version: 1, component: QuestionView },
-  { kind: 'approval', version: 1, component: ApprovalView },
+  {
+    kind: 'file-diff',
+    version: 1,
+    surface: 'card',
+    propsSchema: FileDiffViewPropsSchema,
+    component: FileDiffView,
+  },
+  {
+    kind: 'terminal',
+    version: 1,
+    surface: 'activity',
+    propsSchema: TerminalViewPropsSchema,
+    component: TerminalView,
+  },
+  {
+    kind: 'search',
+    version: 1,
+    surface: 'activity',
+    propsSchema: SearchViewPropsSchema,
+    component: SearchView,
+  },
+  {
+    kind: 'web',
+    version: 1,
+    surface: 'activity',
+    propsSchema: WebViewPropsSchema,
+    component: WebView,
+  },
+  {
+    kind: 'question',
+    version: 1,
+    surface: 'card',
+    propsSchema: QuestionViewPropsSchema,
+    component: QuestionView,
+  },
+  {
+    kind: 'approval',
+    version: 1,
+    surface: 'card',
+    propsSchema: ApprovalViewPropsSchema,
+    component: ApprovalView,
+  },
 ]);
 
 export default function ViewRenderer({
@@ -56,7 +101,9 @@ export default function ViewRenderer({
   approval?: ApprovalViewContext;
 }) {
   const definition = resolveView(viewRegistry, descriptor);
-  if (!definition) return <ViewFallback descriptor={descriptor} />;
+  if (!definition || !viewPropsValid(definition, descriptor)) {
+    return <ViewFallback descriptor={descriptor} />;
+  }
   const Component = definition.component;
   return (
     <Component descriptor={descriptor} status={status} question={question} approval={approval} />

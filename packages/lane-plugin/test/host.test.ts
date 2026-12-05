@@ -370,7 +370,12 @@ describe('manifest kinds 与能力隔离', () => {
         'multi.cap',
         (ctx) => {
           ctx.tools.register({ name: 'multi-tool', create: () => tool('multi-tool') });
-          ctx.views.register({ kind: 'demo-card', version: 1 });
+          ctx.views.register({
+            kind: 'demo-card',
+            version: 1,
+            surface: 'card',
+            propsSchema: z.any(),
+          });
           ctx.policy.register({ id: 'demo-policy' });
           ctx.skills.register({ id: 'demo-skill' });
         },
@@ -388,6 +393,33 @@ describe('manifest kinds 与能力隔离', () => {
       policies: ['demo-policy'],
       skills: ['demo-skill'],
     });
+    expect(snapshot.views).toEqual([{ kind: 'demo-card', version: 1, surface: 'card' }]);
+  });
+
+  it('重复 view kind/version 与非法定义会报错', () => {
+    const host = createPluginHost({ logger: silent });
+    const definition = {
+      kind: 'dup-card',
+      version: 1,
+      surface: 'card' as const,
+      propsSchema: z.any(),
+    };
+    expect(
+      host.load(plugin('views.a', (ctx) => ctx.views.register(definition), { kinds: ['view'] })).ok
+    ).toBe(true);
+    const duplicate = host.load(
+      plugin('views.b', (ctx) => ctx.views.register({ ...definition }), { kinds: ['view'] })
+    );
+    expect(duplicate.ok).toBe(false);
+    expect(duplicate.ok ? '' : duplicate.error.message).toContain('视图重复注册');
+
+    const invalid = host.load(
+      plugin('views.invalid', (ctx) => ctx.views.register({ kind: 'bad', version: 1 } as never), {
+        kinds: ['view'],
+      })
+    );
+    expect(invalid.ok).toBe(false);
+    expect(invalid.ok ? '' : invalid.error.message).toContain('surface');
   });
 
   it('只有 kind 的旧 manifest 会被拒绝', () => {
@@ -427,5 +459,27 @@ describe('manifest kinds 与能力隔离', () => {
     expect(result.ok ? '' : result.error.message).toContain('未声明 model 能力');
     expect(host.snapshot().plugins.find((item) => item.id === 'tool.only')?.status).toBe('failed');
     expect(host.load(plugin('healthy', () => {})).ok).toBe(true);
+  });
+
+  it('storage 能力可以注册 provider 并随卸载撤销', () => {
+    const host = createPluginHost({ logger: silent });
+    const provider = { id: 'demo.storage', open: async () => ({}) as never };
+
+    expect(
+      host.load(
+        plugin(
+          'storage.provider',
+          (ctx) => {
+            ctx.storage.register(provider);
+          },
+          { kinds: ['storage'] }
+        )
+      ).ok
+    ).toBe(true);
+    expect(host.storageProviders()).toEqual([provider]);
+    expect(host.snapshot().plugins[0].registrations.storages).toEqual(['demo.storage']);
+
+    host.unload('storage.provider');
+    expect(host.storageProviders()).toEqual([]);
   });
 });
