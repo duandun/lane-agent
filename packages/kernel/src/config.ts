@@ -123,15 +123,21 @@ function isPathSpecifier(specifier: string): boolean {
   );
 }
 
+function resolveSpecifier(specifier: string, dir: string): string {
+  return isPathSpecifier(specifier) ? resolve(dir, specifier) : specifier;
+}
+
 /** 相对模块路径按声明它的配置文件目录解析；包名保持原样。 */
 function resolvePluginEntries(
   entries: PluginEntryConfig[] | undefined,
   dir: string
 ): PluginEntryConfig[] | undefined {
   if (!entries?.length) return undefined;
-  return entries.map((entry) =>
-    isPathSpecifier(entry.module) ? { ...entry, module: resolve(dir, entry.module) } : entry
-  );
+  return entries.map((entry) => ({
+    ...entry,
+    module: resolveSpecifier(entry.module, dir),
+    ...(entry.renderer ? { renderer: resolveSpecifier(entry.renderer, dir) } : {}),
+  }));
 }
 
 /** 合并插件条目与配置；entries 按 module 去重（后者覆盖），config 按插件 id 浅合并。 */

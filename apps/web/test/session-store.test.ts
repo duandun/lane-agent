@@ -57,6 +57,28 @@ describe('createSessionStore', () => {
     expect(store.getState().chatFor('s1')).not.toBe(chat);
   });
 
+  it('一轮正常结束后延时重拉消息，拿回持久化视图', async () => {
+    vi.useFakeTimers();
+    try {
+      const page = {
+        data: [{ id: 'a1', role: 'assistant', metadata: { created: 1 }, parts: [] } as LaneMessage],
+        next: null,
+      };
+      const { client, messages } = fakeClient(page);
+      const store = createSessionStore(conn, client);
+      store.getState().ensure('s1');
+      const chat = store.getState().chatFor('s1');
+
+      (chat as any).onFinish?.({ isAbort: false, isError: false, message: {}, messages: [] });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(messages).toHaveBeenCalledWith('s1', { limit: 100 });
+      expect(store.getState().chatFor('s1').messages).toEqual(page.data);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('hydrate 只拉一次第一页，不覆盖已有消息', async () => {
     const page = {
       data: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] as LaneMessage[],

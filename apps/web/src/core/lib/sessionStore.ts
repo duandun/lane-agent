@@ -353,9 +353,10 @@ export function createSessionStore(conn: Conn, client: Client): StoreApi<Session
             },
           }),
           sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
-          onFinish: ({ message, isAbort, isError }) => {
+          onFinish: ({ isAbort, isError }) => {
             if (isAbort || isError) return;
-            if (message.metadata?.stoppedByLimit) void refreshLatest(sessionID);
+            // 等内核把本轮消息（含持久化视图）落库后重拉一次，避免第三方视图要刷新才出现。
+            void wait(250).then(() => refreshLatest(sessionID));
           },
         });
 

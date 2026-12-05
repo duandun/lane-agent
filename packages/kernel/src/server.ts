@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import {
@@ -174,6 +174,23 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     }
   }
 
+  // 已加载插件的 renderer 入口；只服务声明过的本地文件。
+  const rendererPaths = new Map<string, string>();
+  for (const result of sourceResults) {
+    if (result.status !== 'loaded' || !result.id || !result.renderer) continue;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(result.renderer)) continue;
+    rendererPaths.set(
+      result.id,
+      isAbsolute(result.renderer) ? result.renderer : resolve(opts.defaultLocation, result.renderer)
+    );
+  }
+  const sourceDiagnostics = sourceResults.map((result) => ({
+    ...result,
+    ...(result.id && rendererPaths.has(result.id)
+      ? { rendererUrl: `/v1/plugins/${encodeURIComponent(result.id)}/renderer` }
+      : {}),
+  }));
+
   // 启动时选择一个存储 provider；运行期不切换。
   const storageID = opts.storage ?? profile.storage ?? loadedConfig.storage ?? SQLITE_STORAGE_ID;
   const storageProvider = plugins.storageProviders().find((item) => item.id === storageID);
@@ -323,8 +340,13 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
 
   app.get('/v1/plugins', (req, res) => {
     const requested = typeof req.query.profile === 'string' ? req.query.profile : undefined;
-    if (!requested)
-      return res.json({ ...plugins.snapshot(), sources: sourceResults, storage: storageID });
+    if (!requested) {
+      return res.json({
+        ...plugins.snapshot(),
+        sources: sourceDiagnostics,
+        storage: storageID,
+      });
+    }
     // 诊断指定 profile 时在临时宿主里加载一遍，拿到实际状态和注册项后丢弃。
     const profile = resolveBuiltinProfile(requested);
     if (!profile) return fail(res, 404, 'not-found', '未知插件 profile');
@@ -339,6 +361,18 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
         module: '<profile>',
         status: snapshot.plugins.find((item) => item.id === plugin.manifest.id)?.status ?? 'failed',
       })),
+    });
+  });
+
+  // 插件 renderer 资源：只服务启动配置里声明过的本地文件，带鉴权和 CORS。
+  app.get('/v1/plugins/:id/renderer', (req, res) => {
+    const file = rendererPaths.get(String(req.params.id));
+    if (!file) return fail(res, 404, 'not-found', '插件没有 renderer 入口');
+    res.type('text/javascript');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(file, (error) => {
+      if (!error || res.headersSent) return;
+      fail(res, 404, 'not-found', 'renderer 不存在');
     });
   });
 

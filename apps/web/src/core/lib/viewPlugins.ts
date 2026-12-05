@@ -72,6 +72,15 @@ export type LoadViewPluginsOptions = {
   ui?: LaneUiKit;
 };
 
+export type ViewPluginHostConn = {
+  baseUrl: string;
+  token: string;
+};
+
+type PluginDiagnostics = {
+  sources?: Array<{ id?: string; rendererUrl?: string }>;
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -181,5 +190,56 @@ export async function loadViewPlugins(
     }
   }
 
+  return results;
+}
+
+/**
+ * 从内核发现并加载视图插件：先读 /v1/plugins 的 rendererUrl，再带 token 取回
+ * 单文件 ESM，用 Blob URL 交给同一个 loader。单个插件失败只影响自己。
+ */
+export async function loadHostViewPlugins(
+  conn: ViewPluginHostConn,
+  options: LoadViewPluginsOptions
+): Promise<ViewPluginLoadResult[]> {
+  const base = conn.baseUrl.replace(/\/+$/, '');
+  const headers = { Authorization: `Bearer ${conn.token}` };
+  let diagnostics: PluginDiagnostics;
+  try {
+    const response = await fetch(`${base}/v1/plugins`, {
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    diagnostics = (await response.json()) as PluginDiagnostics;
+  } catch (error) {
+    return [{ module: 'plugin-discovery', status: 'failed', error: errorMessage(error) }];
+  }
+
+  const results: ViewPluginLoadResult[] = [];
+  for (const source of diagnostics.sources ?? []) {
+    if (!source.id || !source.rendererUrl) continue;
+    const moduleUrl = new URL(source.rendererUrl, `${base}/`).href;
+    try {
+      const response = await fetch(moduleUrl, {
+        headers,
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const code = await response.text();
+      const blob = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      try {
+        results.push(...(await loadViewPlugins([{ module: blob }], options)));
+      } finally {
+        URL.revokeObjectURL(blob);
+      }
+    } catch (error) {
+      results.push({
+        id: source.id,
+        module: source.rendererUrl,
+        status: 'failed',
+        error: errorMessage(error),
+      });
+    }
+  }
   return results;
 }
