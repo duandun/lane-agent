@@ -638,6 +638,37 @@ describe('跨插件选择规则', () => {
     expect(host.resolveModel({}, {})).toEqual({ from: 'first' });
   });
 
+  it('resolveModel 只尝试声明 supports 的 adapter', () => {
+    const host = createPluginHost({ logger: silent });
+    const blocked = vi.fn(() => ({ from: 'blocked' }));
+    host.load(
+      plugin(
+        'model.blocked',
+        (ctx) => ctx.models.register({ id: 'blocked', supports: () => false, create: blocked }),
+        { kinds: ['model'] }
+      )
+    );
+    expect(host.resolveModel({ package: 'anthropic' }, {})).toBeUndefined();
+    expect(blocked).not.toHaveBeenCalled();
+
+    const create = vi.fn(() => ({ from: 'plugin' }));
+    host.load(
+      plugin(
+        'model.plugin',
+        (ctx) =>
+          ctx.models.register({
+            id: 'plugin',
+            supports: (entry) => (entry as { package?: string }).package === 'anthropic',
+            create,
+          }),
+        { kinds: ['model'] }
+      )
+    );
+    expect(host.resolveModel({ package: 'anthropic' }, {})).toEqual({ from: 'plugin' });
+    expect(host.resolveModel({ package: 'openai-compatible' }, {})).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it('同 id 策略后加载者覆盖，无匹配时退回首个', () => {
     const host = createPluginHost({ logger: silent });
     const policy = (id: string, allow: boolean) => ({

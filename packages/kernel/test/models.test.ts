@@ -14,17 +14,19 @@ describe('catalog', () => {
     delete process.env.LANE_TEST_KEY;
   });
 
-  it('收录 openai-compatible，跳过其它供应商', () => {
+  it('收录所有供应商，package 交给 adapter 判断', () => {
     const config: LaneConfig = {
       providers: {
         good: provider(),
         bad: provider({ package: 'anthropic', settings: { baseURL: 'http://x', apiKey: 'k' } }),
       },
     };
-    expect(catalog(config).map((entry) => entry.info.provider)).toEqual(['good']);
+    const entries = catalog(config);
+    expect(entries.map((entry) => entry.info.provider)).toEqual(['good', 'bad']);
+    expect(entries.find((entry) => entry.info.provider === 'bad')?.package).toBe('anthropic');
   });
 
-  it('跳过缺少 baseURL 或 apiKey/env 的供应商', () => {
+  it('缺少 baseURL/apiKey 的条目仍进入目录，由 adapter 决定', () => {
     const config: LaneConfig = {
       providers: {
         noUrl: provider({ settings: { apiKey: 'k' } }),
@@ -36,9 +38,11 @@ describe('catalog', () => {
       },
     };
     process.env.LANE_TEST_KEY = 'env-key';
-    const entries = catalog(config);
-    expect(entries.map((entry) => entry.info.provider)).toEqual(['fromEnv']);
-    expect(entries[0].apiKey).toBe('env-key');
+    const byProvider = new Map(catalog(config).map((entry) => [entry.info.provider, entry]));
+    expect([...byProvider.keys()].sort()).toEqual(['fromEnv', 'noKey', 'noUrl']);
+    expect(byProvider.get('noUrl')?.baseURL).toBeUndefined();
+    expect(byProvider.get('noKey')?.apiKey).toBeUndefined();
+    expect(byProvider.get('fromEnv')?.apiKey).toBe('env-key');
   });
 
   it('元数据优先级：模型配置 > 静态表 > 默认', () => {
@@ -89,7 +93,7 @@ describe('selectModel / defaultModelRef', () => {
     expect(selectModel(entries, { providerID: 'p', id: 'missing' })).toBeUndefined();
   });
 
-  it('默认顺序：agent.model → config.model → 第一项', () => {
+  it('默认顺序：agent.model → config.model → 优先 openai-compatible', () => {
     expect(
       defaultModelRef(
         { providers: { p: provider({ models: { a: {}, b: {} } }) } },
@@ -103,5 +107,29 @@ describe('selectModel / defaultModelRef', () => {
       providerID: 'p',
       id: 'a',
     });
+    expect(
+      defaultModelRef({
+        providers: {
+          plugin: provider({
+            package: 'anthropic',
+            settings: { baseURL: 'http://p', apiKey: 'k' },
+            models: { x: {} },
+          }),
+          local: provider({ models: { m: {} } }),
+        },
+      })
+    ).toEqual({ providerID: 'local', id: 'm' });
+    expect(
+      defaultModelRef({
+        providers: {
+          openaiNoKey: provider({ settings: { baseURL: 'http://x' } }),
+          plugin: provider({
+            package: 'anthropic',
+            settings: { baseURL: 'http://p', apiKey: 'k' },
+            models: { x: {} },
+          }),
+        },
+      })
+    ).toEqual({ providerID: 'plugin', id: 'x' });
   });
 });

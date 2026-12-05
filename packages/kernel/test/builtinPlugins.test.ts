@@ -92,7 +92,23 @@ describe('内置工具插件', () => {
 
     const adapters = host.models();
     expect(adapters.map((adapter) => adapter.id)).toEqual(['openai-compatible']);
-    expect(adapters[0].supports({} as never)).toBe(true);
+    expect(
+      adapters[0].supports({
+        package: 'openai-compatible',
+        baseURL: 'http://x',
+        apiKey: 'k',
+      } as never)
+    ).toBe(true);
+    expect(
+      adapters[0].supports({
+        package: 'anthropic',
+        baseURL: 'http://x',
+        apiKey: 'k',
+      } as never)
+    ).toBe(false);
+    expect(
+      adapters[0].supports({ package: 'openai-compatible', baseURL: 'http://x' } as never)
+    ).toBe(false);
 
     host.unload('lane.model.openai-compatible');
     expect(host.models()).toEqual([]);
