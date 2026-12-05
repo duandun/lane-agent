@@ -30,6 +30,7 @@ describe('内置工具插件', () => {
     expect(tools.glob.requiresPermission).toBe(false);
     expect(host.snapshot().plugins.find((item) => item.id === 'lane.tool.fs')?.kinds).toEqual([
       'tool',
+      'view',
     ]);
 
     host.unload('lane.tool.fs');

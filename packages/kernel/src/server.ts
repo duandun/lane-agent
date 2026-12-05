@@ -67,8 +67,13 @@ import {
   writeModel,
 } from './configApi';
 import { DEFAULT_AGENTS } from './defaults';
-import { InvalidCursorError, MessageNotFoundError, type StoredSession } from '@lane/lane-plugin';
-import { openSqliteStorage } from './storage/sqlite';
+import {
+  InvalidCursorError,
+  MessageNotFoundError,
+  type SessionStore,
+  type StoredSession,
+} from '@lane/lane-plugin';
+import { SQLITE_STORAGE_ID } from './storage/sqlite';
 import type { AskForm } from './forms';
 import { LocationError, resolveLocation } from './locations';
 import { catalog, type KernelModelAdapter, type ModelResolver } from './models';
@@ -95,6 +100,10 @@ export type LaneServerOptions = {
   profile?: BuiltinProfileID | PluginProfile;
   /** 运行时插件配置 patch，优先级高于 lane.json 和 profile 配置。 */
   pluginConfig?: Record<string, unknown>;
+  /** 存储提供者 id；优先级高于 profile 和 lane.json，未配置时用 SQLite。 */
+  storage?: string;
+  /** 传给选中存储 provider 的 open 配置；SQLite 默认用 databasePath。 */
+  storageConfig?: unknown;
   /** dev 模式：模型调用失败时把上游原始错误返回给渲染端。 */
   dev?: boolean;
 };
@@ -124,10 +133,6 @@ function toInfo(s: StoredSession): SessionInfo {
  */
 export async function createLaneServer(opts: LaneServerOptions): Promise<Express> {
   const app = express();
-  const store = await openSqliteStorage({
-    dataDir: dirname(opts.databasePath),
-    config: { path: opts.databasePath },
-  });
   const plugins = createPluginHost();
   const profileID =
     typeof opts.profile === 'string' ? opts.profile : (opts.profile?.id ?? 'desktop-local');
@@ -135,10 +140,11 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     typeof opts.profile === 'object' ? opts.profile : resolveBuiltinProfile(profileID);
   if (!profile) throw new Error(`未知插件 profile：${profileID}`);
   // 全局 → 项目两层插件配置已在 loadLaneConfig 合并；profile 和 runtime patch 由宿主叠加。
-  const pluginConfig = loadLaneConfig({
+  const loadedConfig = loadLaneConfig({
     globalPath: opts.configPath,
     location: opts.defaultLocation,
-  }).config.plugins;
+  }).config;
+  const pluginConfig = loadedConfig.plugins;
   const pluginBaseConfig = pluginConfig?.config;
   const pluginEntries = pluginConfig?.entries ?? [];
   const sourceResults: PluginSourceResult[] = await loadPlugins(
@@ -167,6 +173,26 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
       console.error(`插件 ${result.id ?? result.module} 加载失败：`, result.error);
     }
   }
+
+  // 启动时选择一个存储 provider；运行期不切换。
+  const storageID = opts.storage ?? profile.storage ?? loadedConfig.storage ?? SQLITE_STORAGE_ID;
+  const storageProvider = plugins.storageProviders().find((item) => item.id === storageID);
+  if (!storageProvider) throw new Error(`未知存储提供者：${storageID}`);
+  let store: SessionStore;
+  try {
+    const storageConfig =
+      opts.storageConfig ??
+      (storageID === SQLITE_STORAGE_ID ? { path: opts.databasePath } : undefined);
+    store = await storageProvider.open({
+      dataDir: dirname(opts.databasePath),
+      ...(storageConfig !== undefined ? { config: storageConfig } : {}),
+    });
+  } catch (error) {
+    throw new Error(
+      `存储提供者 ${storageID} 初始化失败：${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+
   const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents', 'skills');
   const running = new Map<string, Running>();
   /** 分片上传任务：uploadId → 目标路径与临时文件。 */
@@ -297,7 +323,8 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
 
   app.get('/v1/plugins', (req, res) => {
     const requested = typeof req.query.profile === 'string' ? req.query.profile : undefined;
-    if (!requested) return res.json({ ...plugins.snapshot(), sources: sourceResults });
+    if (!requested)
+      return res.json({ ...plugins.snapshot(), sources: sourceResults, storage: storageID });
     // 诊断指定 profile 时在临时宿主里加载一遍，拿到实际状态和注册项后丢弃。
     const profile = resolveBuiltinProfile(requested);
     if (!profile) return fail(res, 404, 'not-found', '未知插件 profile');
@@ -306,6 +333,7 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     const snapshot = inspect.snapshot();
     res.json({
       ...snapshot,
+      storage: storageID,
       sources: profile.plugins.map((plugin) => ({
         id: plugin.manifest.id,
         module: '<profile>',
@@ -924,6 +952,7 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
             summarize: opts.summarize,
             askForm,
             toolResolver: (context) => plugins.resolveTools(context),
+            viewDefinitions: plugins.views(),
             requiresApproval: approvalOf(permissionMode),
             resolveSkills: skillSourceOf()
               ? (ids, root) => skillSourceOf()!.resolve(ids, root)

@@ -45,6 +45,7 @@ async function start(profile: BuiltinProfileID) {
     token,
     snapshot: (await res.json()) as {
       profile?: string;
+      storage?: string;
       plugins: Array<{ id: string; kinds?: string[] }>;
     },
   };
@@ -57,10 +58,12 @@ describe('内置 profile', () => {
   it('desktop-local 与现有内置插件组合等价', async () => {
     const { snapshot } = await start('desktop-local');
     expect(snapshot.profile).toBe('desktop-local');
+    expect(snapshot.storage).toBe('sqlite');
     expect(snapshot.plugins.map((plugin) => plugin.id).sort()).toEqual([
       'lane.model.openai-compatible',
       'lane.policy.permission-mode',
       'lane.skill.local',
+      'lane.storage.sqlite',
       'lane.tool.fs',
       'lane.tool.question',
       'lane.tool.search',
@@ -70,6 +73,7 @@ describe('内置 profile', () => {
     expect(snapshot.plugins.every((plugin) => (plugin.kinds?.length ?? 0) > 0)).toBe(true);
     expect(snapshot.plugins.find((plugin) => plugin.id === 'lane.tool.fs')?.kinds).toEqual([
       'tool',
+      'view',
     ]);
   });
 
@@ -83,6 +87,7 @@ describe('内置 profile', () => {
     expect(idsOf('test')).not.toContain('lane.tool.shell');
     expect(idsOf('test')).not.toContain('lane.tool.web');
     expect(idsOf('test')).not.toContain('lane.skill.local');
+    expect(idsOf('test')).toContain('lane.storage.sqlite');
 
     const health = await fetch(`${headless.baseUrl}/v1/health`, {
       headers: { Authorization: `Bearer ${headless.token}` },

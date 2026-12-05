@@ -8,6 +8,7 @@ import {
   readPersistedViews,
   resolveView,
   viewPreview,
+  viewPropsValid,
   viewsForTool,
 } from '@core/lib/views';
 
@@ -18,10 +19,18 @@ const fileDiff = (version = 1): ViewDescriptor => ({
 });
 
 const component = () => null;
+const classificationRegistry = createViewRegistry([
+  { kind: 'file-diff', version: 1, surface: 'card', component },
+  { kind: 'terminal', version: 1, surface: 'activity', component },
+  { kind: 'search', version: 1, surface: 'activity', component },
+  { kind: 'web', version: 1, surface: 'activity', component },
+]);
 
 describe('view registry', () => {
   it('按 kind 和 version 解析组件，未知 kind / 版本不兼容返回 undefined', () => {
-    const registry = createViewRegistry([{ kind: 'file-diff', version: 1, component }]);
+    const registry = createViewRegistry([
+      { kind: 'file-diff', version: 1, surface: 'card', component },
+    ]);
     expect(resolveView(registry, fileDiff())?.component).toBe(component);
     expect(resolveView(registry, { ...fileDiff(), kind: 'unknown' })).toBeUndefined();
     expect(resolveView(registry, fileDiff(2))).toBeUndefined();
@@ -29,10 +38,31 @@ describe('view registry', () => {
 
   it('register 返回的 disposer 撤销后不再解析', () => {
     const registry = createViewRegistry();
-    const dispose = registry.register({ kind: 'file-diff', version: 1, component });
+    const dispose = registry.register({
+      kind: 'file-diff',
+      version: 1,
+      surface: 'card',
+      component,
+    });
     expect(resolveView(registry, fileDiff())?.component).toBe(component);
     dispose();
     expect(resolveView(registry, fileDiff())).toBeUndefined();
+  });
+
+  it('props schema 校验失败时视为不可渲染', () => {
+    const definition = {
+      kind: 'demo',
+      version: 1,
+      surface: 'card' as const,
+      propsSchema: { safeParse: (value: unknown) => ({ success: (value as any).ok === true }) },
+      component,
+    };
+    expect(viewPropsValid(definition, { kind: 'demo', version: 1, props: { ok: true } })).toBe(
+      true
+    );
+    expect(viewPropsValid(definition, { kind: 'demo', version: 1, props: { ok: false } })).toBe(
+      false
+    );
   });
 });
 
@@ -134,31 +164,39 @@ describe('view descriptors on messages', () => {
       input: { command: 'echo hi' },
       output: { code: 0, stdout: 'hi\n', stderr: '' },
     };
-    expect(cardViewsOf(bash)).toEqual([]);
-    expect(activityViewsOf(bash).map((view) => view.kind)).toEqual(['terminal']);
-    expect(viewPreview(activityViewsOf(bash)[0]!)).toBe('echo hi');
+    expect(cardViewsOf(bash, classificationRegistry)).toEqual([]);
+    expect(activityViewsOf(bash, classificationRegistry).map((view) => view.kind)).toEqual([
+      'terminal',
+    ]);
+    expect(viewPreview(activityViewsOf(bash, classificationRegistry)[0]!)).toBe('echo hi');
 
     const write = { name: 'write', input: { path: 'a.txt', content: 'a' } };
-    expect(cardViewsOf(write).map((view) => view.kind)).toEqual(['file-diff']);
-    expect(activityViewsOf(write)).toEqual([]);
+    expect(cardViewsOf(write, classificationRegistry).map((view) => view.kind)).toEqual([
+      'file-diff',
+    ]);
+    expect(activityViewsOf(write, classificationRegistry)).toEqual([]);
 
     const grep = {
       name: 'grep',
       input: { pattern: 'beta' },
       output: { matches: [{ path: 'a.ts', line: 1, text: 'beta' }] },
     };
-    expect(activityViewsOf(grep).map((view) => view.kind)).toEqual(['search']);
-    expect(viewPreview(activityViewsOf(grep)[0]!)).toBe('beta');
+    expect(activityViewsOf(grep, classificationRegistry).map((view) => view.kind)).toEqual([
+      'search',
+    ]);
+    expect(viewPreview(activityViewsOf(grep, classificationRegistry)[0]!)).toBe('beta');
 
     const web = { name: 'web_search', input: { query: 'lane' }, output: { results: [] } };
-    expect(cardViewsOf(web)).toEqual([]);
-    expect(viewPreview(activityViewsOf(web)[0]!)).toBe('lane');
+    expect(cardViewsOf(web, classificationRegistry)).toEqual([]);
+    expect(viewPreview(activityViewsOf(web, classificationRegistry)[0]!)).toBe('lane');
 
     const custom = {
       name: 'custom',
       views: [{ kind: 'credit-card', version: 1, props: { amount: 1 } }],
     };
-    expect(cardViewsOf(custom).map((view) => view.kind)).toEqual(['credit-card']);
-    expect(activityViewsOf(custom)).toEqual([]);
+    expect(cardViewsOf(custom, classificationRegistry).map((view) => view.kind)).toEqual([
+      'credit-card',
+    ]);
+    expect(activityViewsOf(custom, classificationRegistry)).toEqual([]);
   });
 });

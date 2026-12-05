@@ -37,10 +37,17 @@ export type ViewComponentProps = {
   approval?: ApprovalViewContext;
 };
 
-/** 一种视图的渲染定义：kind + 版本 + 组件。 */
+/** props 校验器；与 zod schema 的 safeParse 形状一致，避免前端直接依赖 zod。 */
+export type ViewPropsSchema = {
+  safeParse(value: unknown): { success: boolean };
+};
+
+/** 一种视图的渲染定义：kind + 版本 + 放置位置 + props schema + 组件。 */
 export type ViewDefinition = {
   kind: string;
   version: number;
+  surface: 'card' | 'activity';
+  propsSchema?: ViewPropsSchema;
   component: ComponentType<ViewComponentProps>;
 };
 
@@ -105,41 +112,53 @@ export function viewsForTool(block: {
   return live.length ? live : (block.views ?? []);
 }
 
-/** 这些视图是工具调用的过程内容，展开「已处理」时展示，不单独成卡片。 */
-const ACTIVITY_VIEW_KINDS = new Set(['terminal', 'search', 'web']);
+/** 描述符的 props 是否符合视图定义；没有 schema 时放行。 */
+export function viewPropsValid(definition: ViewDefinition, descriptor: ViewDescriptor): boolean {
+  return !definition.propsSchema || definition.propsSchema.safeParse(descriptor.props).success;
+}
 
-function splitViews(block: {
-  name: string;
-  input?: unknown;
-  output?: unknown;
-  views?: ViewDescriptor[];
-}): { cards: ViewDescriptor[]; activity: ViewDescriptor[] } {
+/** 按注册表的 surface 把视图拆成卡片和活动组内容；未知 kind 默认卡片。 */
+function splitViews(
+  block: {
+    name: string;
+    input?: unknown;
+    output?: unknown;
+    views?: ViewDescriptor[];
+  },
+  registry: ViewRegistry
+): { cards: ViewDescriptor[]; activity: ViewDescriptor[] } {
   const cards: ViewDescriptor[] = [];
   const activity: ViewDescriptor[] = [];
   for (const view of viewsForTool(block)) {
-    (ACTIVITY_VIEW_KINDS.has(view.kind) ? activity : cards).push(view);
+    (registry.get(view.kind)?.surface === 'activity' ? activity : cards).push(view);
   }
   return { cards, activity };
 }
 
-/** 需要单独成卡片展示的视图（文件 diff、以及未来的自定义卡片）。 */
-export function cardViewsOf(block: {
-  name: string;
-  input?: unknown;
-  output?: unknown;
-  views?: ViewDescriptor[];
-}): ViewDescriptor[] {
-  return splitViews(block).cards;
+/** 需要单独成卡片展示的视图（未知 kind 也按卡片处理）。 */
+export function cardViewsOf(
+  block: {
+    name: string;
+    input?: unknown;
+    output?: unknown;
+    views?: ViewDescriptor[];
+  },
+  registry: ViewRegistry
+): ViewDescriptor[] {
+  return splitViews(block, registry).cards;
 }
 
-/** 放进活动组展开区展示的视图（终端、搜索、Web）。 */
-export function activityViewsOf(block: {
-  name: string;
-  input?: unknown;
-  output?: unknown;
-  views?: ViewDescriptor[];
-}): ViewDescriptor[] {
-  return splitViews(block).activity;
+/** 放进活动组展开区展示的视图。 */
+export function activityViewsOf(
+  block: {
+    name: string;
+    input?: unknown;
+    output?: unknown;
+    views?: ViewDescriptor[];
+  },
+  registry: ViewRegistry
+): ViewDescriptor[] {
+  return splitViews(block, registry).activity;
 }
 
 /** 活动行折叠时的单行预览：终端显示命令，搜索显示模式，Web 显示查询。 */

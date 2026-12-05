@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { BulbOutlined, CodeOutlined, ThunderboltFilled } from '@ant-design/icons';
 import DisclosureRow from './DisclosureRow';
 import Markdown from './Markdown';
-import ViewRenderer from './ViewRenderer';
+import ViewRenderer, { viewRegistry } from './ViewRenderer';
 import type { Block } from '../lib/blocks';
 import { activityViewsOf, viewPreview } from '../lib/views';
 
@@ -59,7 +59,7 @@ function formatDuration(ms: number): string {
 function ProcessRow({ block, active }: { block: ActivityBlock; active: boolean }) {
   const [open, setOpen] = useState(false);
   const reasoning = block.kind === 'reasoning';
-  const views = reasoning ? [] : activityViewsOf(block);
+  const views = reasoning ? [] : activityViewsOf(block, viewRegistry);
   const text = reasoning ? block.text : block.detail;
   const preview = (views[0] ? viewPreview(views[0]) : text).trim().replace(/\n/g, '');
 

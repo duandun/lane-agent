@@ -2,6 +2,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import type { ViewDescriptor } from '@lane/lane-protocol';
+import type { StorageProvider } from './storage';
 
 export * from './storage';
 
@@ -149,6 +150,18 @@ export type ToolRegistration = {
   create(context: ToolRuntimeContext): PluginTool | undefined;
 };
 
+/** 视图放置位置：独立卡片或活动组内容。 */
+export type ViewSurface = 'card' | 'activity';
+
+/** 内核侧视图定义：只描述数据和放置，不包含渲染组件。 */
+export type KernelViewDefinition = {
+  kind: string;
+  version: number;
+  surface: ViewSurface;
+  /** 校验持久化描述符的 props。 */
+  propsSchema: z.ZodType;
+};
+
 /** 一种能力的注册表；register 返回撤销函数。 */
 type Registry<T> = {
   register(item: T): Disposer;
@@ -161,14 +174,14 @@ export type PluginContext = {
   tools: Registry<ToolRegistration>;
   /** 模型适配器注册表。 */
   models: Registry<ModelAdapter>;
-  /** 视图描述符/渲染器注册表；后续 ticket 使用。 */
-  views: Registry<unknown>;
+  /** 视图定义注册表；只有声明 view 能力的插件可用。 */
+  views: Registry<KernelViewDefinition>;
   /** 权限策略注册表；后续 ticket 使用。 */
   policy: Registry<unknown>;
   /** 技能来源注册表；后续 ticket 使用。 */
   skills: Registry<unknown>;
-  /** 存储提供者注册表；后续 ticket 使用。 */
-  storage: Registry<unknown>;
+  /** 存储提供者注册表；同一宿主可注册多个，启动时选择一个。 */
+  storage: Registry<StorageProvider>;
   /** 宿主事件总线；监听会随插件卸载撤销。 */
   events: {
     on(name: string, handler: (...args: unknown[]) => void): Disposer;
@@ -198,6 +211,8 @@ export type PluginProfile = {
   plugins: LanePlugin[];
   /** 按插件 id 的配置覆盖；加载时按 manifest schema 校验。 */
   config?: Record<string, unknown>;
+  /** 该 profile 选择的存储提供者 id；不配时用配置或 SQLite。 */
+  storage?: string;
 };
 
 /** loadProfile 的结果；单个插件失败不影响其他插件。 */
@@ -248,6 +263,8 @@ export type PluginSnapshotEntry = {
   error?: string;
   /** 能力分组 → 已注册项名称。 */
   registrations: Record<string, string[]>;
+  /** 视图元数据；没有视图时为空数组。 */
+  views: Array<{ kind: string; version: number; surface: ViewSurface }>;
 };
 
 /** /v1/plugins 返回的诊断快照。 */
@@ -277,8 +294,12 @@ export type PluginHost = {
   models(): ModelAdapter[];
   /** 已加载插件注册的权限策略，按加载顺序返回。 */
   policies(): unknown[];
+  /** 已加载插件注册的视图定义，按加载顺序返回。 */
+  views(): KernelViewDefinition[];
   /** 已加载插件注册的技能来源，按加载顺序返回。 */
   skills(): unknown[];
+  /** 已加载插件注册的存储提供者，按加载顺序返回。 */
+  storageProviders(): StorageProvider[];
   /** 触发宿主事件；监听异常会被隔离。 */
   emit(name: string, ...args: unknown[]): void;
 };
@@ -318,10 +339,10 @@ type Entry = {
   error?: Error;
   tools: ToolRegistration[];
   models: ModelAdapter[];
-  views: unknown[];
+  views: KernelViewDefinition[];
   policies: unknown[];
   skills: unknown[];
-  storages: unknown[];
+  storages: StorageProvider[];
   disposers: Disposer[];
   /** setup 是否真正执行过；校验失败的条目不应调用 dispose。 */
   setupAttempted: boolean;
@@ -378,6 +399,20 @@ function validateManifest(manifest: PluginManifest): Error | undefined {
     if (!RANGE_PATTERN.test(range)) {
       return new Error(`不支持的依赖版本范围：${range}`);
     }
+  }
+  return undefined;
+}
+
+function validateViewDefinition(view: KernelViewDefinition): Error | undefined {
+  if (typeof view.kind !== 'string' || !view.kind) return new Error('视图 kind 不合法');
+  if (!Number.isInteger(view.version) || view.version <= 0) {
+    return new Error('视图 version 必须为正整数');
+  }
+  if (view.surface !== 'card' && view.surface !== 'activity') {
+    return new Error('视图 surface 不合法');
+  }
+  if (typeof (view.propsSchema as { safeParse?: unknown } | undefined)?.safeParse !== 'function') {
+    return new Error('视图 propsSchema 必须是 zod schema');
   }
   return undefined;
 }
@@ -523,6 +558,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     entries.set(manifest.id, entry);
 
     const toolsRegistry = registry(entry, entry.tools);
+    const viewsRegistry = registry(entry, entry.views);
     const kinds = manifest.kinds;
     const allow = (capability: PluginKind) => allowsCapability(kinds, capability);
     const context: PluginContext = {
@@ -542,7 +578,27 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
           }
         : denied(manifest.id, 'tool'),
       models: allow('model') ? registry(entry, entry.models) : denied(manifest.id, 'model'),
-      views: allow('view') ? registry(entry, entry.views) : denied(manifest.id, 'view'),
+      views: allow('view')
+        ? {
+            register: (view) => {
+              const invalid = validateViewDefinition(view);
+              if (invalid) throw invalid;
+              const duplicate = (other: Entry) =>
+                other.views.some(
+                  (item) => item.kind === view.kind && item.version === view.version
+                );
+              if (duplicate(entry)) {
+                throw new Error(`视图重复注册：${view.kind}@${view.version}`);
+              }
+              const owner = [...entries.values()].find(
+                (other) => other !== entry && duplicate(other)
+              );
+              if (owner) throw new Error(`视图重复注册：${view.kind}@${view.version}`);
+              return viewsRegistry.register(view);
+            },
+            list: () => viewsRegistry.list(),
+          }
+        : denied(manifest.id, 'view'),
       policy: allow('policy') ? registry(entry, entry.policies) : denied(manifest.id, 'policy'),
       skills: allow('skill-source')
         ? registry(entry, entry.skills)
@@ -652,6 +708,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
             skills: entry.skills.map(labelOf),
             storages: entry.storages.map(labelOf),
           },
+          views: entry.views.map(({ kind, version, surface }) => ({ kind, version, surface })),
         };
       }),
     };
@@ -688,10 +745,22 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       .flatMap((entry) => entry.policies);
   }
 
+  function views(): KernelViewDefinition[] {
+    return [...entries.values()]
+      .filter((entry) => entry.status === 'loaded')
+      .flatMap((entry) => entry.views);
+  }
+
   function skills(): unknown[] {
     return [...entries.values()]
       .filter((entry) => entry.status === 'loaded')
       .flatMap((entry) => entry.skills);
+  }
+
+  function storageProviders(): StorageProvider[] {
+    return [...entries.values()]
+      .filter((entry) => entry.status === 'loaded')
+      .flatMap((entry) => entry.storages);
   }
 
   return {
@@ -703,7 +772,9 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     resolveTools,
     models,
     policies,
+    views,
     skills,
+    storageProviders,
     emit,
   };
 }
