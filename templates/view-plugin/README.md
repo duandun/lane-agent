@@ -19,7 +19,6 @@ bun run build
 
 ```ts
 export default {
-  manifest: { id: 'lane.example.hello', version: '0.1.0', apiVersion: '1' },
   setup(api) {
     api.register({
       kind: string,
@@ -36,7 +35,7 @@ export default {
 - `render` 是纯函数：只读经过 `propsSchema` 校验的 `props` 和 `status`，不做 I/O、不读取会话状态。
 - `surface: 'card'` 独立成卡片；`surface: 'activity'` 放进“已处理”活动组。
 - `propsSchema` 用 `api.zod` 定义；宿主要在渲染前校验，失败会降级为通用卡片。
-- API 主版本是 `apiVersion: '1'`；不匹配的插件会被禁用。
+- 视图插件不再自带 manifest；id 由内核插件来源传入，入口路径写在插件 manifest 的 `renderer`。
 - 单个视图 `render` 抛错只降级这张卡片，不影响其他视图。
 
 ## JSX 是怎么编译的

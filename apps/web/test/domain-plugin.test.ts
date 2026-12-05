@@ -34,11 +34,12 @@ const message: LaneMessage = {
 describe('domain 示例插件渲染端', () => {
   it('加载 renderer 后可按 kind 解析，并重放持久化描述符', async () => {
     const registry = createViewRegistry();
-    const results = await loadViewPlugins([{ module: pathToFileURL(rendererPath).href }], {
-      registry,
-    });
+    const results = await loadViewPlugins(
+      [{ module: pathToFileURL(rendererPath).href, id: 'lane.example.todo' }],
+      { registry }
+    );
     expect(results).toEqual([
-      { id: 'lane.example.todo.view', module: pathToFileURL(rendererPath).href, status: 'loaded' },
+      { id: 'lane.example.todo', module: pathToFileURL(rendererPath).href, status: 'loaded' },
     ]);
 
     const definition = resolveView(registry, descriptor);

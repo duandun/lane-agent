@@ -25,17 +25,17 @@ async function start() {
   await writeFile(
     join(root, 'kernel-plugin.mjs'),
     `export default {
-  manifest: { id: 'test.asset', version: '0.1.0', apiVersion: '1', kinds: ['tool'], permissions: [] },
+  manifest: { id: 'test.asset', version: '0.1.0', apiVersion: '1', kinds: ['tool'], renderer: './renderer.mjs', permissions: [] },
   setup() {},
 };`
   );
-  const renderer = `export default { manifest: { id: 'test.asset', version: '0.1.0', apiVersion: '1' }, setup() {} };`;
+  const renderer = `export default { setup() {} };`;
   await writeFile(join(root, 'renderer.mjs'), renderer);
   await writeFile(
     join(root, 'lane.json'),
     JSON.stringify({
       plugins: {
-        entries: [{ module: './kernel-plugin.mjs', renderer: './renderer.mjs' }],
+        entries: [{ module: './kernel-plugin.mjs' }],
       },
     })
   );

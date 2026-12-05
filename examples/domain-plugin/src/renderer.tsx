@@ -7,7 +7,6 @@ import type { ViewPlugin, ViewPluginApi } from '../../../templates/view-plugin/s
  * 不 import React/antd/zod；它们由宿主通过 api 注入。
  */
 const plugin: ViewPlugin = {
-  manifest: { id: 'lane.example.todo.view', version: '0.1.0', apiVersion: '1' },
   setup(api: ViewPluginApi) {
     api.register({
       kind: 'todo-card',

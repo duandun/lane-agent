@@ -44,8 +44,7 @@ bun run add --config /path/to/lane.json
   "plugins": {
     "entries": [
       {
-        "module": "/absolute/path/to/examples/weather-plugin/dist/plugin.js",
-        "renderer": "/absolute/path/to/examples/weather-plugin/dist/renderer.js"
+        "module": "/absolute/path/to/examples/weather-plugin/dist/plugin.js"
       }
     ]
   }

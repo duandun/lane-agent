@@ -34,7 +34,6 @@ export type ViewPluginApi = {
 };
 
 export type ViewPlugin = {
-  manifest: { id: string; version: string; apiVersion: string };
   setup(api: ViewPluginApi): void | Promise<void>;
   dispose?(): void;
 };

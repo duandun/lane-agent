@@ -5,9 +5,6 @@ import type { ComponentType, ReactNode } from 'react';
 import type { ToolStatus } from './blocks';
 import type { ViewComponentProps, ViewRegistry } from './views';
 
-/** 渲染端视图插件 API 主版本；插件 manifest 必须与它一致。 */
-export const VIEW_PLUGIN_API_VERSION = '1';
-
 /** 宿主注入给插件的 UI 组件，保证和宿主共享同一个 antd 实例。 */
 export const laneUiKit = {
   Alert,
@@ -22,12 +19,6 @@ export const laneUiKit = {
   Typography,
 };
 export type LaneUiKit = typeof laneUiKit;
-
-export type ViewPluginManifest = {
-  id: string;
-  version: string;
-  apiVersion: string;
-};
 
 export type ViewPluginRenderContext = { status: ToolStatus };
 
@@ -49,8 +40,8 @@ export type ViewPluginApi = {
   register(definition: ViewPluginDefinition): () => void;
 };
 
+/** 渲染端视图插件；identity 与 API 版本由内核插件 manifest 负责。 */
 export type ViewPlugin = {
-  manifest: ViewPluginManifest;
   setup(api: ViewPluginApi): void | Promise<void>;
   dispose?(): void;
 };
@@ -58,6 +49,8 @@ export type ViewPlugin = {
 export type ViewPluginSource = {
   /** 已解析的模块 URL；浏览器里是 http(s)，测试里可以是 file://。 */
   module: string;
+  /** 内核插件 id；结果与诊断用，renderer 不再自带 manifest。 */
+  id?: string;
 };
 
 export type ViewPluginLoadResult = {
@@ -107,20 +100,8 @@ function validateDefinition(definition: ViewPluginDefinition): void {
 }
 
 function validatePlugin(candidate: unknown): ViewPlugin {
-  if (
-    !isRecord(candidate) ||
-    !isRecord(candidate.manifest) ||
-    typeof candidate.setup !== 'function'
-  ) {
+  if (!isRecord(candidate) || typeof candidate.setup !== 'function') {
     throw new Error('模块默认导出不是 ViewPlugin');
-  }
-  const manifest = candidate.manifest;
-  if (typeof manifest.id !== 'string' || !manifest.id) throw new Error('插件 id 不合法');
-  if (typeof manifest.version !== 'string' || !manifest.version) {
-    throw new Error('插件 version 不合法');
-  }
-  if (manifest.apiVersion !== VIEW_PLUGIN_API_VERSION) {
-    throw new Error(`视图插件 API 版本不兼容：需要 ${VIEW_PLUGIN_API_VERSION}`);
   }
   return candidate as unknown as ViewPlugin;
 }
@@ -144,7 +125,12 @@ export async function loadViewPlugins(
         isRecord(imported) && 'default' in imported ? imported.default : imported
       );
     } catch (error) {
-      results.push({ module: source.module, status: 'failed', error: errorMessage(error) });
+      results.push({
+        ...(source.id ? { id: source.id } : {}),
+        module: source.module,
+        status: 'failed',
+        error: errorMessage(error),
+      });
       continue;
     }
 
@@ -173,7 +159,11 @@ export async function loadViewPlugins(
         },
       };
       await plugin.setup(api);
-      results.push({ id: plugin.manifest.id, module: source.module, status: 'loaded' });
+      results.push({
+        ...(source.id ? { id: source.id } : {}),
+        module: source.module,
+        status: 'loaded',
+      });
     } catch (error) {
       for (const dispose of disposers.splice(0).reverse()) dispose();
       try {
@@ -182,7 +172,7 @@ export async function loadViewPlugins(
         // 失败回滚时插件的清理错误不再放大。
       }
       results.push({
-        id: plugin.manifest.id,
+        ...(source.id ? { id: source.id } : {}),
         module: source.module,
         status: 'failed',
         error: errorMessage(error),
@@ -228,7 +218,7 @@ export async function loadHostViewPlugins(
       const code = await response.text();
       const blob = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
       try {
-        results.push(...(await loadViewPlugins([{ module: blob }], options)));
+        results.push(...(await loadViewPlugins([{ module: blob, id: source.id }], options)));
       } finally {
         URL.revokeObjectURL(blob);
       }

@@ -23,6 +23,7 @@ const plugin: LanePlugin = {
     version: '0.1.0',
     apiVersion: '1',
     kinds: ['tool', 'view', 'policy', 'domain'],
+    renderer: './renderer.js',
     permissions: [],
   },
   setup: function (ctx) {

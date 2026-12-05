@@ -6,9 +6,8 @@ import { pathToFileURL } from 'node:url';
 import { createViewRegistry, resolveView } from '@core/lib/views';
 import { loadViewPlugins } from '@core/lib/viewPlugins';
 
-function moduleSource(id: string, body: string): string {
+function moduleSource(body: string): string {
   return `export default {
-  manifest: { id: '${id}', version: '0.1.0', apiVersion: '1' },
   setup(api) {
     ${body}
   },
@@ -34,10 +33,10 @@ async function fixture(source: string): Promise<string> {
 
 describe('loadViewPlugins', () => {
   it('加载插件并注册数据驱动视图', async () => {
-    const url = await fixture(moduleSource('test.view', registerSource('demo-card')));
+    const url = await fixture(moduleSource(registerSource('demo-card')));
     const registry = createViewRegistry();
 
-    const results = await loadViewPlugins([{ module: url }], { registry });
+    const results = await loadViewPlugins([{ module: url, id: 'test.view' }], { registry });
 
     expect(results).toEqual([{ id: 'test.view', module: url, status: 'loaded' }]);
     const definition = resolveView(registry, { kind: 'demo-card', version: 1, props: {} });
@@ -46,9 +45,7 @@ describe('loadViewPlugins', () => {
   });
 
   it('surface 原样注册', async () => {
-    const url = await fixture(
-      moduleSource('test.activity', registerSource('activity-card', 'activity'))
-    );
+    const url = await fixture(moduleSource(registerSource('activity-card', 'activity')));
     const registry = createViewRegistry();
     await loadViewPlugins([{ module: url }], { registry });
 
@@ -58,8 +55,8 @@ describe('loadViewPlugins', () => {
   });
 
   it('重复 kind/version 只影响后加载的插件', async () => {
-    const first = await fixture(moduleSource('test.first', registerSource('same-card')));
-    const second = await fixture(moduleSource('test.second', registerSource('same-card')));
+    const first = await fixture(moduleSource(registerSource('same-card')));
+    const second = await fixture(moduleSource(registerSource('same-card')));
     const registry = createViewRegistry();
 
     const results = await loadViewPlugins([{ module: first }, { module: second }], { registry });
@@ -72,7 +69,6 @@ describe('loadViewPlugins', () => {
   it('setup 失败会回滚已注册的视图', async () => {
     const url = await fixture(
       moduleSource(
-        'test.rollback',
         `${registerSource('rolled-back')}
     throw new Error('setup failed');`
       )
@@ -88,16 +84,13 @@ describe('loadViewPlugins', () => {
 
   it('注入宿主 zod，用于声明 propsSchema', async () => {
     const url = await fixture(
-      moduleSource(
-        'test.zod',
-        `api.register({
+      moduleSource(`api.register({
       kind: 'zod-card',
       version: 1,
       surface: 'card',
       propsSchema: api.zod.object({ title: api.zod.string() }),
       render: () => null,
-    });`
-      )
+    });`)
     );
     const registry = createViewRegistry();
     await loadViewPlugins([{ module: url }], { registry });
@@ -107,25 +100,25 @@ describe('loadViewPlugins', () => {
     expect(definition?.propsSchema?.safeParse({ title: 1 }).success).toBe(false);
   });
 
-  it('非法导出和 API 版本不兼容都只禁用该来源', async () => {
+  it('非法导出只禁用该来源；renderer 不需要自带 manifest', async () => {
     const badExport = await fixture('export default 42;');
-    const badVersion = await fixture(
-      `export default {
-  manifest: { id: 'test.old', version: '0.1.0', apiVersion: '2' },
-  setup() {},
-};`
-    );
-    const good = await fixture(moduleSource('test.good', registerSource('good-card')));
+    const noManifest = await fixture(moduleSource(registerSource('no-manifest-card')));
+    const good = await fixture(moduleSource(registerSource('good-card')));
     const registry = createViewRegistry();
 
     const results = await loadViewPlugins(
-      [{ module: badExport }, { module: badVersion }, { module: good }],
+      [
+        { module: badExport },
+        { module: noManifest, id: 'test.no-manifest' },
+        { module: good, id: 'test.good' },
+      ],
       { registry }
     );
 
-    expect(results.map((item) => item.status)).toEqual(['failed', 'failed', 'loaded']);
+    expect(results.map((item) => item.status)).toEqual(['failed', 'loaded', 'loaded']);
     expect(results[0].error).toContain('不是 ViewPlugin');
-    expect(results[1].error).toContain('API 版本不兼容');
+    expect(results[1]).toMatchObject({ id: 'test.no-manifest', status: 'loaded' });
+    expect(registry.get('no-manifest-card', 1)).toBeDefined();
     expect(registry.get('good-card', 1)).toBeDefined();
   });
 });

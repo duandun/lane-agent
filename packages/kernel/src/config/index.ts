@@ -39,8 +39,6 @@ export type PluginEntryConfig = {
   id?: string;
   /** 本地模块路径或包名；相对路径按声明它的 lane.json 目录解析。 */
   module: string;
-  /** 渲染端 ESM 入口；后续视图插件使用。 */
-  renderer?: string;
 };
 
 export type PluginsConfig = {
@@ -136,7 +134,6 @@ function resolvePluginEntries(
   return entries.map((entry) => ({
     ...entry,
     module: resolveSpecifier(entry.module, dir),
-    ...(entry.renderer ? { renderer: resolveSpecifier(entry.renderer, dir) } : {}),
   }));
 }
 

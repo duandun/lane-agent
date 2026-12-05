@@ -7,7 +7,6 @@ import type { ViewPlugin, ViewPluginApi } from './api';
  * JSX 必须写在 setup/render 内部，因为宿主把 React 注入在 `api` 上。
  */
 const plugin: ViewPlugin = {
-  manifest: { id: 'lane.example.hello', version: '0.1.0', apiVersion: '1' },
   setup(api: ViewPluginApi) {
     api.register({
       kind: 'hello-card',

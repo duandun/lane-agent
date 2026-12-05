@@ -3,14 +3,13 @@ import { Command } from 'commander';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const modulePath = join(root, 'dist', 'plugin.js');
-const rendererPath = join(root, 'dist', 'renderer.js');
 
 function fail(message) {
   console.error(message);
@@ -88,6 +87,7 @@ if (!manifest || typeof plugin.setup !== 'function') fail('产物默认导出不
 if (manifest.apiVersion !== '1') fail(`插件 apiVersion 必须是 1，实际是 ${manifest.apiVersion}`);
 if (typeof manifest.id !== 'string' || !manifest.id) fail('manifest.id 不合法');
 if (!Array.isArray(manifest.kinds) || manifest.kinds.length === 0) fail('manifest.kinds 不能为空');
+const renderer = typeof manifest.renderer === 'string' ? manifest.renderer : undefined;
 
 let config = {};
 try {
@@ -109,7 +109,6 @@ const plugins =
 const entries = Array.isArray(plugins.entries) ? plugins.entries : (plugins.entries = []);
 
 const entry = { module: modulePath };
-if (existsSync(rendererPath)) entry.renderer = rendererPath;
 
 const index = entries.findIndex(
   (item) => item && typeof item === 'object' && item.module === modulePath
@@ -123,6 +122,13 @@ await writeFile(target, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
 console.log(`已加入 ${manifest.id}`);
 console.log(`  配置：${target}`);
 console.log(`  module：${modulePath}`);
-if (entry.renderer) console.log(`  renderer：${entry.renderer}`);
-else console.log('  没有 renderer 产物，只注册内核入口；视图会回退为通用卡片');
+if (renderer) {
+  const remote = /^[a-z][a-z0-9+.-]*:\/\//i.test(renderer);
+  const resolved =
+    isAbsolute(renderer) || remote ? renderer : resolve(dirname(modulePath), renderer);
+  console.log(`  renderer：${resolved}`);
+  if (!remote && !existsSync(resolved)) console.warn('  警告：manifest.renderer 指向的文件不存在');
+} else {
+  console.log('  manifest 没有 renderer，只注册内核入口；视图会回退为通用卡片');
+}
 console.log('重启桌面端或内核后生效（插件在启动时加载，不支持热加载）。');

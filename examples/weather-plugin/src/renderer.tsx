@@ -46,7 +46,6 @@ function format(value: unknown, unit: string): string {
  * 底色只由持久化 props 决定，刷新页面后重放结果一致。
  */
 const plugin: ViewPlugin = {
-  manifest: { id: 'lane.example.weather.view', version: '0.1.0', apiVersion: '1' },
   setup(api: ViewPluginApi) {
     api.register({
       kind: 'weather-card',

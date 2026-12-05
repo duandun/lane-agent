@@ -81,6 +81,7 @@ const plugin: LanePlugin = {
     version: '0.1.0',
     apiVersion: '1',
     kinds: ['tool', 'view', 'domain'],
+    renderer: './renderer.js',
     permissions: ['net'],
   },
   setup(ctx) {
