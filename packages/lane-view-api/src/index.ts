@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import type * as antd from 'antd';
 import type * as zod from 'zod';
+import type { ViewSurface } from '@lane/lane-protocol';
 
 /** 视图状态：运行中 / 成功 / 失败。 */
 export type ViewStatus = 'running' | 'ok' | 'error';
@@ -11,7 +12,7 @@ export type ViewPluginRenderContext = { status: ViewStatus };
 export type ViewPluginDefinition = {
   kind: string;
   version: number;
-  surface: 'card' | 'activity';
+  surface: ViewSurface;
   propsSchema: zod.ZodType;
   render(props: Record<string, unknown>, context: ViewPluginRenderContext): React.ReactNode;
 };

@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { viewsOfTool } from '@lane/lane-views';
+import { viewsOfTool, type QuestionViewProps } from '@lane/lane-views';
 import type { AskForm } from '@lane/lane-plugin';
-import type { LaneForm, QuestionViewProps } from '@lane/lane-protocol';
+import type { LaneForm } from '@lane/lane-protocol';
 import type { KernelTool } from './index';
 
 const PromptSchema = z.object({

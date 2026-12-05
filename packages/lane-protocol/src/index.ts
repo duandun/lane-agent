@@ -1,30 +1,7 @@
 export type { LaneMessage, LaneMessageMetadata } from './types';
 
-export type {
-  ViewAction,
-  ViewDescriptor,
-  FileDiffViewProps,
-  TerminalViewProps,
-  SearchMatch,
-  SearchViewProps,
-  WebSearchSource,
-  WebViewProps,
-  QuestionViewProps,
-  ApprovalViewProps,
-} from './views';
-export {
-  ViewActionSchema,
-  ViewDescriptorSchema,
-  viewKey,
-  FileDiffViewPropsSchema,
-  TerminalViewPropsSchema,
-  SearchMatchSchema,
-  SearchViewPropsSchema,
-  WebSearchSourceSchema,
-  WebViewPropsSchema,
-  QuestionViewPropsSchema,
-  ApprovalViewPropsSchema,
-} from './views';
+export type { ViewAction, ViewDescriptor, ViewSurface } from './views';
+export { ViewActionSchema, ViewDescriptorSchema, viewKey } from './views';
 
 export type {
   JsonObject,

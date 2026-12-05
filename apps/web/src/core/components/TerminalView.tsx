@@ -1,4 +1,5 @@
-import type { TerminalViewProps, ViewDescriptor } from '@lane/lane-protocol';
+import type { ViewDescriptor } from '@lane/lane-protocol';
+import type { TerminalViewProps } from '@lane/lane-views';
 import type { ToolStatus } from '../lib/blocks';
 
 /**

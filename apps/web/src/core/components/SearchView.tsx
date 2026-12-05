@@ -1,5 +1,6 @@
 import { FileSearchOutlined, FolderOpenOutlined } from '@ant-design/icons';
-import type { SearchViewProps, ViewDescriptor } from '@lane/lane-protocol';
+import type { ViewDescriptor } from '@lane/lane-protocol';
+import type { SearchViewProps } from '@lane/lane-views';
 import FileTypeIcon from './FileTypeIcon';
 import type { ToolStatus } from '../lib/blocks';
 
