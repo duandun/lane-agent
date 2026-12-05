@@ -47,13 +47,12 @@ import {
   stripCompaction,
 } from './compaction';
 import { readInstructions, type LaneConfig } from '../config';
-import type { AskForm } from '../tools/forms';
 import { catalog, defaultModelRef, selectModel, type ModelResolver } from './models';
 import { SkillNotFoundError } from './skills';
 import type { ResolvedSkill } from '@lane/lane-plugin';
 import type { KernelTool } from '../tools';
 import { isDeepSeekBaseURL } from '../tools/websearch';
-import type { KernelViewDefinition, ToolRuntimeContext } from '@lane/lane-plugin';
+import type { AskForm, KernelViewDefinition, ToolRuntimeContext } from '@lane/lane-plugin';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */
 export const SYSTEM = `You are Lane, a coding assistant running in the user's local workspace. Help the user inspect code, run commands, and modify files.
@@ -174,29 +173,21 @@ export type ChatRun = {
   messages: Promise<LaneMessage[] | undefined>;
 };
 
-export type RunChatInput = {
+/**
+ * 一次运行共享的 per-request 事实；route 构建，startChat 补上搜索 key 和当前 steering。
+ * 工具解析、审批、视图校验、中止和追问都从这里取，不再逐层复制字段。
+ */
+export type RunScope = {
   sessionID: string;
-  model: LanguageModel;
-  modelRef: ModelRef;
-  modelInfo: LaneModelInfo;
   root: string;
-  /** 完整 UIMessage 历史（含本轮 user 消息）。 */
-  messages: LaneMessage[];
-  /** SYSTEM 之后的指令正文，按顺序拼进 instructions。 */
-  instructions: string[];
   /** 配置来源路径，写进 instructions 方便模型知道当前配置在哪。 */
   configPaths?: string[];
   /** 技能目录，写进 instructions 方便模型知道技能在哪。 */
   skillsRoot?: string;
-  /** Exa API key；不传时读 EXA_API_KEY，再没有就走免注册免费层。 */
+  /** Exa API key；startChat 解析配置后补上。 */
   webSearchKey?: string;
-  /** 官方 DeepSeek provider 的 key；有值时用 DeepSeek 独立 Search API。 */
+  /** 官方 DeepSeek provider 的 key；startChat 解析模型后补上。 */
   deepseekSearchKey?: string;
-  /** 单轮最多模型 step 数；不传表示不限制（模型不再调用工具即结束）。 */
-  maxSteps?: number;
-  agentID?: string;
-  context?: string[];
-  compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
   askForm?: AskForm;
   /** 静态工具；测试/直接调用可用。 */
   tools?: Record<string, KernelTool>;
@@ -206,12 +197,27 @@ export type RunChatInput = {
   viewDefinitions?: KernelViewDefinition[];
   /** 插件策略判断某个工具本次是否需要审批；缺省时 requiresPermission=true 就审批。 */
   requiresApproval?: (tool: KernelTool) => boolean;
-  onError?: (error: unknown) => void;
   abortSignal?: AbortSignal;
   /** 运行中追问；在下个 step 边界注入。 */
   steering?: Experimental_Steering;
   /** dev 模式：失败时把上游原始错误写进流，方便排查。 */
   dev?: boolean;
+};
+
+export type RunChatInput = {
+  scope: RunScope;
+  model: LanguageModel;
+  modelInfo: LaneModelInfo;
+  /** 完整 UIMessage 历史（含本轮 user 消息）。 */
+  messages: LaneMessage[];
+  /** SYSTEM 之后的指令正文，按顺序拼进 instructions。 */
+  instructions: string[];
+  /** 单轮最多模型 step 数；不传表示不限制（模型不再调用工具即结束）。 */
+  maxSteps?: number;
+  agentID?: string;
+  context?: string[];
+  compaction?: { reason: 'auto' | 'overflow'; before: number; after: number };
+  onError?: (error: unknown) => void;
 };
 
 function finishText(reason: unknown): string | undefined {
@@ -293,18 +299,23 @@ function attachToolViews(
 
 /** /v1/chat 的唯一运行入口：装配模型/工具/审批，跑 agent 并返回 UI stream 与折叠后的 assistant。 */
 export async function runChat(input: RunChatInput): Promise<ChatRun> {
+  const scope = input.scope;
+  const modelRef: ModelRef = {
+    providerID: input.modelInfo.provider,
+    id: input.modelInfo.id,
+  };
   const kernelTools: Record<string, KernelTool> = {};
   // 插件工具按本轮上下文解析；静态工具最后合并，便于测试覆盖。
-  const resolved = input.toolResolver?.({
-    root: input.root,
-    sessionID: input.sessionID,
-    webSearchKey: input.webSearchKey,
-    deepseekSearchKey: input.deepseekSearchKey,
-    askForm: input.askForm,
+  const resolved = scope.toolResolver?.({
+    root: scope.root,
+    sessionID: scope.sessionID,
+    webSearchKey: scope.webSearchKey,
+    deepseekSearchKey: scope.deepseekSearchKey,
+    askForm: scope.askForm,
   });
-  Object.assign(kernelTools, resolved, input.tools);
+  Object.assign(kernelTools, resolved, scope.tools);
   const requiresApproval =
-    input.requiresApproval ?? ((tool: KernelTool) => tool.requiresPermission);
+    scope.requiresApproval ?? ((tool: KernelTool) => tool.requiresPermission);
   const toolApproval: Record<string, 'user-approval'> = {};
   for (const [name, tool] of Object.entries(kernelTools)) {
     if (requiresApproval(tool)) toolApproval[name] = 'user-approval';
@@ -359,11 +370,11 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     instructions: [
       SYSTEM,
       `Reasoning effort: ${input.modelInfo.reasoningEffort ?? 'default'}.`,
-      ...(input.configPaths?.length
-        ? [`Config files:\n${input.configPaths.map((path) => `- ${path}`).join('\n')}`]
+      ...(scope.configPaths?.length
+        ? [`Config files:\n${scope.configPaths.map((path) => `- ${path}`).join('\n')}`]
         : []),
-      ...(input.skillsRoot ? [`Skills directory: ${input.skillsRoot}`] : []),
-      `Workspace root: ${input.root}`,
+      ...(scope.skillsRoot ? [`Skills directory: ${scope.skillsRoot}`] : []),
+      `Workspace root: ${scope.root}`,
       ...(summary ? [`## Previous conversation summary\n${summary}`] : []),
       ...input.instructions,
     ].join('\n\n'),
@@ -391,8 +402,8 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
   const history = await convertToModelMessages(plainMessages);
   const result = await agent.stream({
     messages: history,
-    abortSignal: input.abortSignal,
-    ...(input.steering ? { experimental_steering: input.steering } : {}),
+    abortSignal: scope.abortSignal,
+    ...(scope.steering ? { experimental_steering: scope.steering } : {}),
     ...(input.modelInfo.reasoningEffort
       ? {
           providerOptions: {
@@ -439,7 +450,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     steps[steps.length - 1]?.finish === 'tool-calls';
   const metadata = (): LaneMessageMetadata => ({
     created,
-    model: input.modelRef,
+    model: modelRef,
     ...(input.agentID ? { agent: input.agentID } : {}),
     context,
     ...(input.compaction ? { compaction: input.compaction } : {}),
@@ -457,7 +468,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
       if (part.type === 'finish') return metadata();
       return undefined;
     },
-    onError: (error) => (input.dev ? errorMessage(error) : '模型调用失败'),
+    onError: (error) => (scope.dev ? errorMessage(error) : '模型调用失败'),
     onEnd: async ({ messages, responseMessage, outcome, isAborted, isCancelled }) => {
       const next: LaneMessageMetadata = metadata();
       if (outcome.status === 'failed') next.error = classifyFailure(outcome.error);
@@ -469,7 +480,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
         return;
       }
       const finalMessages = messages as unknown as LaneMessage[];
-      attachToolViews(finalMessages, kernelTools, input.viewDefinitions ?? []);
+      attachToolViews(finalMessages, kernelTools, scope.viewDefinitions ?? []);
       if (stoppedByLimit) {
         finalMessages.push({
           id: randomUUID(),
@@ -500,37 +511,22 @@ export type Summarizer = (input: {
 export type SteeringHolder = { current: Experimental_Steering };
 
 export type StartChatInput = {
-  sessionID: string;
+  scope: RunScope;
   config: LaneConfig;
-  location: string;
   messages: LaneMessage[];
   modelRef?: ModelRef;
   agentID?: string;
   skillIDs: string[];
   instructionPaths: string[];
-  configPaths: string[];
-  skillsRoot: string;
   /** 插件模型适配器解析出的模型。 */
   resolveModel?: ModelResolver;
   summarize?: Summarizer;
-  askForm?: AskForm;
-  /** 静态工具；测试/直接调用可用。 */
-  tools?: Record<string, KernelTool>;
-  /** 动态工具：按本轮运行上下文解析插件工具。 */
-  toolResolver?: (context: ToolRuntimeContext) => Record<string, KernelTool>;
-  /** 已注册的视图定义；随本轮消息校验视图描述符。 */
-  viewDefinitions?: KernelViewDefinition[];
-  /** 插件策略判断某个工具本次是否需要审批。 */
-  requiresApproval?: (tool: KernelTool) => boolean;
   /** 插件技能来源解析技能正文；没有来源时非空技能请求会失败。 */
   resolveSkills?: (ids: string[], root: string) => Promise<ResolvedSkill[]>;
-  abortSignal: AbortSignal;
   /** 压缩后把新历史写回存储。 */
   persistHistory: (messages: LaneMessage[]) => void | Promise<void>;
   /** 运行中追问；服务端持有，overflow 重试时会更新 current。 */
   steering?: SteeringHolder;
-  /** dev 模式：失败时展示上游原始错误。 */
-  dev?: boolean;
 };
 
 export type ChatSetupFailure = {
@@ -552,7 +548,10 @@ const failure = (
 
 /** 解析角色/模型/技能、组装 instructions，并处理压缩与上游超长重试。 */
 export async function startChat(input: StartChatInput): Promise<StartChatResult> {
-  const steering = input.steering ?? { current: experimental_createSteering() };
+  const scope = input.scope;
+  const steering = input.steering ?? {
+    current: scope.steering ?? experimental_createSteering(),
+  };
   const agent = resolveAgent(input.config, input.agentID);
   if (input.agentID && !agent) {
     return failure(400, 'invalid-request', '角色不存在');
@@ -567,7 +566,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   }
   const info = entry.info;
   const deepseekSearchKey = isDeepSeekBaseURL(entry.baseURL) ? entry.apiKey : undefined;
-  const model = input.resolveModel?.(entry, { dev: input.dev });
+  const model = input.resolveModel?.(entry, { dev: scope.dev });
   if (!model) {
     return ref
       ? failure(400, 'invalid-request', '模型不可用')
@@ -581,7 +580,9 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
     if (input.skillIDs.length > 0 && !input.resolveSkills) {
       return failure(500, 'internal', '技能来源不可用');
     }
-    skills = input.resolveSkills ? await input.resolveSkills(input.skillIDs, input.skillsRoot) : [];
+    skills = input.resolveSkills
+      ? await input.resolveSkills(input.skillIDs, scope.skillsRoot ?? '')
+      : [];
   } catch (error) {
     if (error instanceof SkillNotFoundError) {
       return failure(400, 'invalid-request', error.message);
@@ -623,7 +624,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       instructions,
       reason,
       summarize: (prompt, signal) => summarize({ model, prompt, signal }),
-      signal: input.abortSignal,
+      signal: scope.abortSignal,
     });
     await input.persistHistory(result.messages);
     return result;
@@ -644,32 +645,23 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
     runSteering: Experimental_Steering
   ): Promise<ChatRun> {
     return runChat({
-      sessionID: input.sessionID,
+      scope: {
+        ...scope,
+        webSearchKey: input.config.exaApiKey,
+        deepseekSearchKey,
+        steering: runSteering,
+      },
       model: languageModel,
-      modelRef: { providerID: info.provider, id: info.id },
       modelInfo: info,
-      root: input.location,
       messages,
       instructions,
-      configPaths: input.configPaths,
-      skillsRoot: input.skillsRoot,
-      webSearchKey: input.config.exaApiKey,
-      deepseekSearchKey,
       maxSteps: agent?.steps,
       agentID: input.agentID,
       context,
       ...(compaction ? { compaction } : {}),
-      askForm: input.askForm,
-      tools: input.tools,
-      toolResolver: input.toolResolver,
-      viewDefinitions: input.viewDefinitions,
-      requiresApproval: input.requiresApproval,
       onError: (error) => {
         lastError = error;
       },
-      abortSignal: input.abortSignal,
-      steering: runSteering,
-      dev: input.dev,
     });
   }
 
@@ -725,7 +717,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
       run = { ...run, stream: prefixed as typeof run.stream };
     }
   } catch {
-    const failed = input.abortSignal.aborted ? INTERNAL_FAILURE : UPSTREAM_FAILURE;
+    const failed = scope.abortSignal?.aborted ? INTERNAL_FAILURE : UPSTREAM_FAILURE;
     return failure(500, failed.code, failed.message, failed.retryable);
   }
 

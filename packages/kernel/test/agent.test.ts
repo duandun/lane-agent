@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { MockLanguageModelV4 } from 'ai/test';
 import { experimental_createSteering, type LanguageModel } from 'ai';
 import type { LaneMessage } from '@lane/lane-protocol';
+import type { ToolRuntimeContext } from '@lane/lane-plugin';
 import { makeFileTools, runShell, type KernelTool } from '../src/tools';
 import { buildAgentTools, runChat } from '../src/agent';
 
@@ -218,9 +219,8 @@ describe('runChat 普通文本回复', () => {
         }) as any,
     });
     const run = await runChat({
-      sessionID: 's1',
+      scope: { sessionID: 's1', root, tools: makeFileTools(root) },
       model: model as unknown as LanguageModel,
-      modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
         id: 'm',
         name: 'M',
@@ -229,8 +229,6 @@ describe('runChat 普通文本回复', () => {
         limit: { context: 200_000, output: 50_000 },
         cost: { input: 0, output: 0 },
       },
-      root,
-      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '你好' }] }],
       instructions: [],
     });
@@ -269,9 +267,8 @@ describe('runChat system 提示', () => {
         }) as any,
     });
     const run = await runChat({
-      sessionID: 's1',
+      scope: { sessionID: 's1', root, tools: makeFileTools(root) },
       model: model as unknown as LanguageModel,
-      modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
         id: 'm',
         name: 'M',
@@ -280,8 +277,6 @@ describe('runChat system 提示', () => {
         limit: { context: 200_000, output: 50_000 },
         cost: { input: 0, output: 0 },
       },
-      root,
-      tools: makeFileTools(root),
       messages: [
         { id: 'u1', role: 'user', parts: [{ type: 'text', text: '继续' }] },
         {
@@ -344,9 +339,8 @@ describe('runChat 中断恢复', () => {
       { id: 'u2', role: 'user', parts: [{ type: 'text', text: '继续' }] },
     ] as unknown as LaneMessage[];
     const run = await runChat({
-      sessionID: 's1',
+      scope: { sessionID: 's1', root, tools: makeFileTools(root) },
       model: model as unknown as LanguageModel,
-      modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
         id: 'm',
         name: 'M',
@@ -355,8 +349,6 @@ describe('runChat 中断恢复', () => {
         limit: { context: 200_000, output: 50_000 },
         cost: { input: 0, output: 0 },
       },
-      root,
-      tools: makeFileTools(root),
       messages,
       instructions: [],
     });
@@ -365,6 +357,64 @@ describe('runChat 中断恢复', () => {
     }
     expect(prompt).not.toContain('orphan-call');
     expect(prompt).toContain('先看看');
+  });
+});
+
+describe('RunScope 传递', () => {
+  it('toolResolver 收到 scope 里的运行上下文', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lane-scope-'));
+    const model = new MockLanguageModelV4({
+      provider: 'test',
+      modelId: 'm',
+      doStream: async () =>
+        ({
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't1' });
+              c.enqueue({ type: 'text-delta', id: 't1', delta: 'ok' });
+              c.enqueue({ type: 'text-end', id: 't1' });
+              c.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: 'stop' },
+                usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+              });
+              c.close();
+            },
+          }),
+        }) as any,
+    });
+    let seen: ToolRuntimeContext | undefined;
+
+    const run = await runChat({
+      scope: {
+        sessionID: 's1',
+        root,
+        webSearchKey: 'exa',
+        askForm: async () => ({ formID: 'f', cancel: true }),
+        toolResolver: (context) => {
+          seen = context;
+          return {};
+        },
+      },
+      model: model as unknown as LanguageModel,
+      modelInfo: {
+        id: 'm',
+        name: 'M',
+        provider: 'p',
+        capabilities: { input: ['text'] },
+        limit: { context: 200_000, output: 50_000 },
+        cost: { input: 0, output: 0 },
+      },
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '你好' }] }],
+      instructions: [],
+    });
+    for await (const _chunk of run.stream) {
+      // 排空流式输出
+    }
+
+    expect(seen).toMatchObject({ root, sessionID: 's1', webSearchKey: 'exa' });
+    expect(seen?.deepseekSearchKey).toBeUndefined();
+    expect(typeof seen?.askForm).toBe('function');
   });
 });
 
@@ -398,9 +448,8 @@ describe('runChat 轮次上限', () => {
         }) as any,
     });
     const run = await runChat({
-      sessionID: 's1',
+      scope: { sessionID: 's1', root, tools: makeFileTools(root) },
       model: model as unknown as LanguageModel,
-      modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
         id: 'm',
         name: 'M',
@@ -409,8 +458,6 @@ describe('runChat 轮次上限', () => {
         limit: { context: 200_000, output: 50_000 },
         cost: { input: 0, output: 0 },
       },
-      root,
-      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: [],
       maxSteps: 3,
@@ -468,9 +515,8 @@ describe('runChat 轮次上限', () => {
       },
     });
     const run = await runChat({
-      sessionID: 's1',
+      scope: { sessionID: 's1', root, tools: makeFileTools(root) },
       model: model as unknown as LanguageModel,
-      modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
         id: 'm',
         name: 'M',
@@ -479,8 +525,6 @@ describe('runChat 轮次上限', () => {
         limit: { context: 200_000, output: 50_000 },
         cost: { input: 0, output: 0 },
       },
-      root,
-      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: [],
     });
@@ -551,9 +595,14 @@ describe('runChat step 元数据', () => {
     });
 
     const run = await runChat({
-      sessionID: 's1',
+      scope: {
+        sessionID: 's1',
+        root,
+        tools: makeFileTools(root),
+        configPaths: ['/data/lane.json', '/work/.lane/lane.json'],
+        skillsRoot: '/data/skills',
+      },
       model: model as unknown as LanguageModel,
-      modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
         id: 'm',
         name: 'M',
@@ -563,14 +612,10 @@ describe('runChat step 元数据', () => {
         cost: { input: 1, output: 2 },
         reasoningEffort: 'high',
       },
-      root,
-      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '读' }] }],
       instructions: ['身份指令', '角色指令', '技能正文'],
       agentID: 'build',
       context: ['system', 'identity', 'agent:build', 'skill:demo'],
-      configPaths: ['/data/lane.json', '/work/.lane/lane.json'],
-      skillsRoot: '/data/skills',
     });
 
     const chunks: any[] = [];
@@ -648,9 +693,8 @@ describe('runChat 追问注入', () => {
     void steering.steer('改用 B 方案', { id: 's1' });
     const chunks: Array<{ type: string; id?: string }> = [];
     const run = await runChat({
-      sessionID: 's1',
+      scope: { sessionID: 's1', root, tools: makeFileTools(root), steering },
       model: model as unknown as LanguageModel,
-      modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
         id: 'm',
         name: 'M',
@@ -659,11 +703,8 @@ describe('runChat 追问注入', () => {
         limit: { context: 200_000, output: 50_000 },
         cost: { input: 0, output: 0 },
       },
-      root,
-      tools: makeFileTools(root),
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '你好' }] }],
       instructions: [],
-      steering,
     });
     for await (const chunk of run.stream) {
       chunks.push(chunk as { type: string; id?: string });
@@ -731,9 +772,8 @@ describe('runChat endsTurn 工具', () => {
       execute: async () => ({ temperature: 1 }),
     };
     const run = await runChat({
-      sessionID: 's1',
+      scope: { sessionID: 's1', root, tools: { ...makeFileTools(root), weather } },
       model: model as unknown as LanguageModel,
-      modelRef: { providerID: 'p', id: 'm' },
       modelInfo: {
         id: 'm',
         name: 'M',
@@ -742,8 +782,6 @@ describe('runChat endsTurn 工具', () => {
         limit: { context: 200_000, output: 50_000 },
         cost: { input: 0, output: 0 },
       },
-      root,
-      tools: { ...makeFileTools(root), weather },
       messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '北京天气' }] }],
       instructions: [],
     });

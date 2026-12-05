@@ -8,10 +8,10 @@ import {
   type PluginSourceResult,
   type SessionStore,
   type SkillSource,
+  type AskForm,
 } from '@lane/lane-plugin';
 import type { LaneFormAnswer, SessionInfo } from '@lane/lane-protocol';
 import { loadLaneConfig, type LaneConfig } from '../config';
-import type { AskForm } from '../tools/forms';
 import { resolveLocation } from '../workspace/locations';
 import type { ModelResolver } from '../agent/models';
 import { resolveBuiltinProfile } from '../plugins/profiles';
