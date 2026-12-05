@@ -1,6 +1,6 @@
 /** @jsx api.React.createElement */
 /** @jsxFrag api.React.Fragment */
-import type { ViewPlugin, ViewPluginApi } from './api';
+import type { ViewPlugin, ViewPluginApi } from '@lane/lane-view-api';
 
 /**
  * 示例插件：注册一个卡片视图。

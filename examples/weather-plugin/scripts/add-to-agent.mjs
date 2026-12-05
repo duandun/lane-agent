@@ -1,15 +1,12 @@
-// 把本示例的构建产物注册进内核的 lane.json；内核在启动时加载，不支持热加载。
+#!/usr/bin/env bun
+// 把插件的构建产物注册进内核的 lane.json；内核在启动时加载，不支持热加载。
 import { Command } from 'commander';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '..');
-const modulePath = join(root, 'dist', 'plugin.js');
+import { pathToFileURL } from 'node:url';
 
 function fail(message) {
   console.error(message);
@@ -61,8 +58,9 @@ async function promptTarget() {
 const program = new Command();
 program
   .name('add')
-  .description('把本示例的构建产物注册进内核的 lane.json')
+  .description('把插件注册进内核的 lane.json')
   .helpOption('-h, --help', '显示帮助')
+  .option('--plugin <dir>', '插件包目录', '.')
   .option('--config <path>', '指定配置文件；LANE_CONFIG 环境变量同样生效')
   .option('--project <dir>', '写入 <dir>/.lane/lane.json（项目层，优先级高于全局）')
   .addHelpText('after', '\n默认写入桌面端的 lane.json（存在时），否则 ~/.config/lane/lane.json。')
@@ -72,12 +70,8 @@ program
 const options = program.opts();
 if (options.config && options.project) fail('--config 与 --project 不能同时使用');
 
-const target = options.config
-  ? resolve(options.config)
-  : options.project
-    ? join(resolve(options.project), '.lane', 'lane.json')
-    : await promptTarget();
-
+const pluginRoot = resolve(options.plugin);
+const modulePath = join(pluginRoot, 'dist', 'plugin.js');
 if (!existsSync(modulePath)) fail(`找不到构建产物：${modulePath}\n先运行 bun run build`);
 
 const imported = await import(pathToFileURL(modulePath).href);
@@ -88,6 +82,12 @@ if (manifest.apiVersion !== '1') fail(`插件 apiVersion 必须是 1，实际是
 if (typeof manifest.id !== 'string' || !manifest.id) fail('manifest.id 不合法');
 if (!Array.isArray(manifest.kinds) || manifest.kinds.length === 0) fail('manifest.kinds 不能为空');
 const renderer = typeof manifest.renderer === 'string' ? manifest.renderer : undefined;
+
+const target = options.config
+  ? resolve(options.config)
+  : options.project
+    ? join(resolve(options.project), '.lane', 'lane.json')
+    : await promptTarget();
 
 let config = {};
 try {

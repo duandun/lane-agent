@@ -1,12 +1,17 @@
 import * as React from 'react';
 import { Alert, Button, Card, Empty, Input, InputNumber, Space, Spin, Tag, Typography } from 'antd';
 import { z } from 'zod';
-import type { ComponentType, ReactNode } from 'react';
-import type { ToolStatus } from './blocks';
+import type { ComponentType } from 'react';
+import type {
+  LaneUiKit,
+  ViewPlugin,
+  ViewPluginApi,
+  ViewPluginDefinition,
+} from '@lane/lane-view-api';
 import type { ViewComponentProps, ViewRegistry } from './views';
 
 /** 宿主注入给插件的 UI 组件，保证和宿主共享同一个 antd 实例。 */
-export const laneUiKit = {
+export const laneUiKit: LaneUiKit = {
   Alert,
   Button,
   Card,
@@ -17,33 +22,6 @@ export const laneUiKit = {
   Spin,
   Tag,
   Typography,
-};
-export type LaneUiKit = typeof laneUiKit;
-
-export type ViewPluginRenderContext = { status: ToolStatus };
-
-/** 插件注册的数据驱动视图：只读 props，render 不许做 I/O。 */
-export type ViewPluginDefinition = {
-  kind: string;
-  version: number;
-  surface: 'card' | 'activity';
-  propsSchema: z.ZodType;
-  render(props: Record<string, unknown>, context: ViewPluginRenderContext): ReactNode;
-};
-
-export type ViewPluginApi = {
-  React: typeof React;
-  /** 宿主注入的 antd 组件，和宿主共享同一个实例和主题。 */
-  ui: LaneUiKit;
-  /** 宿主注入的 zod，用于声明 propsSchema。 */
-  zod: typeof z;
-  register(definition: ViewPluginDefinition): () => void;
-};
-
-/** 渲染端视图插件；identity 与 API 版本由内核插件 manifest 负责。 */
-export type ViewPlugin = {
-  setup(api: ViewPluginApi): void | Promise<void>;
-  dispose?(): void;
 };
 
 export type ViewPluginSource = {

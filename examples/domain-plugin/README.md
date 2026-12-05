@@ -3,7 +3,7 @@
 一个包同时声明 `tool`、`view`、`policy`、`domain`，并用 `templates/view-plugin/` 的构建方式编译 TSX。演示领域能力插件的最小完整形态：
 
 - `src/plugin.ts` — 内核入口：注册 `todo_add` / `todo_clear` 工具、`todo-card` 视图定义和自定义审批策略。
-- `src/renderer.tsx` — 渲染端入口：注册 `todo-card` 组件，使用宿主注入的 React、antd 和 zod。
+- `src/renderer.tsx` — 渲染端入口：注册 `todo-card` 组件，只使用宿主注入的 React、antd 和 zod；类型来自 `@lane/lane-view-api`。
 - `lane.json.example` — 加载构建产物。
 
 ## 构建
@@ -18,6 +18,8 @@ bun run build
 ```
 
 产物是 `dist/plugin.js` 和 `dist/renderer.js`。构建后的检查会确认 renderer 没有残留 `react` / `antd` / `zod` / `react/jsx-runtime` 裸导入。
+
+示例只依赖 `@lane/lane-plugin` 和 `@lane/lane-view-api`：`add` / `check` 脚本在示例自己的 `scripts/` 里，`tsconfig.build.json` 继承 `@lane/lane-view-api` 的包内配置，因此可以把本目录作为独立包拿走。
 
 ## 一键加入 agent
 

@@ -1,13 +1,8 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": "@lane/lane-view-api/tsconfig.plugin.json",
   "compilerOptions": {
-    "jsx": "react",
-    "jsxFactory": "api.React.createElement",
-    "jsxFragmentFactory": "api.React.Fragment",
-    "noEmit": false,
-    "outDir": "dist",
     "rootDir": "src",
-    "declaration": false,
-    "sourceMap": false
-  }
+    "outDir": "dist"
+  },
+  "include": ["src"]
 }

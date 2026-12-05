@@ -1,6 +1,6 @@
 /** @jsx api.React.createElement */
 /** @jsxFrag api.React.Fragment */
-import type { ViewPlugin, ViewPluginApi } from '../../../templates/view-plugin/src/api';
+import type { ViewPlugin, ViewPluginApi } from '@lane/lane-view-api';
 
 /**
  * 示例领域插件的渲染端入口，使用 templates/view-plugin 的构建方式。
