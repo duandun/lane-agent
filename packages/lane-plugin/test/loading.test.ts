@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { createPluginHost, loadPlugins, type LanePlugin } from '../src/index';
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
-function fixture(id: string, name: string): string {
+function fixture(id: string, name: string, renderer?: string): string {
+  const rendererLine = renderer ? `\n    renderer: '${renderer}',` : '';
   return `export default {
   manifest: {
     id: '${id}',
     version: '0.1.0',
     apiVersion: '1',
-    kinds: ['tool'],
+    kinds: ['tool'],${rendererLine}
     permissions: [],
   },
   setup(ctx, config) {
@@ -60,6 +62,22 @@ describe('loadPlugins', () => {
     expect(results[0]).toMatchObject({ id: 'fixture.relative', status: 'loaded' });
   });
 
+  it('manifest.renderer 按插件模块所在目录解析', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lane-loading-'));
+    const file = join(dir, 'plugin.mjs');
+    await writeFile(file, fixture('fixture.renderer', 'renderer_tool', './renderer.mjs'));
+    await writeFile(join(dir, 'renderer.mjs'), 'export default { setup() {} };');
+
+    const host = createPluginHost({ logger: silent });
+    const results = await loadPlugins(host, [{ type: 'module', module: file }]);
+
+    expect(results[0]).toMatchObject({
+      id: 'fixture.renderer',
+      status: 'loaded',
+      renderer: join(dir, 'renderer.mjs'),
+    });
+  });
+
   it('模块失败只影响该来源，后续来源继续加载', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lane-loading-'));
     const bad = join(dir, 'bad.mjs');
@@ -95,7 +113,7 @@ describe('loadPlugins', () => {
           create: () => ({
             name: 'instance_tool',
             description: 'instance',
-            schema: {},
+            schema: z.object({}),
             requiresPermission: false,
             execute: async () => ({}),
           }),

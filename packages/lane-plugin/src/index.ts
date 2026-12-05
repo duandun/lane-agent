@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import type { ViewDescriptor } from '@lane/lane-protocol';
@@ -59,6 +59,8 @@ export const PluginManifestSchema = z.object({
   apiVersion: z.string(),
   /** 插件声明的一个或多个能力，至少一个。 */
   kinds: z.array(PluginKindSchema).min(1),
+  /** 渲染端 ESM 入口；本地模块的相对路径按模块文件目录解析，包名来源按加载基准目录。 */
+  renderer: z.string().optional(),
   /** 插件声明的能力权限。 */
   permissions: z.array(PermissionSchema).optional(),
   /** 插件配置的 zod schema；加载时用它校验 config。 */
@@ -316,7 +318,7 @@ export type PluginHost = {
 /** 启动期插件来源：内存实例或可信本地模块。 */
 export type PluginSource =
   | { type: 'instance'; plugin: LanePlugin; config?: unknown }
-  | { type: 'module'; module: string; id?: string; renderer?: string };
+  | { type: 'module'; module: string; id?: string };
 
 /** 每个来源的加载结果，供诊断。 */
 export type PluginSourceResult = {
@@ -828,6 +830,22 @@ async function importPluginModule(specifier: string, baseDir: string): Promise<u
   return import(specifier);
 }
 
+/** 解析 manifest.renderer；相对路径按插件模块所在目录，实例来源按 baseDir。 */
+function rendererPathOf(
+  renderer: unknown,
+  moduleSpecifier: string | undefined,
+  baseDir: string
+): string | undefined {
+  if (typeof renderer !== 'string' || !renderer) return undefined;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(renderer)) return renderer;
+  if (isAbsolute(renderer)) return renderer;
+  const base =
+    moduleSpecifier && isPathSpecifier(moduleSpecifier)
+      ? dirname(resolve(baseDir, moduleSpecifier))
+      : baseDir;
+  return resolve(base, renderer);
+}
+
 /** 模块默认导出（或自身）必须是带 manifest/setup 的插件。 */
 function resolvePluginExport(imported: unknown): LanePlugin {
   const candidate = isRecord(imported) && 'default' in imported ? imported.default : imported;
@@ -873,9 +891,11 @@ export async function loadPlugins(
     if (source.type === 'instance') {
       const id = source.plugin.manifest.id;
       const loaded = host.load(source.plugin, pluginConfigFor(id, source.config, options));
+      const renderer = rendererPathOf(source.plugin.manifest.renderer, undefined, baseDir);
       results.push({
         id,
         module: '<instance>',
+        ...(renderer ? { renderer } : {}),
         status: loaded.ok ? 'loaded' : 'failed',
         ...(loaded.ok ? {} : { error: loaded.error.message }),
       });
@@ -889,7 +909,6 @@ export async function loadPlugins(
       results.push({
         ...(source.id ? { id: source.id } : {}),
         module: source.module,
-        ...(source.renderer ? { renderer: source.renderer } : {}),
         status: 'failed',
         error: error instanceof Error ? error.message : String(error),
       });
@@ -898,10 +917,11 @@ export async function loadPlugins(
 
     const id = plugin.manifest.id;
     const loaded = host.load(plugin, pluginConfigFor(id, undefined, options));
+    const renderer = rendererPathOf(plugin.manifest.renderer, source.module, baseDir);
     results.push({
       id,
       module: source.module,
-      ...(source.renderer ? { renderer: source.renderer } : {}),
+      ...(renderer ? { renderer } : {}),
       status: loaded.ok ? 'loaded' : 'failed',
       ...(loaded.ok ? {} : { error: loaded.error.message }),
     });

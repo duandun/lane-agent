@@ -36,8 +36,7 @@ bun run add --config /path/to/lane.json
   "plugins": {
     "entries": [
       {
-        "module": "/absolute/path/to/examples/domain-plugin/dist/plugin.js",
-        "renderer": "/absolute/path/to/examples/domain-plugin/dist/renderer.js"
+        "module": "/absolute/path/to/examples/domain-plugin/dist/plugin.js"
       }
     ]
   }
@@ -48,7 +47,7 @@ bun run add --config /path/to/lane.json
 
 ## 契约要点
 
-- **manifest**：`kinds: ['tool','view','policy','domain']`，`apiVersion` 必须与宿主一致。
+- **manifest**：`kinds: ['tool','view','policy','domain']`，`renderer: './renderer.js'`（相对插件模块），`apiVersion` 必须与宿主一致。
 - **工具**：`requiresPermission` 决定是否弹审批；`present(input, output)` 是纯函数，返回 `ViewDescriptor[]`，不能做 I/O。
 - **策略**：示例注册 id 为 `permission-mode` 的策略，保留内置的 write/edit/bash 规则，并额外要求 `todo_clear` 在 `workspace` 模式下也审批。策略按加载顺序，后加载的同 id 策略覆盖先前的。
 - **内核视图定义**：`ctx.views.register({ kind, version, surface, propsSchema })`；宿主在落库前校验描述符。

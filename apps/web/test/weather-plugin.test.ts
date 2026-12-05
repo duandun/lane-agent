@@ -24,12 +24,13 @@ const baseProps = {
 
 async function loadRenderer() {
   const registry = createViewRegistry();
-  const results = await loadViewPlugins([{ module: pathToFileURL(rendererPath).href }], {
-    registry,
-  });
+  const results = await loadViewPlugins(
+    [{ module: pathToFileURL(rendererPath).href, id: 'lane.example.weather' }],
+    { registry }
+  );
   expect(results).toEqual([
     {
-      id: 'lane.example.weather.view',
+      id: 'lane.example.weather',
       module: pathToFileURL(rendererPath).href,
       status: 'loaded',
     },

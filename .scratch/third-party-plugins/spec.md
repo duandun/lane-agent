@@ -122,7 +122,7 @@ type KernelViewDefinition = {
 
 ### 渲染端 view 插件
 
-- 新增 `loadViewPlugins(sources, { registry, ui })`：启动时动态 import renderer ESM，校验 manifest 版本，调用插件 `setup(api)`，把定义注册进注册表；返回成功/失败列表。
+- 新增 `loadViewPlugins(sources, { registry, ui })`：启动时动态 import renderer ESM，调用插件 `setup(api)`，把定义注册进注册表；`id` 由内核来源传入，renderer 不再自带 manifest；返回成功/失败列表。
 - 插件入口是单文件 ESM，不允许裸导入 `react` / `antd` / `zod`；宿主通过 API 注入 React、受控的 antd 组件子集和 zod，保证 hooks、主题、组件实例和 props 校验一致。
 - `render` 是纯函数：只读经过 schema 校验的 props，不访问网络、文件、会话状态；宿主不向它注入 session/chat 句柄。
 - 同一插件重复注册相同 kind/version 报错；不同插件注册同一 kind/version 也报错；允许注册同 kind 的不同 version，由解析时精确匹配。

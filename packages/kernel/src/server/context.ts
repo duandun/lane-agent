@@ -82,7 +82,6 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
         type: 'module',
         module: entry.module,
         ...(entry.id ? { id: entry.id } : {}),
-        ...(entry.renderer ? { renderer: entry.renderer } : {}),
       })),
       ...(opts.plugins ?? []).map((plugin): PluginSource => ({ type: 'instance', plugin })),
       ...(opts.pluginSources ?? []),

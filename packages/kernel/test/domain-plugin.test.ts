@@ -12,9 +12,6 @@ import { createLaneServer, issueToken } from '../src/server';
 const pluginPath = fileURLToPath(
   new URL('../../../examples/domain-plugin/dist/plugin.js', import.meta.url)
 );
-const rendererPath = fileURLToPath(
-  new URL('../../../examples/domain-plugin/dist/renderer.js', import.meta.url)
-);
 
 const servers: Server[] = [];
 
@@ -119,7 +116,7 @@ describe('domain 示例插件', () => {
         },
         model: 'test/m',
         plugins: {
-          entries: [{ module: pluginPath, renderer: rendererPath }],
+          entries: [{ module: pluginPath }],
         },
       })
     );
