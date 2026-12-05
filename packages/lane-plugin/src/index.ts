@@ -17,7 +17,16 @@ export const PermissionSchema = z.enum([
 ]);
 export type Permission = z.infer<typeof PermissionSchema>;
 
-/** 插件类型，决定它能注册哪种能力。 */
+/**
+ * 插件类型，决定它能注册哪种能力。
+ * - tool：工具，可实现 present() 产出视图描述符
+ * - model：模型适配器
+ * - view：视图注册（注册表已预留，宿主尚未消费）
+ * - policy：权限策略
+ * - skill-source：技能来源
+ * - storage：存储 provider
+ * - domain：领域能力（预留）
+ */
 export const PluginKindSchema = z.enum([
   'tool',
   'model',
