@@ -1796,6 +1796,63 @@ describe('插件宿主', () => {
     ]);
   });
 
+  it('同一 view kind 的多个版本都保留，presenter 输出旧版本仍落库', async () => {
+    const plugin: LanePlugin = {
+      manifest: {
+        id: 'test.view.versions',
+        version: '0.1.0',
+        apiVersion: '1',
+        kinds: ['tool', 'view'],
+        permissions: [],
+      },
+      setup(ctx) {
+        const propsSchema = z.object({ text: z.string() });
+        ctx.views.register({ kind: 'versioned-card', version: 1, surface: 'card', propsSchema });
+        ctx.views.register({ kind: 'versioned-card', version: 2, surface: 'card', propsSchema });
+        ctx.tools.register({
+          name: 'versioned_view_tool',
+          create: () => ({
+            name: 'versioned_view_tool',
+            description: 'Emit a v1 view descriptor',
+            schema: z.object({}),
+            requiresPermission: false,
+            execute: async () => ({}),
+            present: () => [{ kind: 'versioned-card', version: 1, props: { text: 'v1' } }],
+          }),
+        });
+      },
+    };
+    const model = mockModel([
+      [toolCall('versioned_view_tool', {}, 'c1')],
+      [textDelta('ok'), finish()],
+    ]);
+    const { baseUrl, token } = await start(model, 60_000, { plugins: [plugin] });
+    const session = await createSession(baseUrl, token);
+
+    await chat(baseUrl, token, session.id, [userMsg('versions')]);
+    const list = await waitForMessages(baseUrl, token, session.id, (msgs) =>
+      msgs.some(
+        (m) =>
+          m.role === 'assistant' &&
+          m.parts?.some(
+            (p: any) => p.type === 'tool-versioned_view_tool' && p.state === 'output-available'
+          )
+      )
+    );
+    const part = list
+      .flatMap((m) => m.parts ?? [])
+      .find((p: any) => p.type === 'tool-versioned_view_tool');
+    expect(part.toolMetadata?.laneViews).toEqual([
+      { kind: 'versioned-card', version: 1, props: { text: 'v1' } },
+    ]);
+
+    const plugins = await (await fetch(`${baseUrl}/v1/plugins`, { headers: auth(token) })).json();
+    expect(plugins.plugins.find((item: any) => item.id === 'test.view.versions')?.views).toEqual([
+      { kind: 'versioned-card', version: 1, surface: 'card' },
+      { kind: 'versioned-card', version: 2, surface: 'card' },
+    ]);
+  });
+
   it('插件工具声明 requiresPermission 时也进入审批', async () => {
     const plugin: LanePlugin = {
       manifest: {
