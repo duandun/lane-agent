@@ -67,7 +67,7 @@ export function deleteSession(ctx: ServerContext): RequestHandler {
     if (ctx.runs.active(id)) {
       return fail(res, 409, 'invalid-request', '会话正在运行', true);
     }
-    ctx.cancelSessionForms(id);
+    ctx.forms.cancelSession(id);
     await ctx.store.deleteSession(id);
     ctx.runs.forget(id);
     res.json({ ok: true });
