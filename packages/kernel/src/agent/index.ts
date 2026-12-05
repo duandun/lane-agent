@@ -48,6 +48,7 @@ import {
 } from './compaction';
 import { readInstructions, type LaneConfig } from '../config';
 import { type ModelResolver } from './models';
+import { runWithOverflowRetry, type CompactionInfo } from './overflow';
 import { resolveRunTarget, type ChatSetupFailure } from './runTarget';
 import { SkillNotFoundError } from './skills';
 import type { ResolvedSkill } from '@lane/lane-plugin';
@@ -605,7 +606,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   };
 
   let history = input.messages;
-  let compactionInfo: { reason: 'auto' | 'overflow'; before: number; after: number } | undefined;
+  let compactionInfo: CompactionInfo | undefined;
   if (shouldCompact(estimateTokens(history, instructions), entry.info.limit)) {
     const result = await compact(history, 'auto');
     history = result.messages;
@@ -615,7 +616,7 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
   let lastError: unknown;
   function startRun(
     messages: LaneMessage[],
-    compaction: { reason: 'auto' | 'overflow'; before: number; after: number } | undefined,
+    compaction: CompactionInfo | undefined,
     runSteering: Experimental_Steering
   ): Promise<ChatRun> {
     return runChat({
@@ -641,55 +642,19 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
 
   let run: ChatRun;
   try {
-    run = await startRun(history, compactionInfo, steering.current);
-    const reader = run.stream.getReader();
-    const buffered: unknown[] = [];
-    let overflow = false;
-    // 本地 token 估算可能偏小，上游仍会拒绝超长上下文。先探测流的前缀：
-    // 模型还没输出内容就报 context overflow 时，压缩历史后重跑；否则原样放行。
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      // 正常路径要把已读的 chunk 拼回去，不能丢开头。
-      buffered.push(value);
-      const type = (value as { type?: string }).type;
-      // error chunk 里的文案已脱敏，真实原因在 onError 记录的 lastError 里。
-      if (type === 'error' && isContextOverflow(lastError)) {
-        overflow = true;
-        break;
-      }
-      // start / start-step 只是元数据；出现真实内容说明本轮正常，停止探测。
-      if (type !== 'start' && type !== 'start-step') break;
-    }
-    if (overflow) {
-      // 已缓冲的 start 直接丢弃，压缩后重新跑一轮。
-      await reader.cancel();
-      const result = await compact(history, 'overflow');
-      history = result.messages;
-      compactionInfo = { reason: 'overflow', before: result.before, after: result.after };
-      lastError = undefined;
-      // Steering 对象只能用于一次 generation；重试必须换新的，服务端同步更新 holder。
-      steering.current = experimental_createSteering();
-      run = await startRun(history, compactionInfo, steering.current);
-    } else {
-      // 把探测时读走的 chunk 接回前面，再继续转发剩余流，客户端仍能实时收到完整流。
-      const prefixed = new ReadableStream({
-        async start(controller) {
-          for (const chunk of buffered) controller.enqueue(chunk);
-          try {
-            for (;;) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              controller.enqueue(value);
-            }
-            controller.close();
-          } catch (error) {
-            controller.error(error);
-          }
-        },
-      });
-      run = { ...run, stream: prefixed as typeof run.stream };
-    }
+    const retried = await runWithOverflowRetry({
+      history,
+      compaction: compactionInfo,
+      steering,
+      startRun,
+      compact: (nextHistory) => compact(nextHistory, 'overflow'),
+      isOverflow: () => isContextOverflow(lastError),
+      onRetry: () => {
+        lastError = undefined;
+      },
+    });
+    run = retried.run;
+    history = retried.history;
   } catch {
     const failed = scope.abortSignal?.aborted ? INTERNAL_FAILURE : UPSTREAM_FAILURE;
     return failure(500, failed.code, failed.message, failed.retryable);
