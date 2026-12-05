@@ -77,8 +77,8 @@ import { SQLITE_STORAGE_ID } from './storage/sqlite';
 import type { AskForm } from './forms';
 import { LocationError, resolveLocation } from './locations';
 import { catalog, type KernelModelAdapter, type ModelResolver } from './models';
-import type { ApprovalPolicy } from './policy';
-import { skillInfo, type SkillSource } from './skills';
+import { skillInfo } from './skills';
+import type { SkillSource } from '@lane/lane-plugin';
 import { resolveWithin, type KernelTool } from './tools';
 
 export { issueToken } from './auth';
@@ -292,12 +292,13 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     loadLaneConfig({ globalPath: opts.configPath, location }).config;
 
   /** 当前激活的技能来源；后加载的插件可覆盖。 */
-  const skillSourceOf = (): SkillSource | undefined => (plugins.skills() as SkillSource[])[0];
+  const skillSourceOf = (): SkillSource | undefined => plugins.skills()[0];
 
-  /** 用权限策略构建本轮的工具审批判定；无策略时要求所有 requiresPermission 工具审批。 */
+  /** 用权限策略构建本轮的工具审批判定；后加载的插件可以覆盖 permission-mode。 */
   const approvalOf = (permissionMode: 'read-only' | 'workspace' | 'full') => {
-    const policies = plugins.policies() as ApprovalPolicy[];
-    const policy = policies.find((item) => item.id === 'permission-mode') ?? policies[0];
+    const policies = plugins.policies();
+    const policy =
+      [...policies].reverse().find((item) => item.id === 'permission-mode') ?? policies[0];
     return (tool: KernelTool) =>
       policy ? policy.requiresApproval(tool, { permissionMode }) : tool.requiresPermission;
   };

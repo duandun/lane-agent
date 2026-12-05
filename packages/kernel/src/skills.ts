@@ -2,13 +2,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { SkillInfo } from '@lane/lane-protocol';
+import type { SaveSkillInput, SaveSkillResult, SkillEntry, SkillSource } from '@lane/lane-plugin';
 import { resolveWithin } from './tools';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_BODY = 256 * 1024;
-
-export type SkillEntry = { info: SkillInfo; path: string };
 
 export class SkillNotFoundError extends Error {
   constructor(id: string) {
@@ -120,17 +118,6 @@ export async function resolveSkills(
   return out;
 }
 
-export type SaveSkillInput = {
-  name: string;
-  description: string;
-  body: string;
-  overwrite?: boolean;
-};
-
-export type SaveSkillResult =
-  | { ok: true; path: string }
-  | { ok: false; reason: 'invalid' | 'managed' | 'exists' | 'symlink'; message?: string };
-
 /** skills CLI 管理的技能登记在 .skill-lock.json，不能被保存覆盖。 */
 async function lockedSkills(root: string): Promise<Set<string>> {
   try {
@@ -215,21 +202,6 @@ export async function saveSkill(root: string, input: SaveSkillInput): Promise<Sa
   await writeFile(file, content, 'utf8');
   return { ok: true, path: file };
 }
-
-/** 已解析的技能正文。 */
-export type ResolvedSkill = { id: string; name: string; text: string };
-
-/** 技能来源：列表、保存和按 id 读取正文；本地文件系统是默认实现。 */
-export type SkillSource = {
-  /** 来源 id，例如 local。 */
-  id: string;
-  /** 列出可用技能；root 缺省时用 ~/.agents/skills。 */
-  list(root?: string): Promise<SkillEntry[]> | SkillEntry[];
-  /** 保存 SKILL.md；返回现有成功/失败结构。 */
-  save(root: string, input: SaveSkillInput): Promise<SaveSkillResult>;
-  /** 按 id 读取技能正文；缺失时抛 SkillNotFoundError。 */
-  resolve(ids: string[], root?: string): Promise<ResolvedSkill[]>;
-};
 
 /** 内置本地技能来源。 */
 export const localSkillSource: SkillSource = {

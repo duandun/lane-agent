@@ -6,7 +6,8 @@
   "workspaces": [
     "apps/*",
     "packages/*",
-    "templates/*"
+    "templates/*",
+    "examples/*"
   ],
   "scripts": {
     "dev": "cd apps/web && bun run dev",
