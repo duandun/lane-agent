@@ -360,16 +360,34 @@ export type LoadPluginsOptions = {
 
 const defaultLogger: Logger = console;
 
+/** 每种能力注册项的运行时类型；也是注册表的唯一键集合。 */
+type CapabilityTypes = {
+  tool: ToolRegistration;
+  model: ModelAdapter;
+  view: KernelViewDefinition;
+  policy: ApprovalPolicy;
+  'skill-source': SkillSource;
+  storage: StorageProvider;
+};
+
+type CapabilityKey = keyof CapabilityTypes;
+
+type CapabilityDefinition<T> = {
+  /** 错误和诊断里的中文名。 */
+  label: string;
+  /** 可选校验；返回要落库的值（例如 zod 解析后的副本）。 */
+  validate?: (item: T) => T;
+  /** 返回全局唯一键；有值时注册前扫描所有插件。 */
+  unique?: (item: T) => string;
+  /** 诊断快照里的名称；默认用 labelOf。 */
+  nameOf?: (item: T) => string;
+};
+
 type Entry = {
   plugin: LanePlugin;
   status: PluginStatus;
   error?: Error;
-  tools: ToolRegistration[];
-  models: ModelAdapter[];
-  views: KernelViewDefinition[];
-  policies: ApprovalPolicy[];
-  skills: SkillSource[];
-  storages: StorageProvider[];
+  registrations: Record<CapabilityKey, unknown[]>;
   disposers: Disposer[];
   /** setup 是否真正执行过；校验失败的条目不应调用 dispose。 */
   setupAttempted: boolean;
@@ -455,6 +473,50 @@ function labelOf(item: unknown, index: number): string {
   return String(index);
 }
 
+function emptyRegistrations(): Record<CapabilityKey, unknown[]> {
+  return { tool: [], model: [], view: [], policy: [], 'skill-source': [], storage: [] };
+}
+
+function zodCapability<T>(schema: z.ZodType<T>, label: string): (item: T) => T {
+  return (item) => {
+    const parsed = schema.safeParse(item);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const path = issue?.path.join('.');
+      throw new Error(`${label}不合法：${path ? `${path} ` : ''}${issue?.message ?? '形状错误'}`);
+    }
+    return parsed.data;
+  };
+}
+
+/** 能力注册规则：差异只在 validate / unique / nameOf，注册路径只有一条。 */
+const CAPABILITIES = {
+  tool: {
+    label: '工具',
+    unique: (item: ToolRegistration) => item.name,
+    nameOf: (item: ToolRegistration) => item.name,
+  },
+  model: { label: '模型适配器' },
+  view: {
+    label: '视图',
+    validate: (item: KernelViewDefinition) => {
+      const invalid = validateViewDefinition(item);
+      if (invalid) throw invalid;
+      return item;
+    },
+    unique: (item: KernelViewDefinition) => viewKey(item.kind, item.version),
+  },
+  policy: {
+    label: '策略',
+    validate: zodCapability(ApprovalPolicySchema, '策略'),
+  },
+  'skill-source': {
+    label: '技能来源',
+    validate: zodCapability(SkillSourceSchema, '技能来源'),
+  },
+  storage: { label: '存储提供者' },
+} satisfies { [K in CapabilityKey]: CapabilityDefinition<CapabilityTypes[K]> };
+
 /**
  * 批次内按 manifest.dependencies 做稳定拓扑排序。
  * 依赖不在批次内或成环时保持原相对顺序，由 load() 报缺失依赖。
@@ -522,38 +584,47 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       plugin,
       status,
       ...(error ? { error } : {}),
-      tools: [],
-      models: [],
-      views: [],
-      policies: [],
-      skills: [],
-      storages: [],
+      registrations: emptyRegistrations(),
       disposers: [],
       setupAttempted: false,
       disposed: false,
     };
   }
 
-  function registry<T>(entry: Entry, items: T[]): Registry<T> {
+  /** 六种能力唯一的注册路径：校验 → 唯一性 → 落库 → disposer。 */
+  function register<T>(entry: Entry, key: CapabilityKey, item: T): Disposer {
+    if (entry.status !== 'loaded' || entry.disposed) {
+      throw new Error('插件已卸载，不能继续注册');
+    }
+    const definition = CAPABILITIES[key] as CapabilityDefinition<T>;
+    const value = definition.validate ? definition.validate(item) : item;
+    const uniqueOf = definition.unique;
+    if (uniqueOf) {
+      const unique = uniqueOf(value);
+      const owner = [...entries.values()].find((other) =>
+        (other.registrations[key] as T[]).some((existing) => uniqueOf(existing) === unique)
+      );
+      if (owner) throw new Error(`${definition.label}重复注册：${unique}`);
+    }
+    const items = entry.registrations[key] as T[];
+    items.push(value);
+    let active = true;
+    const dispose = () => {
+      if (!active) return;
+      active = false;
+      const index = items.indexOf(value);
+      if (index >= 0) items.splice(index, 1);
+      const disposerIndex = entry.disposers.indexOf(dispose);
+      if (disposerIndex >= 0) entry.disposers.splice(disposerIndex, 1);
+    };
+    entry.disposers.push(dispose);
+    return dispose;
+  }
+
+  function capabilityRegistry<T>(entry: Entry, key: CapabilityKey): Registry<T> {
     return {
-      register: (item) => {
-        if (entry.status !== 'loaded' || entry.disposed) {
-          throw new Error('插件已卸载，不能继续注册');
-        }
-        items.push(item);
-        let active = true;
-        const dispose = () => {
-          if (!active) return;
-          active = false;
-          const index = items.indexOf(item);
-          if (index >= 0) items.splice(index, 1);
-          const disposerIndex = entry.disposers.indexOf(dispose);
-          if (disposerIndex >= 0) entry.disposers.splice(disposerIndex, 1);
-        };
-        entry.disposers.push(dispose);
-        return dispose;
-      },
-      list: () => [...items],
+      register: (item) => register(entry, key, item),
+      list: () => [...(entry.registrations[key] as T[])],
     };
   }
 
@@ -564,30 +635,6 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
         throw new Error(`插件 ${pluginID} 未声明 ${capability} 能力，不能注册`);
       },
       list: () => [],
-    };
-  }
-
-  /** 注册前跑 schema 的注册表；形状错误在插件加载阶段直接失败。 */
-  function validatedRegistry<T>(
-    entry: Entry,
-    items: T[],
-    schema: z.ZodType<T>,
-    label: string
-  ): Registry<T> {
-    const base = registry(entry, items);
-    return {
-      register: (item) => {
-        const parsed = schema.safeParse(item);
-        if (!parsed.success) {
-          const issue = parsed.error.issues[0];
-          const path = issue?.path.join('.');
-          throw new Error(
-            `${label}不合法：${path ? `${path} ` : ''}${issue?.message ?? '形状错误'}`
-          );
-        }
-        return base.register(parsed.data);
-      },
-      list: () => base.list(),
     };
   }
 
@@ -632,54 +679,27 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     const entry = makeEntry(plugin, 'loaded');
     entries.set(manifest.id, entry);
 
-    const toolsRegistry = registry(entry, entry.tools);
-    const viewsRegistry = registry(entry, entry.views);
     const kinds = manifest.kinds;
     const allow = (capability: PluginKind) => allowsCapability(kinds, capability);
     const context: PluginContext = {
       tools: allow('tool')
-        ? {
-            register: (tool) => {
-              if (entry.tools.some((item) => item.name === tool.name)) {
-                throw new Error(`工具重复注册：${tool.name}`);
-              }
-              const owner = [...entries.values()].find((other) =>
-                other.tools.some((item) => item.name === tool.name)
-              );
-              if (owner && owner !== entry) throw new Error(`工具重复注册：${tool.name}`);
-              return toolsRegistry.register(tool);
-            },
-            list: () => toolsRegistry.list(),
-          }
+        ? capabilityRegistry<ToolRegistration>(entry, 'tool')
         : denied(manifest.id, 'tool'),
-      models: allow('model') ? registry(entry, entry.models) : denied(manifest.id, 'model'),
+      models: allow('model')
+        ? capabilityRegistry<ModelAdapter>(entry, 'model')
+        : denied(manifest.id, 'model'),
       views: allow('view')
-        ? {
-            register: (view) => {
-              const invalid = validateViewDefinition(view);
-              if (invalid) throw invalid;
-              const key = viewKey(view.kind, view.version);
-              const duplicate = (other: Entry) =>
-                other.views.some((item) => viewKey(item.kind, item.version) === key);
-              if (duplicate(entry)) {
-                throw new Error(`视图重复注册：${key}`);
-              }
-              const owner = [...entries.values()].find(
-                (other) => other !== entry && duplicate(other)
-              );
-              if (owner) throw new Error(`视图重复注册：${key}`);
-              return viewsRegistry.register(view);
-            },
-            list: () => viewsRegistry.list(),
-          }
+        ? capabilityRegistry<KernelViewDefinition>(entry, 'view')
         : denied(manifest.id, 'view'),
       policy: allow('policy')
-        ? validatedRegistry(entry, entry.policies, ApprovalPolicySchema, '策略')
+        ? capabilityRegistry<ApprovalPolicy>(entry, 'policy')
         : denied(manifest.id, 'policy'),
       skills: allow('skill-source')
-        ? validatedRegistry(entry, entry.skills, SkillSourceSchema, '技能来源')
+        ? capabilityRegistry<SkillSource>(entry, 'skill-source')
         : denied(manifest.id, 'skill-source'),
-      storage: allow('storage') ? registry(entry, entry.storages) : denied(manifest.id, 'storage'),
+      storage: allow('storage')
+        ? capabilityRegistry<StorageProvider>(entry, 'storage')
+        : denied(manifest.id, 'storage'),
       events: {
         on(name, handler) {
           if (entry.status !== 'loaded' || entry.disposed) {
@@ -781,6 +801,12 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   }
 
   function snapshot(): PluginSnapshot {
+    const names = <T>(entry: Entry, key: CapabilityKey): string[] => {
+      const definition = CAPABILITIES[key] as CapabilityDefinition<T>;
+      return (entry.registrations[key] as T[]).map((item, index) =>
+        definition.nameOf ? definition.nameOf(item) : labelOf(item, index)
+      );
+    };
     return {
       apiVersion: PLUGIN_API_VERSION,
       ...(currentProfile ? { profile: currentProfile } : {}),
@@ -793,14 +819,16 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
           status: entry.status,
           ...(entry.error ? { error: entry.error.message } : {}),
           registrations: {
-            tools: entry.tools.map((item) => item.name),
-            models: entry.models.map(labelOf),
-            views: entry.views.map(labelOf),
-            policies: entry.policies.map(labelOf),
-            skills: entry.skills.map(labelOf),
-            storages: entry.storages.map(labelOf),
+            tools: names<ToolRegistration>(entry, 'tool'),
+            models: names<ModelAdapter>(entry, 'model'),
+            views: names<KernelViewDefinition>(entry, 'view'),
+            policies: names<ApprovalPolicy>(entry, 'policy'),
+            skills: names<SkillSource>(entry, 'skill-source'),
+            storages: names<StorageProvider>(entry, 'storage'),
           },
-          views: entry.views.map(({ kind, version, surface }) => ({ kind, version, surface })),
+          views: (entry.registrations.view as KernelViewDefinition[]).map(
+            ({ kind, version, surface }) => ({ kind, version, surface })
+          ),
         };
       }),
     };
@@ -810,7 +838,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     const resolved: Record<string, PluginTool> = {};
     for (const entry of entries.values()) {
       if (entry.status !== 'loaded') continue;
-      for (const registration of entry.tools) {
+      for (const registration of entry.registrations.tool as ToolRegistration[]) {
         try {
           const tool = registration.create(context);
           if (tool) resolved[registration.name] = tool;
@@ -825,10 +853,14 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     return resolved;
   }
 
-  function models(): ModelAdapter[] {
+  function list<T>(key: CapabilityKey): T[] {
     return [...entries.values()]
       .filter((entry) => entry.status === 'loaded')
-      .flatMap((entry) => entry.models);
+      .flatMap((entry) => entry.registrations[key] as T[]);
+  }
+
+  function models(): ModelAdapter[] {
+    return list<ModelAdapter>('model');
   }
 
   /** 后加载的 adapter 优先；与 models() 的加载顺序相反。 */
@@ -845,9 +877,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   }
 
   function policies(): ApprovalPolicy[] {
-    return [...entries.values()]
-      .filter((entry) => entry.status === 'loaded')
-      .flatMap((entry) => entry.policies);
+    return list<ApprovalPolicy>('policy');
   }
 
   /** 同 id 后加载者覆盖；没有匹配时退回首个策略。 */
@@ -860,15 +890,11 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   }
 
   function views(): KernelViewDefinition[] {
-    return [...entries.values()]
-      .filter((entry) => entry.status === 'loaded')
-      .flatMap((entry) => entry.views);
+    return list<KernelViewDefinition>('view');
   }
 
   function skills(): SkillSource[] {
-    return [...entries.values()]
-      .filter((entry) => entry.status === 'loaded')
-      .flatMap((entry) => entry.skills);
+    return list<SkillSource>('skill-source');
   }
 
   /** 首个注册的技能来源生效；内置本地来源通常最先加载。 */
@@ -877,9 +903,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   }
 
   function storageProviders(): StorageProvider[] {
-    return [...entries.values()]
-      .filter((entry) => entry.status === 'loaded')
-      .flatMap((entry) => entry.storages);
+    return list<StorageProvider>('storage');
   }
 
   return {

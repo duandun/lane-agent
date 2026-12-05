@@ -110,6 +110,75 @@ describe('createPluginHost', () => {
     expect(hits).toBe(0);
   });
 
+  it('六种能力都走同一条注册/撤销/诊断路径', () => {
+    const cases: Array<{
+      kind: 'tool' | 'model' | 'view' | 'policy' | 'skill-source' | 'storage';
+      setup: (ctx: PluginContext) => void;
+      snapshot: string;
+      label: string;
+    }> = [
+      {
+        kind: 'tool',
+        setup: (ctx) => ctx.tools.register({ name: 'cap-tool', create: () => tool('cap-tool') }),
+        snapshot: 'tools',
+        label: 'cap-tool',
+      },
+      {
+        kind: 'model',
+        setup: (ctx) =>
+          ctx.models.register({ id: 'cap-model', supports: () => true, create: () => undefined }),
+        snapshot: 'models',
+        label: 'cap-model',
+      },
+      {
+        kind: 'view',
+        setup: (ctx) =>
+          ctx.views.register({
+            kind: 'cap-view',
+            version: 1,
+            surface: 'card',
+            propsSchema: z.any(),
+          }),
+        snapshot: 'views',
+        label: 'cap-view',
+      },
+      {
+        kind: 'policy',
+        setup: (ctx) => ctx.policy.register({ id: 'cap-policy', requiresApproval: () => false }),
+        snapshot: 'policies',
+        label: 'cap-policy',
+      },
+      {
+        kind: 'skill-source',
+        setup: (ctx) =>
+          ctx.skills.register({
+            id: 'cap-skill',
+            list: () => [],
+            save: async () => ({ ok: true, path: 'x' }),
+            resolve: async () => [],
+          }),
+        snapshot: 'skills',
+        label: 'cap-skill',
+      },
+      {
+        kind: 'storage',
+        setup: (ctx) =>
+          ctx.storage.register({ id: 'cap-storage', open: async () => ({}) as never }),
+        snapshot: 'storages',
+        label: 'cap-storage',
+      },
+    ];
+
+    for (const testCase of cases) {
+      const host = createPluginHost();
+      const id = `capability.${testCase.kind}`;
+      expect(host.load(plugin(id, testCase.setup, { kinds: [testCase.kind] })).ok).toBe(true);
+      expect(host.snapshot().plugins[0].registrations[testCase.snapshot]).toEqual([testCase.label]);
+      host.unload(id);
+      expect(host.snapshot().plugins).toEqual([]);
+    }
+  });
+
   it('API 版本不兼容时拒绝加载且不注册工具', () => {
     const host = createPluginHost();
     const result = host.load(
