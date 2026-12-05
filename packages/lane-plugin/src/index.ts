@@ -1,3 +1,5 @@
+import { isAbsolute, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import type { ViewDescriptor } from '@lane/lane-protocol';
 
@@ -263,6 +265,8 @@ export type PluginHost = {
   load(plugin: LanePlugin, config?: unknown): PluginLoadResult;
   /** 按 profile 加载插件，配置按 base → profile → runtime 合并后校验。 */
   loadProfile(profile: PluginProfile, options?: ProfileLoadOptions): ProfileLoadResult;
+  /** 只设置诊断用的当前 profile id，不加载插件。 */
+  setProfile(id: string | undefined): void;
   /** 卸载插件并撤销它的全部注册；id 不存在时返回 false。 */
   unload(id: string): boolean;
   /** 只读诊断快照。 */
@@ -277,6 +281,33 @@ export type PluginHost = {
   skills(): unknown[];
   /** 触发宿主事件；监听异常会被隔离。 */
   emit(name: string, ...args: unknown[]): void;
+};
+
+/** 启动期插件来源：内存实例或可信本地模块。 */
+export type PluginSource =
+  | { type: 'instance'; plugin: LanePlugin; config?: unknown }
+  | { type: 'module'; module: string; id?: string; renderer?: string };
+
+/** 每个来源的加载结果，供诊断。 */
+export type PluginSourceResult = {
+  id?: string;
+  module: string;
+  renderer?: string;
+  status: PluginStatus;
+  error?: string;
+};
+
+export type LoadPluginsOptions = {
+  /** 全局 + 项目合并后的插件配置。 */
+  config?: Record<string, unknown>;
+  /** profile 配置覆盖。 */
+  profileConfig?: Record<string, unknown>;
+  /** 运行时 patch，优先级最高。 */
+  runtime?: Record<string, unknown>;
+  /** 相对模块路径的基准目录；默认 process.cwd()。 */
+  baseDir?: string;
+  /** 诊断用的当前 profile id。 */
+  profile?: string;
 };
 
 const defaultLogger: Logger = console;
@@ -590,6 +621,10 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     return result;
   }
 
+  function setProfile(id: string | undefined): void {
+    currentProfile = id;
+  }
+
   function unload(id: string): boolean {
     if (!entries.has(id)) return false;
     removeEntry(id);
@@ -659,5 +694,112 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       .flatMap((entry) => entry.skills);
   }
 
-  return { load, loadProfile, unload, snapshot, resolveTools, models, policies, skills, emit };
+  return {
+    load,
+    loadProfile,
+    setProfile,
+    unload,
+    snapshot,
+    resolveTools,
+    models,
+    policies,
+    skills,
+    emit,
+  };
+}
+
+function isPathSpecifier(specifier: string): boolean {
+  return (
+    specifier.startsWith('.') || specifier.startsWith('/') || /^[A-Za-z]:[\\/]/.test(specifier)
+  );
+}
+
+async function importPluginModule(specifier: string, baseDir: string): Promise<unknown> {
+  if (isPathSpecifier(specifier)) {
+    const absolute = isAbsolute(specifier) ? specifier : resolve(baseDir, specifier);
+    return import(pathToFileURL(absolute).href);
+  }
+  return import(specifier);
+}
+
+/** 模块默认导出（或自身）必须是带 manifest/setup 的插件。 */
+function resolvePluginExport(imported: unknown): LanePlugin {
+  const candidate = isRecord(imported) && 'default' in imported ? imported.default : imported;
+  if (
+    !isRecord(candidate) ||
+    !isRecord(candidate.manifest) ||
+    typeof candidate.setup !== 'function'
+  ) {
+    throw new Error('模块默认导出不是 LanePlugin');
+  }
+  return candidate as unknown as LanePlugin;
+}
+
+/** 按 base → profile → source → runtime 合并单个插件的配置。 */
+function pluginConfigFor(id: string, sourceConfig: unknown, options: LoadPluginsOptions): unknown {
+  let out: unknown;
+  for (const layer of [
+    options.config?.[id],
+    options.profileConfig?.[id],
+    sourceConfig,
+    options.runtime?.[id],
+  ]) {
+    if (layer === undefined) continue;
+    out = isRecord(out) && isRecord(layer) ? { ...out, ...layer } : layer;
+  }
+  return out;
+}
+
+/**
+ * 按顺序加载实例/模块来源；单个来源失败只记录，不影响后续来源。
+ * 模块路径只允许可信本地路径或包名，启动期解析，不做运行期热加载。
+ */
+export async function loadPlugins(
+  host: PluginHost,
+  sources: PluginSource[],
+  options: LoadPluginsOptions = {}
+): Promise<PluginSourceResult[]> {
+  const baseDir = options.baseDir ?? process.cwd();
+  if (options.profile) host.setProfile(options.profile);
+  const results: PluginSourceResult[] = [];
+
+  for (const source of sources) {
+    if (source.type === 'instance') {
+      const id = source.plugin.manifest.id;
+      const loaded = host.load(source.plugin, pluginConfigFor(id, source.config, options));
+      results.push({
+        id,
+        module: '<instance>',
+        status: loaded.ok ? 'loaded' : 'failed',
+        ...(loaded.ok ? {} : { error: loaded.error.message }),
+      });
+      continue;
+    }
+
+    let plugin: LanePlugin;
+    try {
+      plugin = resolvePluginExport(await importPluginModule(source.module, baseDir));
+    } catch (error) {
+      results.push({
+        ...(source.id ? { id: source.id } : {}),
+        module: source.module,
+        ...(source.renderer ? { renderer: source.renderer } : {}),
+        status: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      continue;
+    }
+
+    const id = plugin.manifest.id;
+    const loaded = host.load(plugin, pluginConfigFor(id, undefined, options));
+    results.push({
+      id,
+      module: source.module,
+      ...(source.renderer ? { renderer: source.renderer } : {}),
+      status: loaded.ok ? 'loaded' : 'failed',
+      ...(loaded.ok ? {} : { error: loaded.error.message }),
+    });
+  }
+
+  return results;
 }

@@ -56,24 +56,37 @@ describe('loadLaneConfig', () => {
     ]);
   });
 
-  it('插件配置按全局 → 项目逐层覆盖', async () => {
-    const { location, globalPath } = await setup();
+  it('插件条目按 module 去重，配置按全局 → 项目逐层覆盖', async () => {
+    const { globalDir, location, globalPath } = await setup();
     await writeFile(
       globalPath,
       JSON.stringify({
-        plugins: { 'p.one': { value: 'global', keep: 1 }, 'p.two': { value: 'g' } },
+        plugins: {
+          entries: [{ module: './global-plugin.mjs' }, { module: 'demo-package' }],
+          config: { 'p.one': { value: 'global', keep: 1 }, 'p.two': { value: 'g' } },
+        },
       })
     );
     await writeFile(
       join(location, '.lane', 'lane.json'),
-      JSON.stringify({ plugins: { 'p.one': { value: 'project' } } })
+      JSON.stringify({
+        plugins: {
+          entries: [{ module: './project-plugin.mjs' }, { module: 'demo-package' }],
+          config: { 'p.one': { value: 'project' } },
+        },
+      })
     );
 
     const loaded = loadLaneConfig({ globalPath, location });
-    expect(loaded.config.plugins).toEqual({
+    expect(loaded.config.plugins?.config).toEqual({
       'p.one': { value: 'project', keep: 1 },
       'p.two': { value: 'g' },
     });
+    expect(loaded.config.plugins?.entries).toEqual([
+      { module: join(globalDir, 'global-plugin.mjs') },
+      { module: 'demo-package' },
+      { module: join(location, '.lane', 'project-plugin.mjs') },
+    ]);
   });
 
   it('非法 JSON 层被忽略，另一层仍生效', async () => {

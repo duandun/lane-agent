@@ -18,7 +18,14 @@ import {
   createUIMessageStreamResponse,
   safeValidateUIMessages,
 } from 'ai';
-import { createPluginHost, type LanePlugin, type PluginProfile } from '@lane/lane-plugin';
+import {
+  createPluginHost,
+  loadPlugins,
+  type LanePlugin,
+  type PluginProfile,
+  type PluginSource,
+  type PluginSourceResult,
+} from '@lane/lane-plugin';
 import type {
   FileEntry,
   LaneErrorBody,
@@ -82,6 +89,8 @@ export type LaneServerOptions = {
   skillsRoot?: string;
   /** 额外加载的插件；profile 先加载，这些插件在之后追加。 */
   plugins?: LanePlugin[];
+  /** 运行时插件来源（实例或可信本地模块），在 opts.plugins 之后加载。 */
+  pluginSources?: PluginSource[];
   /** 插件 profile；默认 desktop-local（与现有桌面/浏览器行为等价）。 */
   profile?: BuiltinProfileID | PluginProfile;
   /** 运行时插件配置 patch，优先级高于 lane.json 和 profile 配置。 */
@@ -126,21 +135,36 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
     typeof opts.profile === 'object' ? opts.profile : resolveBuiltinProfile(profileID);
   if (!profile) throw new Error(`未知插件 profile：${profileID}`);
   // 全局 → 项目两层插件配置已在 loadLaneConfig 合并；profile 和 runtime patch 由宿主叠加。
-  const pluginBaseConfig = loadLaneConfig({
+  const pluginConfig = loadLaneConfig({
     globalPath: opts.configPath,
     location: opts.defaultLocation,
   }).config.plugins;
-  const profileResult = plugins.loadProfile(profile, {
-    config: pluginBaseConfig,
-    runtime: opts.pluginConfig,
-  });
-  for (const failure of profileResult.failed) {
-    console.error(`插件 ${failure.id} 加载失败：`, failure.error.message);
-  }
-  for (const plugin of opts.plugins ?? []) {
-    const loaded = plugins.load(plugin);
-    if (!loaded.ok) {
-      console.error(`插件 ${plugin.manifest.id} 加载失败：`, loaded.error.message);
+  const pluginBaseConfig = pluginConfig?.config;
+  const pluginEntries = pluginConfig?.entries ?? [];
+  const sourceResults: PluginSourceResult[] = await loadPlugins(
+    plugins,
+    [
+      ...profile.plugins.map((plugin): PluginSource => ({ type: 'instance', plugin })),
+      ...pluginEntries.map((entry): PluginSource => ({
+        type: 'module',
+        module: entry.module,
+        ...(entry.id ? { id: entry.id } : {}),
+        ...(entry.renderer ? { renderer: entry.renderer } : {}),
+      })),
+      ...(opts.plugins ?? []).map((plugin): PluginSource => ({ type: 'instance', plugin })),
+      ...(opts.pluginSources ?? []),
+    ],
+    {
+      config: pluginBaseConfig,
+      profileConfig: profile.config,
+      runtime: opts.pluginConfig,
+      baseDir: opts.defaultLocation,
+      profile: profile.id,
+    }
+  );
+  for (const result of sourceResults) {
+    if (result.status === 'failed') {
+      console.error(`插件 ${result.id ?? result.module} 加载失败：`, result.error);
     }
   }
   const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents', 'skills');
@@ -273,13 +297,21 @@ export async function createLaneServer(opts: LaneServerOptions): Promise<Express
 
   app.get('/v1/plugins', (req, res) => {
     const requested = typeof req.query.profile === 'string' ? req.query.profile : undefined;
-    if (!requested) return res.json(plugins.snapshot());
+    if (!requested) return res.json({ ...plugins.snapshot(), sources: sourceResults });
     // 诊断指定 profile 时在临时宿主里加载一遍，拿到实际状态和注册项后丢弃。
     const profile = resolveBuiltinProfile(requested);
     if (!profile) return fail(res, 404, 'not-found', '未知插件 profile');
     const inspect = createPluginHost();
     inspect.loadProfile(profile, { config: pluginBaseConfig, runtime: opts.pluginConfig });
-    res.json(inspect.snapshot());
+    const snapshot = inspect.snapshot();
+    res.json({
+      ...snapshot,
+      sources: profile.plugins.map((plugin) => ({
+        id: plugin.manifest.id,
+        module: '<profile>',
+        status: snapshot.plugins.find((item) => item.id === plugin.manifest.id)?.status ?? 'failed',
+      })),
+    });
   });
 
   app.get('/v1/info', (_req, res) => {
