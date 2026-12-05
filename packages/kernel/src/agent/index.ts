@@ -41,6 +41,7 @@ import { resolveAgent } from './agents';
 import { builtinSkillText } from './builtinSkills';
 import {
   compactHistory,
+  contextBudget,
   estimateTokens,
   isContextOverflow,
   shouldCompact,
@@ -352,11 +353,7 @@ export async function runChat(input: RunChatInput): Promise<ChatRun> {
     if (step && step.firstToken === undefined) step.firstToken = Date.now();
   };
 
-  const budget = Math.max(
-    0,
-    input.modelInfo.limit.context -
-      Math.max(16_000, Math.floor(input.modelInfo.limit.context * 0.15))
-  );
+  const budget = contextBudget(input.modelInfo.limit);
 
   const { messages: compacted, summary } = stripCompaction(input.messages);
   // system notice 只是给用户的提示，history 里存在但不能作为模型 system 消息发送。
