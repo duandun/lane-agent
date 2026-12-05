@@ -108,6 +108,7 @@ export function chat(ctx: ServerContext): RequestHandler {
         }
       }
 
+      const skillSource = ctx.plugins.skillSource();
       let started;
       try {
         started = await startChat({
@@ -129,12 +130,10 @@ export function chat(ctx: ServerContext): RequestHandler {
           agentID,
           skillIDs,
           instructionPaths: loaded.instructionPaths,
-          resolveModel: ctx.resolveModel,
+          resolveModel: ctx.plugins.resolveModel,
           supportsModel: ctx.plugins.supportsModel,
           summarize: ctx.opts.summarize,
-          resolveSkills: ctx.skillSourceOf()
-            ? (ids, root) => ctx.skillSourceOf()!.resolve(ids, root)
-            : undefined,
+          resolveSkills: skillSource ? (ids, root) => skillSource.resolve(ids, root) : undefined,
           persistHistory: (next) => ctx.store.replaceMessages(sessionID, next),
           steering: state.steering,
         });

@@ -35,7 +35,7 @@ export function generate(ctx: ServerContext): RequestHandler {
         prompt,
         system: req.body?.system,
         skill,
-        resolveModel: ctx.resolveModel,
+        resolveModel: ctx.plugins.resolveModel,
         supportsModel: ctx.plugins.supportsModel,
         abortSignal: abort.signal,
       });
@@ -58,7 +58,7 @@ export function generate(ctx: ServerContext): RequestHandler {
       prompt,
       system: req.body?.system,
       skill,
-      resolveModel: ctx.resolveModel,
+      resolveModel: ctx.plugins.resolveModel,
       supportsModel: ctx.plugins.supportsModel,
     });
     if (!result.ok) {
