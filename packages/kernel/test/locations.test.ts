@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LocationError, resolveLocation } from '../src/locations';
+import { LocationError, resolveLocation } from '../src/workspace/locations';
 
 describe('resolveLocation', () => {
   it('返回目录的 realpath', async () => {

@@ -11,7 +11,7 @@ import {
   saveSkill,
   skillInfo,
   SkillNotFoundError,
-} from '../src/skills';
+} from '../src/agent/skills';
 import { createLaneServer, issueToken } from '../src/server';
 
 async function skill(root: string, dir: string, content: string) {

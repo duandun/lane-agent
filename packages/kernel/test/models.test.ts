@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  catalog,
-  defaultModelRef,
-  selectModel,
-  type ModelEntry,
-} from '../src/models';
+import { catalog, defaultModelRef, selectModel, type ModelEntry } from '../src/agent/models';
 import type { LaneConfig } from '../src/config';
 
 const provider = (overrides: Record<string, unknown> = {}) => ({
@@ -52,7 +47,11 @@ describe('catalog', () => {
         p: provider({
           models: {
             'gpt-4.1': {},
-            custom: { name: '自定义', limit: { context: 1000, output: 100 }, reasoningEffort: 'high' },
+            custom: {
+              name: '自定义',
+              limit: { context: 1000, output: 100 },
+              reasoningEffort: 'high',
+            },
             unknown: {},
           },
         }),
@@ -100,8 +99,9 @@ describe('selectModel / defaultModelRef', () => {
     expect(
       defaultModelRef({ providers: { p: provider({ models: { a: {}, b: {} } }) }, model: 'p/b' })
     ).toEqual({ providerID: 'p', id: 'b' });
-    expect(
-      defaultModelRef({ providers: { p: provider({ models: { a: {}, b: {} } }) } })
-    ).toEqual({ providerID: 'p', id: 'a' });
+    expect(defaultModelRef({ providers: { p: provider({ models: { a: {}, b: {} } }) } })).toEqual({
+      providerID: 'p',
+      id: 'a',
+    });
   });
 });

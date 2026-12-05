@@ -88,9 +88,9 @@ description: <1-1024 char description of what the skill does and when to use it>
 
 ## Inputs
 
-| Input | Required | Description |
-|-------|----------|-------------|
-| <input-name> | Yes/No | <description> |
+| Input        | Required | Description   |
+| ------------ | -------- | ------------- |
+| <input-name> | Yes/No   | <description> |
 
 ## Workflow
 
@@ -109,8 +109,8 @@ description: <1-1024 char description of what the skill does and when to use it>
 
 ## Common Pitfalls
 
-| Pitfall | Solution |
-|---------|----------|
+| Pitfall   | Solution              |
+| --------- | --------------------- |
 | <Problem> | <How to avoid or fix> |
 ```
 
@@ -132,4 +132,3 @@ After creating a skill, verify:
 - [ ] The description names concrete triggers and excludes the nearest sibling skills
 - [ ] Every section changes a decision the unskilled model would otherwise get wrong
 - [ ] The skill states when **not** to act, and what a truthful failure report looks like
-

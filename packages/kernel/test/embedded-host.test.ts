@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startLaneHost } from '../src/embedded-host';
+import { startLaneHost } from '../src/host/embedded-host';
 
 describe('startLaneHost', () => {
   it('用 lane.db / lane.json 启动 server，关闭后端口释放', async () => {

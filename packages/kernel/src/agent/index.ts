@@ -44,13 +44,13 @@ import {
   shouldCompact,
   stripCompaction,
 } from './compaction';
-import { readInstructions, type LaneConfig } from './config';
-import type { AskForm } from './forms';
+import { readInstructions, type LaneConfig } from '../config';
+import type { AskForm } from '../tools/forms';
 import { catalog, defaultModelRef, selectModel, type ModelResolver } from './models';
 import { SkillNotFoundError } from './skills';
 import type { ResolvedSkill } from '@lane/lane-plugin';
-import type { KernelTool } from './tools';
-import { isDeepSeekBaseURL } from './websearch';
+import type { KernelTool } from '../tools';
+import { isDeepSeekBaseURL } from '../tools/websearch';
 import type { KernelViewDefinition, ToolRuntimeContext } from '@lane/lane-plugin';
 
 /** SYSTEM 指令与错误分类放这里，server.ts 只做 HTTP/存储，不接触 AI 细节。 */

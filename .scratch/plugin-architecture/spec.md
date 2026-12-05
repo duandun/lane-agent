@@ -1,6 +1,6 @@
 # 插件化架构准备（Lane Plugin Host）
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Problem Statement
 

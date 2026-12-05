@@ -1,6 +1,6 @@
 # 第三方插件加载与数据驱动视图
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Problem Statement
 

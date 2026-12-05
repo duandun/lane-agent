@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { listAgents, resolveAgent } from '../src/agents';
+import { listAgents, resolveAgent } from '../src/agent/agents';
 import type { LaneConfig } from '../src/config';
 
 const config: LaneConfig = {

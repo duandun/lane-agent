@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { webSearchView } from '@lane/lane-protocol';
-import type { KernelTool } from './tools';
+import type { KernelTool } from './index';
 
 const EXA_MCP_URL = 'https://mcp.exa.ai/mcp';
 const EXA_API_URL = 'https://api.exa.ai/search';

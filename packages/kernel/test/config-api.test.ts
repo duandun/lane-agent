@@ -13,8 +13,8 @@ import {
   seedAgents,
   writeAgent,
   writeModel,
-} from '../src/configApi';
-import { DEFAULT_AGENTS, LANE_IDENTITY } from '../src/defaults';
+} from '../src/config/api';
+import { DEFAULT_AGENTS, LANE_IDENTITY } from '../src/agent/defaults';
 
 async function setup() {
   const base = await mkdtemp(join(tmpdir(), 'lane-config-api-'));

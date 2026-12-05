@@ -12,7 +12,7 @@ import {
   createSearchToolsPlugin,
   createShellToolsPlugin,
   createWebSearchToolsPlugin,
-} from '../src/builtinPlugins';
+} from '../src/plugins/builtinPlugins';
 
 describe('内置工具插件', () => {
   it('注册文件/搜索工具，卸载一个插件不影响另一个', async () => {

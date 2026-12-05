@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isDeepSeekBaseURL, makeWebSearchTool } from '../src/websearch';
+import { isDeepSeekBaseURL, makeWebSearchTool } from '../src/tools/websearch';
 
 afterEach(() => {
   vi.unstubAllGlobals();

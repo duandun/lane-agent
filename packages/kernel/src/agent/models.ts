@@ -2,7 +2,7 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createProviderRegistry, wrapLanguageModel, type LanguageModel } from 'ai';
 import type { ModelAdapter } from '@lane/lane-plugin';
 import type { LaneModelInfo, ModelRef } from '@lane/lane-protocol';
-import type { LaneConfig, ModelConfig, ProviderConfig } from './config';
+import type { LaneConfig, ModelConfig, ProviderConfig } from '../config';
 import { devToolsMiddleware } from '@ai-sdk/devtools';
 
 /** 模型目录条目；`upstreamID` 是真正传给供应商的 id。 */
