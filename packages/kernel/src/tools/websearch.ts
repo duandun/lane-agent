@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { viewsOfTool } from '@lane/lane-protocol';
+import { viewsOfTool } from '@lane/lane-views';
 import type { KernelTool } from './index';
 
 const EXA_MCP_URL = 'https://mcp.exa.ai/mcp';

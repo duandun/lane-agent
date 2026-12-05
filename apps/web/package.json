@@ -13,6 +13,7 @@
     "@lane/lane-client": "workspace:*",
     "@lane/lane-plugin": "workspace:*",
     "@lane/lane-view-api": "workspace:*",
+    "@lane/lane-views": "workspace:*",
     "@lane/protocol": "workspace:*",
     "@tanstack/react-virtual": "^3.14.28",
     "diff": "^9.0.0",

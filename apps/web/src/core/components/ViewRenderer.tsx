@@ -1,5 +1,6 @@
 import { Component, type ComponentType, type ReactNode } from 'react';
-import { viewDefinition, type BuiltinViewKind, type ViewDescriptor } from '@lane/lane-protocol';
+import { viewDefinition, type BuiltinViewKind } from '@lane/lane-views';
+import type { ViewDescriptor } from '@lane/lane-protocol';
 import ApprovalView from './ApprovalView';
 import FileChange from './FileChange';
 import QuestionView from './QuestionView';

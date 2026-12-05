@@ -1,0 +1,18 @@
+{
+  "name": "@lane/lane-views",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@lane/lane-protocol": "workspace:*",
+    "zod": "^4.1.0"
+  }
+}

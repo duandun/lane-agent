@@ -1,8 +1,8 @@
 import type { ComponentType } from 'react';
+import { viewsOfTool } from '@lane/lane-views';
 import {
   ViewDescriptorSchema,
   viewKey,
-  viewsOfTool,
   type LaneForm,
   type ViewDescriptor,
 } from '@lane/lane-protocol';

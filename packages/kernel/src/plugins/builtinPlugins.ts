@@ -1,5 +1,5 @@
 import type { LanePlugin } from '@lane/lane-plugin';
-import { viewDefinition } from '@lane/lane-protocol';
+import { viewDefinition } from '@lane/lane-views';
 import { makeQuestionTool } from '../tools/forms';
 import { openAICompatibleModelAdapter } from '../agent/models';
 import { permissionModePolicy } from '../agent/policy';
