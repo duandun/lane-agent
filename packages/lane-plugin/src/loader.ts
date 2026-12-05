@@ -3,7 +3,8 @@ import { pathToFileURL } from 'node:url';
 import { isPluginLifecycle, pluginExportOf } from './lifecycle';
 import { isRecord, orderByDependencies } from './config';
 import type { PluginManifest } from './manifest';
-import type { PluginHost, PluginStatus } from './host';
+import type { PluginHost } from './host';
+import type { PluginStatus } from './entry';
 import type { LanePlugin } from './types';
 
 export type PluginSource =

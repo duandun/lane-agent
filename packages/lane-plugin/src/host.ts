@@ -1,22 +1,10 @@
-import { runPluginSetup, type Disposer } from './lifecycle';
-import {
-  PLUGIN_API_VERSION,
-  allowsCapability,
-  satisfies,
-  validateManifest,
-  type PluginKind,
-} from './manifest';
-import {
-  CAPABILITIES,
-  CAPABILITY_KEYS,
-  emptyRegistrations,
-  labelOf,
-  type CapabilityDefinition,
-  type CapabilityKey,
-  type PluginRegistryKey,
-} from './capabilities';
+import { runPluginSetup } from './lifecycle';
+import { allowsCapability, satisfies, validateManifest, type PluginKind } from './manifest';
 import { mergePluginConfig, orderByDependencies } from './config';
-import type { ViewSurface } from '@lane/lane-protocol';
+import { createRegistrations } from './registration';
+import { makeEntry, type Entry } from './entry';
+import { snapshotOf, type PluginSnapshot } from './diagnostics';
+import type { CapabilityKey } from './capabilities';
 import type { ApprovalPolicy, SkillSource } from './contracts';
 import type { StorageProvider } from './storage';
 import type {
@@ -29,38 +17,11 @@ import type {
   PluginTool,
   ProfileLoadOptions,
   ProfileLoadResult,
-  Registry,
   ToolRegistration,
   ToolRuntimeContext,
 } from './types';
 
 export type PluginLoadResult = { ok: true } | { ok: false; error: Error };
-
-/** 插件在宿主里的状态。 */
-export type PluginStatus = 'loaded' | 'failed';
-
-/** 诊断快照里的单个插件。 */
-export type PluginSnapshotEntry = {
-  id: string;
-  version: string;
-  kinds: PluginKind[];
-  status: PluginStatus;
-  /** 加载失败原因；loaded 时没有。 */
-  error?: string;
-  /** 能力分组 → 已注册项名称。 */
-  registrations: Record<string, string[]>;
-  /** 视图元数据；没有视图时为空数组。 */
-  views: Array<{ kind: string; version: number; surface: ViewSurface }>;
-};
-
-/** /v1/plugins 返回的诊断快照。 */
-export type PluginSnapshot = {
-  /** 宿主实现的插件 API 版本。 */
-  apiVersion: string;
-  /** 当前加载的 profile；手动逐个 load 时为 undefined。 */
-  profile?: string;
-  plugins: PluginSnapshotEntry[];
-};
 
 /** 插件宿主；按 id 加载/卸载，支持诊断和按请求解析工具。 */
 export type PluginHost = {
@@ -110,17 +71,6 @@ export type PluginHost = {
 
 const defaultLogger: Logger = console;
 
-type Entry = {
-  plugin: LanePlugin;
-  status: PluginStatus;
-  error?: Error;
-  registrations: Record<CapabilityKey, unknown[]>;
-  disposers: Disposer[];
-  /** setup 是否真正执行过；校验失败的条目不应调用 dispose。 */
-  setupAttempted: boolean;
-  disposed: boolean;
-};
-
 type Handler = (...args: unknown[]) => void;
 
 function failure(message: string): PluginLoadResult {
@@ -134,6 +84,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   const entries = new Map<string, Entry>();
   // 事件名 → 监听器集合；注册时包一层 wrapper，卸载时按插件撤销。
   const listeners = new Map<string, Set<Handler>>();
+  const registrations = createRegistrations(entries, logger);
   // 最近一次 loadProfile 的 id，供 /v1/plugins 诊断。
   let currentProfile: string | undefined;
 
@@ -147,89 +98,12 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
     }
   }
 
-  function disposePlugin(entry: Entry): void {
-    if (!entry.setupAttempted || entry.disposed) return;
-    entry.disposed = true;
-    try {
-      entry.plugin.dispose?.();
-    } catch (error) {
-      logger.error(`[plugin] ${entry.plugin.manifest.id} dispose 失败`, error);
-    }
-  }
-
-  function removeEntry(id: string): void {
-    const entry = entries.get(id);
-    if (!entry) return;
-    for (const dispose of entry.disposers.splice(0).reverse()) dispose();
-    disposePlugin(entry);
-    entries.delete(id);
-  }
-
-  function makeEntry(plugin: LanePlugin, status: PluginStatus, error?: Error): Entry {
-    return {
-      plugin,
-      status,
-      ...(error ? { error } : {}),
-      registrations: emptyRegistrations(),
-      disposers: [],
-      setupAttempted: false,
-      disposed: false,
-    };
-  }
-
-  /** 六种能力唯一的注册路径：校验 → 唯一性 → 落库 → disposer。 */
-  function register<T>(entry: Entry, key: CapabilityKey, item: T): Disposer {
-    if (entry.status !== 'loaded' || entry.disposed) {
-      throw new Error('插件已卸载，不能继续注册');
-    }
-    const definition = CAPABILITIES[key] as CapabilityDefinition<T>;
-    const value = definition.validate ? definition.validate(item) : item;
-    const uniqueOf = definition.unique;
-    if (uniqueOf) {
-      const unique = uniqueOf(value);
-      const owner = [...entries.values()].find((other) =>
-        (other.registrations[key] as T[]).some((existing) => uniqueOf(existing) === unique)
-      );
-      if (owner) throw new Error(`${definition.label}重复注册：${unique}`);
-    }
-    const items = entry.registrations[key] as T[];
-    items.push(value);
-    let active = true;
-    const dispose = () => {
-      if (!active) return;
-      active = false;
-      const index = items.indexOf(value);
-      if (index >= 0) items.splice(index, 1);
-      const disposerIndex = entry.disposers.indexOf(dispose);
-      if (disposerIndex >= 0) entry.disposers.splice(disposerIndex, 1);
-    };
-    entry.disposers.push(dispose);
-    return dispose;
-  }
-
-  function capabilityRegistry<T>(entry: Entry, key: CapabilityKey): Registry<T> {
-    return {
-      register: (item) => register(entry, key, item),
-      list: () => [...(entry.registrations[key] as T[])],
-    };
-  }
-
-  /** 未声明能力的注册表：注册时给出明确错误，列出为空。 */
-  function denied<T>(pluginID: string, capability: PluginKind): Registry<T> {
-    return {
-      register: () => {
-        throw new Error(`插件 ${pluginID} 未声明 ${capability} 能力，不能注册`);
-      },
-      list: () => [],
-    };
-  }
-
   function load(plugin: LanePlugin, config?: unknown): PluginLoadResult {
     const manifest = plugin.manifest;
     const existing = entries.get(manifest.id);
     if (existing?.status === 'loaded') return failure(`插件已加载：${manifest.id}`);
     // 失败条目允许重试；重试前先清掉上次残留。
-    if (existing) removeEntry(manifest.id);
+    if (existing) registrations.removeEntry(manifest.id);
 
     const invalid = validateManifest(manifest);
     if (invalid) {
@@ -267,12 +141,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
 
     const kinds = manifest.kinds;
     const allow = (capability: PluginKind) => allowsCapability(kinds, capability);
-    const registries = Object.fromEntries(
-      CAPABILITY_KEYS.map((key) => [
-        (CAPABILITIES[key] as CapabilityDefinition<unknown>).contextKey,
-        allow(key) ? capabilityRegistry(entry, key) : denied(manifest.id, key),
-      ])
-    ) as Record<PluginRegistryKey, Registry<unknown>>;
+    const registries = registrations.contextRegistries(entry, allow);
     const context = {
       ...registries,
       events: {
@@ -310,7 +179,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
       runPluginSetup({
         setup: () => plugin.setup(context, resolvedConfig),
         disposers: entry.disposers,
-        dispose: () => disposePlugin(entry),
+        dispose: () => registrations.disposePlugin(entry),
         onAsyncError: (error) => {
           logger.error(`[plugin] ${manifest.id} 异步 setup 失败`, error);
         },
@@ -365,7 +234,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
 
   function unload(id: string): boolean {
     if (!entries.has(id)) return false;
-    removeEntry(id);
+    registrations.removeEntry(id);
     emit('plugin/unloaded', id);
     return true;
   }
@@ -376,35 +245,7 @@ export function createPluginHost(options: { logger?: Logger } = {}): PluginHost 
   }
 
   function snapshot(): PluginSnapshot {
-    const names = <T>(entry: Entry, key: CapabilityKey): string[] => {
-      const definition = CAPABILITIES[key] as CapabilityDefinition<T>;
-      return (entry.registrations[key] as T[]).map((item, index) =>
-        definition.nameOf ? definition.nameOf(item) : labelOf(item, index)
-      );
-    };
-    return {
-      apiVersion: PLUGIN_API_VERSION,
-      ...(currentProfile ? { profile: currentProfile } : {}),
-      plugins: [...entries.values()].map((entry) => {
-        const kinds = entry.plugin.manifest.kinds ?? [];
-        return {
-          id: entry.plugin.manifest.id,
-          version: entry.plugin.manifest.version,
-          kinds,
-          status: entry.status,
-          ...(entry.error ? { error: entry.error.message } : {}),
-          registrations: Object.fromEntries(
-            CAPABILITY_KEYS.map((key) => {
-              const definition = CAPABILITIES[key] as CapabilityDefinition<unknown>;
-              return [definition.contextKey, names(entry, key)];
-            })
-          ),
-          views: (entry.registrations.view as KernelViewDefinition[]).map(
-            ({ kind, version, surface }) => ({ kind, version, surface })
-          ),
-        };
-      }),
-    };
+    return snapshotOf(entries.values(), currentProfile);
   }
 
   function resolveTools(context: ToolRuntimeContext): Record<string, PluginTool> {
