@@ -6,8 +6,7 @@ import {
   isToolUIPart,
 } from 'ai';
 import type { LaneForm, LaneMessage, ViewDescriptor } from '@lane/lane-protocol';
-import { approvalView, questionView } from '@lane/lane-views';
-import type { QuestionViewProps } from '@lane/lane-protocol';
+import { approvalView, questionView, type QuestionViewProps } from '@lane/lane-views';
 import type { Block, SessionMessageInfo, StepInfo, TokenUsage, ToolStatus } from './blocks';
 import { readPersistedViews } from './views';
 

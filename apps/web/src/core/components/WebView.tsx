@@ -1,4 +1,5 @@
-import type { ViewDescriptor, WebViewProps } from '@lane/lane-protocol';
+import type { ViewDescriptor } from '@lane/lane-protocol';
+import type { WebViewProps } from '@lane/lane-views';
 import type { ToolStatus } from '../lib/blocks';
 
 /**

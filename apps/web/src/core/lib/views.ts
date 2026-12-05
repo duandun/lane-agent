@@ -5,6 +5,7 @@ import {
   viewKey,
   type LaneForm,
   type ViewDescriptor,
+  type ViewSurface,
 } from '@lane/lane-protocol';
 import type { ToolStatus } from './blocks';
 
@@ -44,7 +45,7 @@ export type ViewPropsSchema = {
 export type ViewDefinition = {
   kind: string;
   version: number;
-  surface: 'card' | 'activity';
+  surface: ViewSurface;
   propsSchema?: ViewPropsSchema;
   component: ComponentType<ViewComponentProps>;
 };

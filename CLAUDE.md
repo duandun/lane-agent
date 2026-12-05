@@ -13,8 +13,8 @@ bun workspaces monorepo。桌面端已经换成 Lane 自研内核，不再依赖
 - `apps/welcome` — 产品官网（TanStack Start SSR + Nitro，部署 Vercel，单独有 `apps/welcome/CLAUDE.md`）
 - `packages/kernel` — Lane 内核：AI SDK agent 循环、工具、权限审批、SQLite 会话/消息、模型/角色/技能、压缩、表单、Exa 搜索和 HTTP API
 - `packages/lane-plugin` — 插件契约与宿主（manifest、注册表、加载/依赖排序、工具/模型/策略/技能/存储接缝）
-- `packages/lane-protocol` — 桌面/浏览器渲染端与内核共享的 v1 协议（zod schema + AI SDK `UIMessage` 类型；按 `src/api/*.ts` 分 config / files / skills / info）
-- `packages/lane-views` — 内置视图目录：presenter、`kind/version/surface/propsSchema` 和 `viewsOfTool`；依赖 lane-protocol
+- `packages/lane-protocol` — 桌面/浏览器渲染端与内核共享的 v1 协议（zod schema + AI SDK `UIMessage` 类型；按 `src/api/*.ts` 分 config / files / skills / info；通用视图线协议 `ViewDescriptor` / `ViewAction` / `ViewSurface` / `viewKey`）
+- `packages/lane-views` — 内置视图目录：props schema/type、presenter、`kind/version/surface` 和 `viewsOfTool`；依赖 lane-protocol
 - `packages/lane-client` — 渲染端用的 v1 HTTP 客户端（`createLaneClient` / `LaneClient`），web 和 e2e 测试共用
 - `packages/lane-view-api` — 渲染端视图插件的类型契约（`ViewPlugin` / `ViewPluginApi`、宿主注入的 React/antd/zod 类型、经典 JSX 全局命名空间）和共享 `tsconfig.plugin.json`
 - `packages/protocol` — 手机同步协议（事件名、`PhoneMessage`、表单和限额）；web/mobile/desktop 局域网直连共用，`apps/server` 刻意不依赖它（部署时要能脱离 monorepo 独立 `npm ci`）

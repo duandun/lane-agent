@@ -6,6 +6,7 @@ import {
   type LaneForm,
   type LaneFormAnswer,
   type ViewDescriptor,
+  type ViewSurface,
 } from '@lane/lane-protocol';
 import { isPluginLifecycle, pluginExportOf, runPluginSetup, type Disposer } from './lifecycle';
 import type { StorageProvider } from './storage';
@@ -14,6 +15,7 @@ export * from './storage';
 export * from './contracts';
 export * from './register';
 export type { Disposer } from './lifecycle';
+export type { ViewSurface } from '@lane/lane-protocol';
 
 import type { ApprovalPolicy, SkillSource } from './contracts';
 import { ApprovalPolicySchema, SkillSourceSchema } from './contracts';
@@ -171,9 +173,6 @@ export type ToolRegistration = {
   /** 返回 undefined 表示当前上下文不提供该工具（例如没有表单回调时的 question）。 */
   create(context: ToolRuntimeContext): PluginTool | undefined;
 };
-
-/** 视图放置位置：独立卡片或活动组内容。 */
-export type ViewSurface = 'card' | 'activity';
 
 /** 内核侧视图定义：只描述数据和放置，不包含渲染组件。 */
 export type KernelViewDefinition = {

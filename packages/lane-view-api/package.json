@@ -13,6 +13,7 @@
     "./tsconfig.plugin.json": "./tsconfig.plugin.json"
   },
   "dependencies": {
+    "@lane/lane-protocol": "workspace:*",
     "zod": "^4.1.0"
   },
   "devDependencies": {
