@@ -7,6 +7,7 @@ import {
   type LanePlugin,
   type PluginContext,
   type PluginTool,
+  type SkillSource,
 } from '../src/index';
 
 function tool(name: string, description = name): PluginTool {
@@ -505,5 +506,118 @@ describe('manifest kinds 与能力隔离', () => {
 
     host.unload('storage.provider');
     expect(host.storageProviders()).toEqual([]);
+  });
+});
+
+describe('跨插件选择规则', () => {
+  const silent = { debug() {}, info() {}, warn() {}, error() {} };
+
+  it('模型 adapter 后加载者优先，卸载后退回前一个', () => {
+    const host = createPluginHost({ logger: silent });
+    host.load(
+      plugin(
+        'model.first',
+        (ctx) =>
+          ctx.models.register({
+            id: 'first',
+            supports: () => true,
+            create: () => ({ from: 'first' }),
+          }),
+        { kinds: ['model'] }
+      )
+    );
+    host.load(
+      plugin(
+        'model.last',
+        (ctx) =>
+          ctx.models.register({
+            id: 'last',
+            supports: () => true,
+            create: () => ({ from: 'last' }),
+          }),
+        { kinds: ['model'] }
+      )
+    );
+
+    expect(host.resolveModel({}, {})).toEqual({ from: 'last' });
+    host.unload('model.last');
+    expect(host.resolveModel({}, {})).toEqual({ from: 'first' });
+  });
+
+  it('同 id 策略后加载者覆盖，无匹配时退回首个', () => {
+    const host = createPluginHost({ logger: silent });
+    const policy = (id: string, allow: boolean) => ({
+      id,
+      requiresApproval: () => allow,
+    });
+    host.load(
+      plugin('policy.first', (ctx) => ctx.policy.register(policy('permission-mode', false)), {
+        kinds: ['policy'],
+      })
+    );
+    host.load(
+      plugin('policy.last', (ctx) => ctx.policy.register(policy('permission-mode', true)), {
+        kinds: ['policy'],
+      })
+    );
+
+    expect(
+      host.policyFor('permission-mode')?.requiresApproval(tool('x'), { permissionMode: 'full' })
+    ).toBe(true);
+    expect(host.policyFor('missing')?.id).toBe('permission-mode');
+    host.unload('policy.last');
+    expect(
+      host.policyFor('permission-mode')?.requiresApproval(tool('x'), { permissionMode: 'full' })
+    ).toBe(false);
+  });
+
+  it('技能来源首个注册者生效', () => {
+    const host = createPluginHost({ logger: silent });
+    const source = (id: string): SkillSource => ({
+      id,
+      list: () => [],
+      save: async () => ({ ok: true, path: id }),
+      resolve: async () => [],
+    });
+    const first = source('first');
+    const last = source('last');
+    host.load(
+      plugin('skill.first', (ctx) => ctx.skills.register(first), { kinds: ['skill-source'] })
+    );
+    host.load(
+      plugin('skill.last', (ctx) => ctx.skills.register(last), { kinds: ['skill-source'] })
+    );
+
+    expect(host.skillSource()?.id).toBe('first');
+  });
+
+  it('loadProfile 按依赖顺序加载，声明顺序不影响', () => {
+    const host = createPluginHost({ logger: silent });
+    const seen: string[] = [];
+    const dependency = plugin('dep.base', () => {
+      seen.push('dep');
+    });
+    const dependent = plugin(
+      'dep.user',
+      () => {
+        seen.push('user');
+      },
+      { dependencies: { 'dep.base': '^0.1.0' } }
+    );
+
+    const result = host.loadProfile({ id: 'test', plugins: [dependent, dependency] });
+
+    expect(seen).toEqual(['dep', 'user']);
+    expect(result.failed).toEqual([]);
+  });
+
+  it('循环依赖不会无限递归，两个插件都失败', () => {
+    const host = createPluginHost({ logger: silent });
+    const a = plugin('cycle.a', () => {}, { dependencies: { 'cycle.b': '^0.1.0' } });
+    const b = plugin('cycle.b', () => {}, { dependencies: { 'cycle.a': '^0.1.0' } });
+
+    const result = host.loadProfile({ id: 'test', plugins: [a, b] });
+
+    expect(result.failed.map((item) => item.id).sort()).toEqual(['cycle.a', 'cycle.b']);
   });
 });

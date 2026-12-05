@@ -13,7 +13,7 @@ import type { LaneFormAnswer, SessionInfo } from '@lane/lane-protocol';
 import { loadLaneConfig, type LaneConfig } from '../config';
 import type { AskForm } from '../tools/forms';
 import { resolveLocation } from '../workspace/locations';
-import type { KernelModelAdapter, ModelResolver } from '../agent/models';
+import type { ModelResolver } from '../agent/models';
 import { resolveBuiltinProfile } from '../plugins/profiles';
 import { SQLITE_STORAGE_ID } from '../storage/sqlite';
 import type { KernelTool } from '../tools';
@@ -185,27 +185,18 @@ export async function createServerContext(opts: LaneServerOptions): Promise<Serv
   const configOf = (location: string) =>
     loadLaneConfig({ globalPath: opts.configPath, location }).config;
 
-  /** 当前激活的技能来源；后加载的插件可覆盖。 */
-  const skillSourceOf = (): SkillSource | undefined => plugins.skills()[0];
+  /** 首个注册的技能来源；内置本地来源通常最先加载。 */
+  const skillSourceOf = (): SkillSource | undefined => plugins.skillSource();
 
-  /** 用权限策略构建本轮的工具审批判定；后加载的插件可以覆盖 permission-mode。 */
+  /** 策略选择规则由宿主拥有：同 id 后加载者覆盖，无匹配退回首个。 */
   const approvalOf = (permissionMode: 'read-only' | 'workspace' | 'full') => {
-    const policies = plugins.policies();
-    const policy =
-      [...policies].reverse().find((item) => item.id === 'permission-mode') ?? policies[0];
+    const policy = plugins.policyFor('permission-mode');
     return (tool: KernelTool) =>
       policy ? policy.requiresApproval(tool, { permissionMode }) : tool.requiresPermission;
   };
 
-  /** 反向遍历适配器，后加载的插件可覆盖内置实现。 */
-  const resolveModel: ModelResolver = (entry, options) => {
-    const adapters = plugins.models() as KernelModelAdapter[];
-    for (let i = adapters.length - 1; i >= 0; i--) {
-      const model = adapters[i].create(entry, options);
-      if (model) return model;
-    }
-    return undefined;
-  };
+  /** 模型适配器选择规则由宿主拥有：后加载的 adapter 优先。 */
+  const resolveModel: ModelResolver = (entry, options) => plugins.resolveModel(entry, options);
 
   return {
     opts,

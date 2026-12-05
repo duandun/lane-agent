@@ -78,6 +78,45 @@ describe('loadPlugins', () => {
     });
   });
 
+  it('实例来源按 dependencies 排序加载，结果保持输入顺序', async () => {
+    const seen: string[] = [];
+    const dependency: LanePlugin = {
+      manifest: {
+        id: 'fixture.dep',
+        version: '0.1.0',
+        apiVersion: '1',
+        kinds: ['tool'],
+        permissions: [],
+      },
+      setup() {
+        seen.push('dep');
+      },
+    };
+    const dependent: LanePlugin = {
+      manifest: {
+        id: 'fixture.user',
+        version: '0.1.0',
+        apiVersion: '1',
+        kinds: ['tool'],
+        permissions: [],
+        dependencies: { 'fixture.dep': '^0.1.0' },
+      },
+      setup() {
+        seen.push('user');
+      },
+    };
+    const host = createPluginHost({ logger: silent });
+
+    const results = await loadPlugins(host, [
+      { type: 'instance', plugin: dependent },
+      { type: 'instance', plugin: dependency },
+    ]);
+
+    expect(seen).toEqual(['dep', 'user']);
+    expect(results.map((item) => item.id)).toEqual(['fixture.user', 'fixture.dep']);
+    expect(results.map((item) => item.status)).toEqual(['loaded', 'loaded']);
+  });
+
   it('模块失败只影响该来源，后续来源继续加载', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'lane-loading-'));
     const bad = join(dir, 'bad.mjs');
