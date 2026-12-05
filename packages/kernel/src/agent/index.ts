@@ -48,7 +48,7 @@ import {
   stripCompaction,
 } from './compaction';
 import { readInstructions, type LaneConfig } from '../config';
-import { selectRunModel, type ModelEntry, type ModelResolver } from './models';
+import { selectRunModel, type ModelResolver } from './models';
 import { SkillNotFoundError } from './skills';
 import type { ResolvedSkill } from '@lane/lane-plugin';
 import type { KernelTool } from '../tools';
@@ -511,8 +511,6 @@ export type StartChatInput = {
   instructionPaths: string[];
   /** 插件模型适配器解析出的模型。 */
   resolveModel?: ModelResolver;
-  /** 是否有 adapter 声明支持目录条目；默认选择用。 */
-  supportsModel?: (entry: ModelEntry) => boolean;
   summarize?: Summarizer;
   /** 插件技能来源解析技能正文；没有来源时非空技能请求会失败。 */
   resolveSkills?: (ids: string[], root: string) => Promise<ResolvedSkill[]>;
@@ -555,7 +553,6 @@ export async function startChat(input: StartChatInput): Promise<StartChatResult>
     agent,
     modelRef: input.modelRef,
     resolveModel: input.resolveModel,
-    supportsModel: input.supportsModel,
     dev: scope.dev,
   });
   if (!selected.ok) {
@@ -732,8 +729,6 @@ export type GenerateInput = {
   skill?: string;
   /** 插件模型适配器解析出的模型。 */
   resolveModel?: ModelResolver;
-  /** 是否有 adapter 声明支持目录条目；默认选择用。 */
-  supportsModel?: (entry: ModelEntry) => boolean;
   /** dev 模式：失败时展示上游原始错误。 */
   dev?: boolean;
 };
@@ -768,7 +763,6 @@ function resolveGenerate(
     agent,
     modelRef: input.modelRef,
     resolveModel: input.resolveModel,
-    supportsModel: input.supportsModel,
     dev: input.dev,
   });
   if (!selected.ok) {

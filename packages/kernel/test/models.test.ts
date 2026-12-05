@@ -145,7 +145,6 @@ describe('selectRunModel / supportedEntries', () => {
     };
     const selected = selectRunModel({
       config,
-      supportsModel: (entry) => entry.info.provider === 'local',
       resolveModel: (entry) => (entry.info.provider === 'local' ? model : undefined),
     });
     expect(selected).toMatchObject({
