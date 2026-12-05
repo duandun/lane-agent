@@ -39,7 +39,7 @@ export type ViewPluginApi = {
 
 /** 渲染端视图插件；identity 与 API 版本由内核插件 manifest 负责。 */
 export type ViewPlugin = {
-  setup(api: ViewPluginApi): void | Promise<void>;
+  setup(api: ViewPluginApi): void;
   dispose?(): void;
 };
 

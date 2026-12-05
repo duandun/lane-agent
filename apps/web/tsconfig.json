@@ -17,6 +17,7 @@
       "@lane/lane-protocol": ["../../packages/lane-protocol/src/index.ts"],
       "@lane/lane-client": ["../../packages/lane-client/src/index.ts"],
       "@lane/lane-view-api": ["../../packages/lane-view-api/src/index.ts"],
+      "@lane/lane-plugin/lifecycle": ["../../packages/lane-plugin/src/lifecycle.ts"],
       "@lane/kernel": ["../../packages/kernel/src/index.ts"]
     },
     "types": ["vite/client"]
