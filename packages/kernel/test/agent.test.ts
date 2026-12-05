@@ -9,7 +9,7 @@ import { experimental_createSteering, type LanguageModel } from 'ai';
 import type { LaneMessage } from '@lane/lane-protocol';
 import type { ToolRuntimeContext } from '@lane/lane-plugin';
 import { makeFileTools, runShell, type KernelTool } from '../src/tools';
-import { buildAgentTools, runChat } from '../src/agent';
+import { buildAgentTools, runChat, type RunScope } from '../src/agent';
 
 describe('runShell', () => {
   it('超时可配置，超时后返回超时文案', async () => {
@@ -384,18 +384,19 @@ describe('RunScope 传递', () => {
         }) as any,
     });
     let seen: ToolRuntimeContext | undefined;
+    const scope: RunScope = {
+      sessionID: 's1',
+      root,
+      webSearchKey: 'exa',
+      askForm: async () => ({ formID: 'f', cancel: true }),
+      toolResolver: (context) => {
+        seen = context;
+        return {};
+      },
+    };
 
     const run = await runChat({
-      scope: {
-        sessionID: 's1',
-        root,
-        webSearchKey: 'exa',
-        askForm: async () => ({ formID: 'f', cancel: true }),
-        toolResolver: (context) => {
-          seen = context;
-          return {};
-        },
-      },
+      scope,
       model: model as unknown as LanguageModel,
       modelInfo: {
         id: 'm',
@@ -412,9 +413,7 @@ describe('RunScope 传递', () => {
       // 排空流式输出
     }
 
-    expect(seen).toMatchObject({ root, sessionID: 's1', webSearchKey: 'exa' });
-    expect(seen?.deepseekSearchKey).toBeUndefined();
-    expect(typeof seen?.askForm).toBe('function');
+    expect(seen).toBe(scope);
   });
 });
 
